@@ -1060,15 +1060,6 @@ body {
   margin-left: auto;
 }
 
-.puzzle-choose {
-  min-height: 44px;
-  padding: 0.15rem 0.6rem;
-  border-width: 3px;
-  border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
-  box-shadow: 0 3px 0 var(--ink);
-  font-size: 1rem;
-}
-
 @media (max-width: 599px) {
   .puzzle-options {
     grid-template-columns: repeat(3, minmax(0, 1fr));
