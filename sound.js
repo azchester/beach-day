@@ -10,7 +10,7 @@
   var away = false;
   var lastPlayed = {};
   var notes = [392, 440, 523.25, 587.33, 659.25, 783.99, 880, 1046.5];
-  var cooldowns = { tap: 90, pick: 100, step: 90, draw: 65, retry: 300, celebrate: 700 };
+  var cooldowns = { tap: 90, pick: 100, step: 90, retry: 300, celebrate: 700 };
 
   try {
     muted = window.localStorage.getItem(preferenceKey) === "true";
@@ -126,7 +126,6 @@
     step: function () { brush(0.08, 0.13, 650); tone(330, 0.08, 0.08); brush(0.06, 0.07, 950, 0.06); },
     color: function (number) { tone(notes[(number - 1) % notes.length] || notes[0], 0.22, 0.14); },
     paint: function () { brush(0.16, 0.14, 1200); tone(560, 0.1, 0.08, 0, 380); },
-    draw: function () { brush(0.1, 0.065, 1850); },
     retry: function () { tone(290, 0.16, 0.07); brush(0.12, 0.06, 500); },
     celebrate: function () {
       [523.25, 659.25, 783.99, 1046.5].forEach(function (frequency, i) {
