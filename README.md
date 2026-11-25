@@ -85,7 +85,7 @@ Tap Crayon and pick a beach picture. Tap a color pot (the first one is already p
 
 In either game, tap the gallery icon to choose another scene and start a fresh page.
 
-Tap **Games** any time to come back to the menu.
+Tap the home icon at the top of any game to return to the menu.
 
 ## Tests
 
