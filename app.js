@@ -1640,7 +1640,6 @@
     crayonStrokes.push(stroke);
     crayonPointer = event.pointerId;
     crayonUndo.disabled = false;
-    BeachSound.play("draw");
     if (crayonCanvas.setPointerCapture && event.pointerId != null) {
       try {
         crayonCanvas.setPointerCapture(event.pointerId);
@@ -1657,7 +1656,6 @@
     var previous = stroke.points[stroke.points.length - 1];
     var point = crayonPoint(event);
     if (previous.x === point.x && previous.y === point.y) return;
-    BeachSound.play("draw");
     stroke.points.push(point);
     drawCrayonPoint(point, previous);
   }
