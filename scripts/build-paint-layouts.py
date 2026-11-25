@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAINT = os.path.join(ROOT, "assets", "paint")
 OUT_JS = os.path.join(ROOT, "paint-layouts.js")
 MENU_SVG = os.path.join(PAINT, "menu-preview.svg")
+CRAYON_MENU_SVG = os.path.join(PAINT, "crayon-preview.svg")
 
 PICTURES = ["sun", "crab", "sandcastle", "fish", "starfish", "boat", "shell", "bucket"]
 RASTER_SIZE = 100
@@ -416,25 +417,29 @@ def write_js(all_layouts, all_ink):
     print("wrote", OUT_JS)
 
 
-def write_menu_preview(sun_cells):
+def write_menu_preview(path, cells, ink, numbered):
     parts = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">',
         '<rect width="100" height="100" fill="#fff8ee"/>',
     ]
-    for cell in sun_cells:
+    for cell in cells:
         parts.append(
             '<path d="%s" fill="#fff" stroke="#111" stroke-width="0.7" stroke-linejoin="round"/>'
             % cell["d"]
         )
-        parts.append(
-            '<text x="%s" y="%s" text-anchor="middle" dominant-baseline="middle" '
-            'font-family="Tahoma, sans-serif" font-size="5.2" fill="#333">%d</text>'
-            % (cell["lx"], cell["ly"] + 0.4, cell["color"])
-        )
+    for d in ink:
+        parts.append('<path d="%s" fill="none" stroke="#111" stroke-width="0.8" stroke-linecap="round"/>' % d)
+    if numbered:
+        for cell in cells:
+            parts.append(
+                '<text x="%s" y="%s" text-anchor="middle" dominant-baseline="middle" '
+                'font-family="Tahoma, sans-serif" font-size="5.2" fill="#333">%d</text>'
+                % (cell["lx"], cell["ly"] + 0.4, cell["color"])
+            )
     parts.append("</svg>")
-    with open(MENU_SVG, "w") as f:
+    with open(path, "w") as f:
         f.write("".join(parts))
-    print("wrote", MENU_SVG)
+    print("wrote", path)
 
 
 def _pt(x, y):
@@ -572,10 +577,21 @@ def load_picture(name):
     with open(path) as f:
         scene = parse_scene(f.read())
     validate(name, scene["cells"], PALETTES[name])
+    # Keep numbers clear of facial features and other permanent linework.
+    ink_pixels = set()
+    for d in scene["ink"]:
+        for ring in path_rings(d):
+            for (ax, ay), (bx, by) in zip(ring, ring[1:]):
+                steps = int(max(abs(bx - ax), abs(by - ay))) + 1
+                for step in range(steps + 1):
+                    x = int(ax + (bx - ax) * step / steps)
+                    y = int(ay + (by - ay) * step / steps)
+                    if 0 <= x < RASTER_SIZE and 0 <= y < RASTER_SIZE:
+                        ink_pixels.add(y * RASTER_SIZE + x)
     layout = []
     for cell in scene["cells"]:
         pix = raster_path(cell["d"], RASTER_SIZE)
-        lx, ly = label_point(pix, RASTER_SIZE, RASTER_SIZE)
+        lx, ly = label_point(pix - ink_pixels, RASTER_SIZE, RASTER_SIZE)
         layout.append(
             {
                 "color": cell["color"],
@@ -599,7 +615,8 @@ def main():
         all_layouts[name] = layout
         all_ink[name] = ink
     write_js(all_layouts, all_ink)
-    write_menu_preview(all_layouts["sun"])
+    write_menu_preview(MENU_SVG, all_layouts["sun"], all_ink["sun"], numbered=True)
+    write_menu_preview(CRAYON_MENU_SVG, all_layouts["sun"], all_ink["sun"], numbered=False)
     return 0
 
 
