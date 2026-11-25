@@ -118,7 +118,7 @@ body {
   outline-offset: 4px;
 }
 
-.difficulty-picker {
+.game-picker {
   width: min(34rem, calc(100% - 2rem));
   padding: 1.8rem clamp(0.8rem, 3vw, 1.65rem) 1.9rem;
   border: 6px solid var(--ink);
@@ -129,11 +129,11 @@ body {
   box-shadow: 0 9px 0 var(--ink);
 }
 
-.difficulty-picker::backdrop {
+.game-picker::backdrop {
   background: rgba(27, 42, 74, 0.48);
 }
 
-.difficulty-picker h2 {
+.game-picker h2 {
   margin: 0 2.5rem 1.4rem;
   font: 400 clamp(1.4rem, 4.8vw, 2.5rem) / 1.1 "Luckiest Guy", Fredoka, "Trebuchet MS", sans-serif;
   color: var(--sunflower);
@@ -178,7 +178,7 @@ body {
   pointer-events: none;
 }
 
-.difficulty-close,
+.picker-close,
 .difficulty-toggle {
   appearance: none;
   position: absolute;
@@ -193,7 +193,7 @@ body {
   box-shadow: 0 3px 0 var(--ink);
 }
 
-.difficulty-close {
+.picker-close {
   top: 0.55rem;
   right: 0.55rem;
   font: 700 1.5rem / 1 sans-serif;
@@ -217,7 +217,7 @@ body {
   width: 1.35rem;
 }
 
-.difficulty-close:focus-visible,
+.picker-close:focus-visible,
 .difficulty-toggle:focus-visible {
   outline: 3px solid var(--coral);
   outline-offset: 3px;
@@ -976,6 +976,113 @@ body {
 .path-kid.is-cheering {
   width: 9.2rem;
   animation: celebrate-pop 0.7s ease;
+}
+
+.puzzle-picker {
+  width: min(48rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1rem clamp(0.45rem, 2vw, 1.3rem) 0.65rem;
+}
+
+.puzzle-picker[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.puzzle-picker h2 {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-height: 44px;
+  margin: 0.15rem 2.5rem 0.65rem;
+}
+
+.puzzle-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-content: start;
+  gap: clamp(0.4rem, 1.5vw, 0.9rem);
+  padding: 0.3rem 0.3rem 0.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.puzzle-option {
+  appearance: none;
+  padding: 0.22rem;
+  border: 3px solid var(--ink);
+  border-radius: 0.8rem;
+  background: var(--foam);
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: pointer;
+}
+
+.puzzle-option img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 0.4rem;
+}
+
+.puzzle-option:hover {
+  background: var(--sunflower);
+}
+
+.puzzle-option:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 2px;
+}
+
+.puzzle-screen .sky {
+  justify-content: flex-start;
+  gap: 0.55rem;
+  padding-inline: 0.7rem 4.4rem;
+}
+
+.puzzle-screen .back-btn,
+.puzzle-screen .difficulty-toggle {
+  position: static;
+  min-height: 44px;
+  transform: none;
+}
+
+.puzzle-screen .difficulty-toggle {
+  margin-left: auto;
+}
+
+.puzzle-choose {
+  min-height: 44px;
+  padding: 0.15rem 0.6rem;
+  border-width: 3px;
+  border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
+  box-shadow: 0 3px 0 var(--ink);
+  font-size: 1rem;
+}
+
+@media (max-width: 599px) {
+  .puzzle-options {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (orientation: landscape) and (min-width: 480px) and (max-height: 560px) {
+  .puzzle-options {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 410px) {
+  .puzzle-screen .back-btn {
+    min-width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .puzzle-games-label {
+    display: none;
+  }
 }
 
 .puzzle-stage {

@@ -102,6 +102,14 @@ test("pictureIndex is in range and pictureSrc matches index 0", function () {
   assert.ok(Puzzle.pictureSrc(zero).indexOf("01-beach.jpg") !== -1);
 });
 
+test("a chosen picture is used for the deal", function () {
+  Puzzle.pictures.forEach(function (picture, index) {
+    var s = Puzzle.createSession({ difficulty: "easy", pictureIndex: index, random: always(0.5) });
+    assert.strictEqual(s.pictureIndex, index);
+    assert.strictEqual(Puzzle.pictureSrc(s), picture.src);
+  });
+});
+
 test("corner piece 0 has flat north and west", function () {
   var s = Puzzle.createSession({ difficulty: "easy", random: always(0) });
   assert.strictEqual(Puzzle.edge(s, 0, "n"), "flat");
