@@ -129,7 +129,8 @@ body {
   box-shadow: 0 9px 0 var(--ink);
 }
 
-.difficulty-picker::backdrop {
+.difficulty-picker::backdrop,
+.picture-picker::backdrop {
   background: rgba(27, 42, 74, 0.48);
 }
 
@@ -179,6 +180,7 @@ body {
 }
 
 .difficulty-close,
+.picture-picker-close,
 .difficulty-toggle {
   appearance: none;
   position: absolute;
@@ -193,7 +195,8 @@ body {
   box-shadow: 0 3px 0 var(--ink);
 }
 
-.difficulty-close {
+.difficulty-close,
+.picture-picker-close {
   top: 0.55rem;
   right: 0.55rem;
   font: 700 1.5rem / 1 sans-serif;
@@ -218,6 +221,7 @@ body {
 }
 
 .difficulty-close:focus-visible,
+.picture-picker-close:focus-visible,
 .difficulty-toggle:focus-visible {
   outline: 3px solid var(--coral);
   outline-offset: 3px;
@@ -1162,6 +1166,112 @@ body {
   grid-template-rows: auto 1fr auto;
 }
 
+.picture-picker {
+  width: min(44rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0.8rem clamp(0.7rem, 2.5vw, 1.4rem) 1.2rem;
+  border: 5px solid var(--ink);
+  border-radius: 1.9rem 1.5rem 1.85rem 1.55rem;
+  background: linear-gradient(#fff3c6ee, #fff3c699), url("assets/bg-sand.jpg") center / cover, var(--sand);
+  color: var(--ink);
+  box-shadow: 0 7px 0 var(--ink);
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.picture-picker h2 {
+  margin: 0.25rem 2.8rem 0.9rem;
+  min-height: 2rem;
+  text-align: center;
+  font: 700 clamp(1.45rem, 4vw, 2.25rem) / 1.1 Fredoka, "Trebuchet MS", sans-serif;
+}
+
+.picture-choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.picture-choice.btn {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  padding: 0.4rem 0.3rem;
+  border-width: 3px;
+  border-radius: 1rem 0.85rem 0.95rem 0.85rem;
+  background: var(--foam);
+  font-size: clamp(1rem, 2.5vw, 1.25rem);
+  box-shadow: 0 4px 0 var(--ink);
+  touch-action: manipulation;
+}
+
+.picture-choice[aria-current="true"] {
+  background: #a0e3df;
+}
+
+.picture-choice svg {
+  display: block;
+  width: min(100%, clamp(3rem, 14dvh, 8rem));
+  aspect-ratio: 1;
+  border: 2px solid var(--ink);
+  border-radius: 0.55rem;
+  stroke: var(--ink);
+  stroke-width: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+@media (max-width: 34rem) {
+  .picture-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 34rem) and (max-height: 44rem) {
+  .picture-choices {
+    row-gap: 0.5rem;
+  }
+
+  .picture-choice.btn {
+    padding-block: 0.3rem;
+  }
+
+  .picture-choice svg {
+    width: min(100%, clamp(3rem, 11dvh, 8rem));
+  }
+}
+
+.paint-sky {
+  justify-content: flex-start;
+  gap: clamp(0.4rem, 2vw, 0.75rem);
+  padding-inline: 0.7rem 4.4rem;
+}
+
+.paint-sky .back-btn {
+  position: relative;
+  inset: auto;
+  transform: none;
+  min-height: 44px;
+}
+
+.picture-toggle.btn {
+  margin-right: auto;
+  min-height: 44px;
+  padding: 0.2rem 0.65rem;
+  border-width: 4px;
+  border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
+  background: var(--foam);
+  font-size: 1rem;
+  box-shadow: 0 3px 0 var(--ink);
+}
+
+@media (max-width: 27rem) {
+  .paint-sky .sun.small {
+    display: none;
+  }
+}
+
 .paint-stage {
   position: relative;
   min-height: 0;
@@ -1274,10 +1384,7 @@ body {
 
 .done-btn {
   appearance: none;
-  position: absolute;
-  right: 4.4rem;
-  top: 50%;
-  transform: translateY(-50%);
+  min-height: 44px;
   border: 4px solid var(--ink);
   background: var(--sunflower);
   color: var(--ink);
@@ -1288,12 +1395,29 @@ body {
   border-radius: 999px;
   cursor: pointer;
   box-shadow: 0 3px 0 var(--ink);
-  z-index: 2;
 }
 
 .done-btn:focus-visible {
   outline: 3px solid var(--coral);
   outline-offset: 3px;
+}
+
+@media (max-width: 23rem) {
+  .paint-sky {
+    gap: 0.35rem;
+  }
+
+  .paint-sky .back-btn,
+  .paint-sky .picture-toggle,
+  .paint-sky .done-btn {
+    padding-inline: 0.38rem;
+    font-size: 0.92rem;
+  }
+
+  .paint-sky .back-btn .btn-icon img {
+    width: 1.2rem;
+    height: 1.2rem;
+  }
 }
 
 .crayon-blobs {

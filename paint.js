@@ -111,7 +111,9 @@
   function createSession(opts) {
     opts = opts || {};
     var random = typeof opts.random === "function" ? opts.random : Math.random;
-    var pictureIndex = pickIndex(PICTURE_COUNT, random);
+    var pictureIndex = Number.isInteger(opts.pictureIndex) && opts.pictureIndex >= 0 && opts.pictureIndex < PICTURE_COUNT
+      ? opts.pictureIndex
+      : pickIndex(PICTURE_COUNT, random);
     var cells = layout(pictureIndex).map(function (c) {
       return { id: c.id, color: c.color };
     });
