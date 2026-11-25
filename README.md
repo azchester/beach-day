@@ -83,7 +83,7 @@ Tap Paint by Number and pick a beach picture. Tap a numbered pot, then tap every
 
 Tap Crayon and pick a beach picture. Tap a color pot (the first one is already picked), then drag to crayon the picture. The outlines stay on top of the marks. Tap **Done** when you are finished.
 
-In either game, tap **Pictures** to choose another scene and start a fresh page.
+In either game, tap the gallery icon to choose another scene and start a fresh page.
 
 Tap **Games** any time to come back to the menu.
 
