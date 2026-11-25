@@ -63,9 +63,11 @@ In the last three-star round, the shell pool wants **orange shells**. An orange 
 
 ### Beach Puzzle
 
-Tap Beach Puzzle. One of twelve beach pictures is cut into pieces and dumped onto the sand along the bottom. One star has 9 pieces, two stars has 16, and three stars has 25. Drag a piece next to its neighbor. If they belong together they snap. No timer, no score.
+Tap Beach Puzzle and choose one of twelve beach pictures. One star has 9 pieces, two stars has 16, and three stars has 25. Drag a piece next to its neighbor. If they belong together they snap. No timer, no score.
 
-Tap the small picture in the corner to peek at the finished scene; tap X to close it.
+Tap **Puzzles** during play or **Play again** after finishing to pick a picture. Changing stars starts a fresh round with the same picture.
+
+Tap the small picture in the corner to peek at the finished scene. Tap X to close it.
 Tap the broom button to line clumps along the top and leftover pieces along the bottom.
 Pieces stay on the sand. The sand itself does not slide.
 

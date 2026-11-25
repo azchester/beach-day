@@ -34,6 +34,7 @@
 
   var menuScreen = document.getElementById("menu-screen");
   var difficultyPicker = document.getElementById("difficulty-picker");
+  var puzzlePicker = document.getElementById("puzzle-picker");
   var playScreen = document.getElementById("play-screen");
   var pathScreen = document.getElementById("path-screen");
   var sandEl = document.getElementById("sand");
@@ -42,6 +43,8 @@
   var pathHint = document.getElementById("path-hint");
   var pathBoard = document.getElementById("path-board");
   var puzzleScreen = document.getElementById("puzzle-screen");
+  var puzzleOptions = document.getElementById("puzzle-options");
+  var choosePuzzle = document.getElementById("choose-puzzle");
   var puzzleField = document.getElementById("puzzle-field");
   var puzzlePreview = document.getElementById("puzzle-preview");
   var puzzlePreviewImg = document.getElementById("puzzle-preview-img");
@@ -81,7 +84,7 @@
   var menuCrab = document.getElementById("menu-crab");
   var difficultyTitle = document.getElementById("difficulty-title");
   var difficultyButtons = difficultyPicker.querySelectorAll("[data-difficulty]");
-  var difficultyClose = difficultyPicker.querySelector(".difficulty-close");
+  var difficultyClose = difficultyPicker.querySelector(".picker-close");
   var difficultySaveStatus = document.getElementById("difficulty-save-status");
   var difficultyLevels = ["easy", "medium", "hard"];
   var difficultyKeyPrefix = "beach-day.default-player.difficulty.";
@@ -548,7 +551,7 @@
   });
 
   document.addEventListener("keydown", function (event) {
-    if (menuScreen.hidden || difficultyPicker.open) return;
+    if (menuScreen.hidden || difficultyPicker.open || puzzlePicker.open) return;
     if (event.target.closest && event.target.closest("[data-sound-toggle]")) return;
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
@@ -617,19 +620,21 @@
 
   document.addEventListener("click", function (event) {
     var control = event.target.closest ? event.target.closest(
-      ".exhibit, [data-back], [data-change-difficulty], [data-difficulty], .difficulty-close, #more-games, #play-again, #puzzle-preview, #puzzle-peek-close, #puzzle-peek-dim"
+      ".exhibit, [data-back], [data-change-difficulty], [data-difficulty], .picker-close, #more-games, #play-again, #choose-puzzle, .puzzle-option, #puzzle-preview, #puzzle-peek-close, #puzzle-peek-dim"
     ) : null;
     if (control && !control.disabled) BeachSound.play("tap");
   });
 
   playAgainBtn.addEventListener("click", function () {
+    if (activeGame === "puzzle") {
+      puzzlePicker.showModal();
+      return;
+    }
     BeachSound.stopEffects();
     hideCheer();
     if (activeGame === "path") {
       pathSession = CrabPath.playAgain(pathSession);
       renderPath();
-    } else if (activeGame === "puzzle") {
-      startPuzzleDeal(Puzzle.playAgain(puzzleSession));
     } else if (activeGame === "paint") {
       paintSession = Paint.playAgain(paintSession);
       renderPaint();
@@ -971,9 +976,32 @@
     return d + " Z";
   }
 
-  function startPuzzle(difficulty) {
-    showActivity("puzzle", puzzleScreen);
-    startPuzzleDeal(Puzzle.createSession({ difficulty: difficulty }));
+  function startPuzzle(difficulty, restartRound) {
+    if (restartRound) {
+      dealPuzzle(difficulty, puzzleSession.pictureIndex);
+    } else {
+      puzzlePicker.showModal();
+    }
+  }
+
+  function buildPuzzleOptions() {
+    Puzzle.pictures.forEach(function (picture, index) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "puzzle-option";
+      var img = document.createElement("img");
+      img.src = picture.src;
+      img.alt = picture.name;
+      img.draggable = false;
+      img.loading = "lazy";
+      button.appendChild(img);
+      button.addEventListener("click", function () {
+        puzzlePicker.close();
+        dealPuzzle(activeDifficulty, index);
+        choosePuzzle.focus();
+      });
+      puzzleOptions.appendChild(button);
+    });
   }
 
   function fieldSize() {
@@ -1030,9 +1058,10 @@
     applyPuzzlePos();
   }
 
-  function startPuzzleDeal(next) {
+  function dealPuzzle(difficulty, pictureIndex) {
+    showActivity("puzzle", puzzleScreen);
     closePuzzlePeek();
-    puzzleSession = next;
+    puzzleSession = Puzzle.createSession({ difficulty: difficulty, pictureIndex: pictureIndex });
 
     // Keep a loose pile on the lower sand and leave room above to assemble the picture.
     var field = puzzleField.getBoundingClientRect();
@@ -1041,7 +1070,7 @@
     var tidyButton = rectOnField(puzzleTidy, field);
     var gap = 8;
     var width = Math.max(1, Math.min(kid.x, tidyButton.x) - gap * 2);
-    var count = next.rows * next.cols;
+    var count = puzzleSession.rows * puzzleSession.cols;
     var pileWidth = width * (count > 16 ? 0.88 : 0.74);
     var pileHeight = Math.max(1, Math.min(field.height * 0.48, field.height - preview.y - preview.h - gap * 2));
     var cols = Math.min(count, Math.ceil(Math.sqrt(count * pileWidth / pileHeight)));
@@ -1053,7 +1082,7 @@
     var stepX = puzzleCell * 1.04;
     var stepY = puzzleCell * 0.85;
     var top = field.height - gap - box - (rows - 1) * stepY - puzzleCell * 0.18;
-    var dealOrder = next.groups.map(function (group) { return group[0]; });
+    var dealOrder = puzzleSession.groups.map(function (group) { return group[0]; });
     for (var i = dealOrder.length - 1; i > 0; i--) {
       var j = Math.floor(Math.random() * (i + 1));
       var saved = dealOrder[i];
@@ -1644,6 +1673,8 @@
   if (puzzlePreview) puzzlePreview.addEventListener("click", openPuzzlePeek);
   if (puzzlePeekClose) puzzlePeekClose.addEventListener("click", closePuzzlePeek);
   if (puzzlePeekDim) puzzlePeekDim.addEventListener("click", closePuzzlePeek);
+  choosePuzzle.addEventListener("click", function () { puzzlePicker.showModal(); });
+  buildPuzzleOptions();
 
   window.addEventListener("resize", function () {
     if (menuScreen && !menuScreen.hidden) placeMenuCrab(menuPick);

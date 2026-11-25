@@ -6,18 +6,18 @@
   "use strict";
 
   var PICTURES = [
-    "assets/puzzles/01-beach.jpg",
-    "assets/puzzles/02-sandcastle.jpg",
-    "assets/puzzles/03-crab.jpg",
-    "assets/puzzles/04-dolphins.jpg",
-    "assets/puzzles/05-mermaid.jpg",
-    "assets/puzzles/06-kite.jpg",
-    "assets/puzzles/07-treasure.jpg",
-    "assets/puzzles/08-whale.jpg",
-    "assets/puzzles/09-night.jpg",
-    "assets/puzzles/10-shell-boat.jpg",
-    "assets/puzzles/11-rainbow.jpg",
-    "assets/puzzles/12-starfish.jpg"
+    { name: "Beach", src: "assets/puzzles/01-beach.jpg" },
+    { name: "Sandcastle", src: "assets/puzzles/02-sandcastle.jpg" },
+    { name: "Crab", src: "assets/puzzles/03-crab.jpg" },
+    { name: "Dolphins", src: "assets/puzzles/04-dolphins.jpg" },
+    { name: "Mermaid", src: "assets/puzzles/05-mermaid.jpg" },
+    { name: "Kite", src: "assets/puzzles/06-kite.jpg" },
+    { name: "Treasure", src: "assets/puzzles/07-treasure.jpg" },
+    { name: "Whale", src: "assets/puzzles/08-whale.jpg" },
+    { name: "Beach at night", src: "assets/puzzles/09-night.jpg" },
+    { name: "Shell boat", src: "assets/puzzles/10-shell-boat.jpg" },
+    { name: "Rainbow", src: "assets/puzzles/11-rainbow.jpg" },
+    { name: "Starfish", src: "assets/puzzles/12-starfish.jpg" }
   ];
 
   var PICTURE_COUNT = PICTURES.length;
@@ -95,9 +95,13 @@
     for (id = 0; id < rows * cols; id++) {
       groups.push([id]);
     }
+    var pictureIndex = opts.pictureIndex;
+    if (!Number.isInteger(pictureIndex) || pictureIndex < 0 || pictureIndex >= PICTURE_COUNT) {
+      pictureIndex = pickIndex(PICTURE_COUNT, random);
+    }
     return {
       difficulty: difficulty,
-      pictureIndex: pickIndex(PICTURE_COUNT, random),
+      pictureIndex: pictureIndex,
       rows: rows,
       cols: cols,
       vSeams: vSeams,
@@ -108,7 +112,7 @@
   }
 
   function pictureSrc(session) {
-    return PICTURES[session.pictureIndex];
+    return PICTURES[session.pictureIndex]?.src;
   }
 
   function rowOf(session, id) {
@@ -213,6 +217,7 @@
   }
 
   var Puzzle = {
+    pictures: PICTURES,
     PICTURE_COUNT: PICTURE_COUNT,
     grid: grid,
     createSession: createSession,

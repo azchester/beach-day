@@ -112,12 +112,12 @@
         </div>
       </section>
 
-      <dialog id="difficulty-picker" class="difficulty-picker" aria-labelledby="difficulty-title">
+      <dialog id="difficulty-picker" class="game-picker difficulty-picker" aria-labelledby="difficulty-title">
         <button type="button" class="sound-toggle" data-sound-toggle aria-label="Sound" aria-pressed="true" title="Turn sound off">
           <span class="sound-mark" aria-hidden="true"><span class="speaker-box"></span><span class="speaker-cone"></span><span class="sound-waves"></span><span class="sound-slash"></span></span>
         </button>
         <form method="dialog">
-          <button class="difficulty-close" aria-label="Close difficulty picker">×</button>
+          <button class="picker-close" aria-label="Close difficulty picker">×</button>
         </form>
         <h2 id="difficulty-title">Tide Pool Tidy</h2>
         <div class="difficulty-row">
@@ -135,6 +135,14 @@
           </button>
         </div>
         <p id="difficulty-save-status" role="status" hidden></p>
+      </dialog>
+
+      <dialog id="puzzle-picker" class="game-picker puzzle-picker" aria-labelledby="puzzle-picker-title">
+        <form method="dialog">
+          <button class="picker-close" aria-label="Close puzzle picker">×</button>
+        </form>
+        <h2 id="puzzle-picker-title">Choose a puzzle</h2>
+        <div id="puzzle-options" class="puzzle-options"></div>
       </dialog>
 
       <section id="play-screen" class="screen play-screen hidden" hidden>
@@ -175,12 +183,13 @@
 
       <section id="puzzle-screen" class="screen path-screen puzzle-screen hidden" hidden>
         <div class="sky">
-          <button type="button" class="back-btn" data-back>
+          <button type="button" class="back-btn" data-back aria-label="Games">
             <span class="btn-icon" aria-hidden="true">
               <img src="assets/icon-beach-hut.png" alt="" />
             </span>
-            Games
+            <span class="puzzle-games-label">Games</span>
           </button>
+          <button type="button" id="choose-puzzle" class="btn puzzle-choose" aria-haspopup="dialog">Puzzles</button>
           <button type="button" class="difficulty-toggle" data-change-difficulty aria-haspopup="dialog" aria-label="Change difficulty"></button>
         </div>
         <div class="puzzle-stage">
