@@ -1,0 +1,220 @@
+"use strict";
+
+const { createHash, randomBytes, randomUUID } = require("node:crypto");
+const { mkdirSync } = require("node:fs");
+const { dirname } = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+
+const DAY = 24 * 60 * 60 * 1000;
+const INVITE_LIFETIME = 7 * DAY;
+const SESSION_LIFETIME = 30 * DAY;
+const CHILD_ICONS = ["crab", "shell", "castle", "bucket", "sun", "hut"];
+const hashToken = token => createHash("sha256").update(token).digest("hex");
+const newToken = () => randomBytes(32).toString("base64url");
+const validToken = token => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
+
+function openStore(filename, now = Date.now) {
+  if (filename !== ":memory:") mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(filename);
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+    PRAGMA secure_delete = ON;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS invites (
+      token_hash TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL,
+      redeemed_at INTEGER
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS households (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS children (
+      id TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      nickname TEXT NOT NULL,
+      icon TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS children_household ON children(household_id);
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      child_id TEXT REFERENCES children(id) ON DELETE SET NULL,
+      parent_until INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS difficulty (
+      child_id TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+      game TEXT NOT NULL CHECK(game IN ('tidy', 'puzzle', 'path')),
+      level TEXT NOT NULL CHECK(level IN ('easy', 'medium', 'hard')),
+      PRIMARY KEY (child_id, game)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS avatars (
+      child_id TEXT PRIMARY KEY REFERENCES children(id) ON DELETE CASCADE,
+      version TEXT NOT NULL,
+      image BLOB NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS deletion_requests (
+      id TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      target TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('sending', 'sent', 'failed')),
+      updated_at INTEGER NOT NULL,
+      UNIQUE(household_id, target)
+    ) STRICT;
+  `);
+
+  function transaction(work) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  function issueInvite() {
+    const token = newToken();
+    db.prepare("INSERT INTO invites VALUES (?, ?, NULL)").run(hashToken(token), now() + INVITE_LIFETIME);
+    return token;
+  }
+
+  function inviteAvailable(token) {
+    return validToken(token) && Boolean(db.prepare(
+      "SELECT 1 FROM invites WHERE token_hash = ? AND redeemed_at IS NULL AND expires_at > ?"
+    ).get(hashToken(token), now()));
+  }
+
+  function householdByEmail(email) {
+    return db.prepare("SELECT * FROM households WHERE email = ?").get(email);
+  }
+
+  function redeemInvite(token, email, passwordHash) {
+    return transaction(() => {
+      if (!inviteAvailable(token)) return null;
+      if (householdByEmail(email)) return null;
+      const id = randomUUID();
+      db.prepare("INSERT INTO households VALUES (?, ?, ?)").run(id, email, passwordHash);
+      db.prepare("UPDATE invites SET redeemed_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
+      return id;
+    });
+  }
+
+  function startSession(householdId, parentUntil, oldToken) {
+    const token = newToken();
+    transaction(() => {
+      endSession(oldToken);
+      db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now());
+      db.prepare("INSERT INTO sessions VALUES (?, ?, NULL, ?, ?)").run(
+        hashToken(token), householdId, parentUntil, now() + SESSION_LIFETIME
+      );
+    });
+    return token;
+  }
+
+  function sessionFor(token) {
+    if (!validToken(token)) return null;
+    return db.prepare(`
+      SELECT sessions.*, households.email
+      FROM sessions JOIN households ON households.id = sessions.household_id
+      WHERE token_hash = ? AND expires_at > ?
+    `).get(hashToken(token), now());
+  }
+
+  function switchSession(session, childId, parentUntil) {
+    const token = newToken();
+    const result = db.prepare(`
+      UPDATE sessions SET token_hash = ?, child_id = ?, parent_until = ?, expires_at = ?
+      WHERE token_hash = ? AND expires_at > ?
+    `).run(hashToken(token), childId, parentUntil, now() + SESSION_LIFETIME, session.token_hash, now());
+    return result.changes ? token : null;
+  }
+
+  function endSession(token) {
+    if (validToken(token)) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+  }
+
+  function children(householdId) {
+    return db.prepare(`
+      SELECT children.id, nickname, icon, avatars.version AS avatar_version
+      FROM children LEFT JOIN avatars ON avatars.child_id = children.id
+      WHERE household_id = ? ORDER BY children.rowid
+    `).all(householdId);
+  }
+
+  function child(householdId, childId) {
+    return db.prepare("SELECT id, nickname, icon FROM children WHERE household_id = ? AND id = ?").get(householdId, childId);
+  }
+
+  function addChild(householdId, nickname, icon) {
+    const id = randomUUID();
+    db.prepare("INSERT INTO children VALUES (?, ?, ?, ?)").run(id, householdId, nickname, icon);
+    return { id, nickname, icon };
+  }
+
+  function preferences(childId) {
+    return Object.fromEntries(db.prepare("SELECT game, level FROM difficulty WHERE child_id = ?").all(childId).map(
+      ({ game, level }) => [game, level]
+    ));
+  }
+
+  function saveDifficulty(childId, game, level) {
+    db.prepare(`
+      INSERT INTO difficulty VALUES (?, ?, ?)
+      ON CONFLICT(child_id, game) DO UPDATE SET level = excluded.level
+    `).run(childId, game, level);
+  }
+
+  function avatarVersion(childId) {
+    return db.prepare("SELECT version FROM avatars WHERE child_id = ?").get(childId)?.version || null;
+  }
+
+  function avatarImage(childId, version) {
+    return db.prepare("SELECT image FROM avatars WHERE child_id = ? AND version = ?").get(childId, version)?.image || null;
+  }
+
+  function saveAvatar(childId, version, image) {
+    db.prepare(`
+      INSERT INTO avatars VALUES (?, ?, ?)
+      ON CONFLICT(child_id) DO UPDATE SET version = excluded.version, image = excluded.image
+    `).run(childId, version, image);
+  }
+
+  function deleteAvatar(childId) {
+    db.prepare("DELETE FROM avatars WHERE child_id = ?").run(childId);
+  }
+
+  function beginDeletionRequest(householdId, target) {
+    return transaction(() => {
+      const existing = db.prepare("SELECT * FROM deletion_requests WHERE household_id = ? AND target = ?").get(householdId, target);
+      if (existing?.state === "sent") return { id: existing.id, state: "sent" };
+      if (existing?.state === "sending" && existing.updated_at > now() - 5 * 60 * 1000) {
+        return { id: existing.id, state: "pending" };
+      }
+      const id = existing?.id || randomUUID();
+      db.prepare(`
+        INSERT INTO deletion_requests VALUES (?, ?, ?, 'sending', ?)
+        ON CONFLICT(household_id, target) DO UPDATE SET state = 'sending', updated_at = excluded.updated_at
+      `).run(id, householdId, target, now());
+      return { id, state: "sending" };
+    });
+  }
+
+  function finishDeletionRequest(id, state) {
+    db.prepare("UPDATE deletion_requests SET state = ?, updated_at = ? WHERE id = ?").run(state, now(), id);
+  }
+
+  return {
+    close: () => db.close(), issueInvite, inviteAvailable, redeemInvite, householdByEmail,
+    startSession, sessionFor, switchSession, endSession, children, child, addChild,
+    preferences, saveDifficulty, avatarVersion, avatarImage, saveAvatar, deleteAvatar,
+    beginDeletionRequest, finishDeletionRequest
+  };
+}
+
+module.exports = { openStore, CHILD_ICONS, SESSION_LIFETIME };

@@ -8,11 +8,13 @@
   var selectedId = null;
   var menuPick = "tidy";
   var cheerTimer = null;
-  var pathAdvanceTimer = null;
   var hopTimer = null;
   var celebrateTimer = null;
-  var KID_IDLE = "assets/kid.png";
-  var KID_CELEBRATE = [
+  var profile = JSON.parse(document.getElementById("player-settings").textContent);
+  var DEFAULT_KID = "assets/kid.png";
+  var personalizedKid = profile && profile.avatar;
+  var KID_IDLE = personalizedKid || DEFAULT_KID;
+  var KID_CELEBRATE = personalizedKid ? [personalizedKid] : [
     "assets/kid.png",
     "assets/kid-cele-1.png",
     "assets/kid-cele-2.png",
@@ -20,8 +22,8 @@
     "assets/kid-cele-2.png",
     "assets/kid-cele-3.png"
   ];
-  var KID_THINK = "assets/kid-think.png";
-  var KID_LOOK = "assets/kid-look.png";
+  var KID_THINK = personalizedKid || "assets/kid-think.png";
+  var KID_LOOK = personalizedKid || "assets/kid-look.png";
   var kidState = "still";
   var kidIdleTimer = null;
   var kidPoseTimer = null;
@@ -31,7 +33,7 @@
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   var menuScreen = document.getElementById("menu-screen");
-  var difficultyScreen = document.getElementById("difficulty-screen");
+  var difficultyPicker = document.getElementById("difficulty-picker");
   var playScreen = document.getElementById("play-screen");
   var pathScreen = document.getElementById("path-screen");
   var sandEl = document.getElementById("sand");
@@ -58,12 +60,15 @@
   var crayonLines = document.getElementById("crayon-lines");
   var crayonCanvas = document.getElementById("crayon-canvas");
   var crayonPots = document.getElementById("crayon-pots");
+  var crayonEraser = document.getElementById("crayon-eraser");
+  var crayonUndo = document.getElementById("crayon-undo");
   var crayonDone = document.getElementById("crayon-done");
   var crayonPage = document.getElementById("crayon-page");
   var crayonSession = null;
   var crayonCtx = null;
-  var crayonDrawing = false;
-  var crayonLast = null;
+  var crayonErasing = false;
+  var crayonStrokes = [];
+  var crayonPointer = null;
   var puzzleSession = null;
   var puzzlePos = {};
   var puzzleCell = 72;
@@ -74,8 +79,21 @@
   var moreGamesBtn = document.getElementById("more-games");
   var exhibits = document.getElementById("exhibits");
   var menuCrab = document.getElementById("menu-crab");
-  var difficultyTitle = document.querySelector("#difficulty-screen h1");
-  var pendingGame = "tidy";
+  var difficultyTitle = document.getElementById("difficulty-title");
+  var difficultyButtons = difficultyPicker.querySelectorAll("[data-difficulty]");
+  var difficultyClose = difficultyPicker.querySelector(".difficulty-close");
+  var difficultySaveStatus = document.getElementById("difficulty-save-status");
+  var difficultyLevels = ["easy", "medium", "hard"];
+  var difficultyKeyPrefix = "beach-day.default-player.difficulty.";
+  var difficultyChoices = profile ? profile.difficulty : {};
+  var difficultySaving = false;
+  var difficultyGame = null;
+  var activeDifficulty = null;
+  var leveledGames = {
+    tidy: { screen: playScreen, start: startTidy },
+    path: { screen: pathScreen, start: startPath },
+    puzzle: { screen: puzzleScreen, start: startPuzzle }
+  };
 
   function show(el) {
     el.hidden = false;
@@ -88,6 +106,8 @@
   }
 
   function hideCheer() {
+    window.clearTimeout(cheerTimer);
+    cheerTimer = null;
     hide(cheerEl);
     cheerEl.classList.remove("is-puzzle");
     cheerEl.classList.remove("is-paint");
@@ -96,10 +116,6 @@
     if (crayonScreen) crayonScreen.classList.remove("is-won");
     hide(playAgainBtn);
     hide(moreGamesBtn);
-    if (pathAdvanceTimer) {
-      window.clearTimeout(pathAdvanceTimer);
-      pathAdvanceTimer = null;
-    }
     stopCelebrate();
     maybeStartKidIdle();
   }
@@ -122,15 +138,26 @@
 
   function paintKids() {
     document.querySelectorAll("[data-kid]").forEach(function (el) {
-      el.innerHTML = '<img class="kid-art" src="' + KID_IDLE + '" alt="" draggable="false" />';
-    });
-    document.querySelectorAll(".kid-art").forEach(function (img) {
+      var img = document.createElement("img");
+      img.className = "kid-art";
+      img.alt = "";
+      img.draggable = false;
       img.addEventListener("error", function () {
+        if (personalizedKid && img.getAttribute("src") === personalizedKid) {
+          personalizedKid = null;
+          KID_IDLE = KID_THINK = KID_LOOK = DEFAULT_KID;
+          KID_CELEBRATE = [DEFAULT_KID];
+          setKidSrc(DEFAULT_KID);
+          return;
+        }
         if (img.getAttribute("src") === KID_IDLE) return;
         resetKidArt(img);
         kidState = "still";
       });
+      img.src = KID_IDLE;
+      el.replaceChildren(img);
     });
+    if (personalizedKid) return;
     [KID_THINK, KID_LOOK].forEach(function (src) {
       var pre = new Image();
       pre.src = src;
@@ -139,7 +166,7 @@
 
   function setKidSrc(src) {
     document.querySelectorAll(".kid-art").forEach(function (img) {
-      img.src = src;
+      if (img.getAttribute("src") !== src) img.src = src;
     });
   }
 
@@ -155,6 +182,7 @@
   }
 
   function celebrateKid() {
+    BeachSound.play("celebrate");
     stopKidIdle();
     stopCelebrate();
     var cheerKid = document.querySelector(".cheer-kid");
@@ -340,7 +368,7 @@
   function poolPicture(picture) {
     if (picture === "orange-shell") return art("shell", "scallop", "orange");
     if (picture === "shell") return art("shell", "scallop", "peach");
-    if (picture === "rock") return art("rock", "pebble", "gray");
+    if (picture === "rock") return art("rock", "pebble", "gray") + art("rock", "driftwood", "brown");
     return art("sandcastle", "turret", "sand");
   }
 
@@ -365,20 +393,35 @@
   }
 
   function goMenu() {
+    BeachSound.stopEffects();
     stopKidIdle();
-    if (cheerTimer) window.clearTimeout(cheerTimer);
-    if (hopTimer) window.clearTimeout(hopTimer);
+    window.clearTimeout(hopTimer);
+    if (difficultyPicker.open) difficultyPicker.close();
     activeGame = null;
+    activeDifficulty = null;
+    drag = null;
+    crayonEndDraw();
     hide(playScreen);
     hide(pathScreen);
     hide(puzzleScreen);
     hide(paintScreen);
     hide(crayonScreen);
-    hide(difficultyScreen);
     closePuzzlePeek();
     hideCheer();
     show(menuScreen);
     setMenuPick(menuPick || "tidy", false);
+  }
+
+  function showActivity(game, screen) {
+    BeachSound.stopEffects();
+    activeGame = game;
+    drag = null;
+    hide(menuScreen);
+    [playScreen, pathScreen, puzzleScreen, paintScreen, crayonScreen].forEach(function (activity) {
+      if (activity === screen) show(activity);
+      else hide(activity);
+    });
+    hideCheer();
   }
 
   function placeMenuCrab(game) {
@@ -406,9 +449,68 @@
     }
   }
 
+  function savedDifficulty(game) {
+    if (difficultyChoices[game]) return difficultyChoices[game];
+    if (profile) return null;
+    try {
+      var level = window.localStorage.getItem(difficultyKeyPrefix + game);
+      if (difficultyLevels.indexOf(level) !== -1) return level;
+    } catch (err) {
+      // Play and remember choices for this page when storage is unavailable.
+    }
+    return null;
+  }
+
+  async function saveDifficulty(game, level) {
+    if (profile) {
+      var response = await fetch("/api/player/difficulty", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ childId: profile.childId, game: game, level: level })
+      });
+      if (response.status === 401 || response.status === 409) {
+        window.location.assign("/");
+        return false;
+      }
+      if (!response.ok) throw new Error("Couldn't save the difficulty.");
+      difficultyChoices[game] = level;
+      return true;
+    }
+    difficultyChoices[game] = level;
+    try {
+      window.localStorage.setItem(difficultyKeyPrefix + game, level);
+    } catch (err) {
+      // The in-memory choice is still used when the child returns to the game.
+    }
+    return true;
+  }
+
+  function showDifficultyPicker(game, current) {
+    if (difficultyPicker.open) return;
+    difficultyGame = game;
+    difficultySaveStatus.hidden = true;
+    difficultyTitle.textContent = exhibits.querySelector('[data-game="' + game + '"] .exhibit-name').textContent;
+    var selectedButton = null;
+    difficultyButtons.forEach(function (button) {
+      var selected = button.dataset.difficulty === current;
+      button.setAttribute("aria-pressed", String(selected));
+      if (selected) selectedButton = button;
+    });
+    difficultyPicker.showModal();
+    (selectedButton || difficultyButtons[0]).focus();
+  }
+
+  function startLeveledGame(game, level, restartRound) {
+    var activity = leveledGames[game];
+    var count = difficultyLevels.indexOf(level) + 1;
+    var control = activity.screen.querySelector("[data-change-difficulty]");
+    control.innerHTML = '<img class="difficulty-star" src="assets/icon-star.svg" alt="" />'.repeat(count);
+    control.setAttribute("aria-label", "Change difficulty, " + count + (count === 1 ? " star" : " stars"));
+    activeDifficulty = level;
+    activity.start(level, restartRound);
+  }
+
   function openGame(game) {
-    hideCheer();
-    pendingGame = game;
     if (game === "paint") {
       startPaint();
       return;
@@ -417,17 +519,9 @@
       startCrayon();
       return;
     }
-    if (difficultyTitle) {
-      difficultyTitle.textContent =
-        game === "path" ? "Crab Path" : game === "puzzle" ? "Beach Puzzle" : "Tide Pool Tidy";
-    }
-    hide(menuScreen);
-    hide(playScreen);
-    hide(pathScreen);
-    hide(puzzleScreen);
-    hide(paintScreen);
-    hide(crayonScreen);
-    show(difficultyScreen);
+    var level = savedDifficulty(game);
+    if (level) startLeveledGame(game, level, false);
+    else showDifficultyPicker(game, null);
   }
 
   exhibits.addEventListener("pointerenter", function (event) {
@@ -454,7 +548,8 @@
   });
 
   document.addEventListener("keydown", function (event) {
-    if (menuScreen.hidden) return;
+    if (menuScreen.hidden || difficultyPicker.open) return;
+    if (event.target.closest && event.target.closest("[data-sound-toggle]")) return;
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
       var games = BeachMenu.gameIds(exhibits.querySelectorAll(".exhibit"));
@@ -468,6 +563,8 @@
     }
     if (event.key === "Enter" && menuPick) {
       event.preventDefault();
+      window.clearTimeout(hopTimer);
+      BeachSound.play("tap");
       openGame(menuPick);
     }
   });
@@ -476,18 +573,57 @@
     btn.addEventListener("click", goMenu);
   });
 
-  document.querySelectorAll("[data-difficulty]").forEach(function (btn) {
+  document.querySelectorAll("[data-change-difficulty]").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      if (pendingGame === "path") startPath(btn.dataset.difficulty);
-      else if (pendingGame === "puzzle") startPuzzle(btn.dataset.difficulty);
-      else startTidy(btn.dataset.difficulty);
+      showDifficultyPicker(activeGame, activeDifficulty);
     });
+  });
+
+  difficultyButtons.forEach(function (btn) {
+    btn.addEventListener("click", async function () {
+      if (difficultySaving) return;
+      var game = difficultyGame;
+      var level = btn.dataset.difficulty;
+      var restartRound = activeGame === game;
+      if (restartRound && activeDifficulty === level) {
+        difficultyPicker.close();
+        return;
+      }
+      difficultySaving = true;
+      difficultyButtons.forEach(function (button) { button.disabled = true; });
+      difficultyClose.disabled = true;
+      difficultySaveStatus.hidden = true;
+      try {
+        if (!await saveDifficulty(game, level)) return;
+      } catch (err) {
+        difficultySaveStatus.textContent = "Couldn't save your stars. Tap to try again.";
+        difficultySaveStatus.hidden = false;
+        return;
+      } finally {
+        difficultySaving = false;
+        difficultyButtons.forEach(function (button) { button.disabled = false; });
+        difficultyClose.disabled = false;
+      }
+      difficultyPicker.close();
+      startLeveledGame(game, level, restartRound);
+    });
+  });
+
+  difficultyPicker.addEventListener("cancel", function (event) {
+    if (difficultySaving) event.preventDefault();
   });
 
   moreGamesBtn.addEventListener("click", goMenu);
 
+  document.addEventListener("click", function (event) {
+    var control = event.target.closest ? event.target.closest(
+      ".exhibit, [data-back], [data-change-difficulty], [data-difficulty], .difficulty-close, #more-games, #play-again, #puzzle-preview, #puzzle-peek-close, #puzzle-peek-dim"
+    ) : null;
+    if (control && !control.disabled) BeachSound.play("tap");
+  });
+
   playAgainBtn.addEventListener("click", function () {
-    if (cheerTimer) window.clearTimeout(cheerTimer);
+    BeachSound.stopEffects();
     hideCheer();
     if (activeGame === "path") {
       pathSession = CrabPath.playAgain(pathSession);
@@ -499,14 +635,8 @@
       renderPaint();
     } else if (activeGame === "crayon") {
       crayonSession = Crayon.playAgain(crayonSession);
-      if (crayonCtx && crayonCanvas) {
-        crayonCtx.clearRect(0, 0, crayonCanvas.width, crayonCanvas.height);
-      }
       renderCrayonPage();
-      window.requestAnimationFrame(function () {
-        renderCrayonPage();
-        clearCrayonCanvas();
-      });
+      clearCrayonCanvas();
     } else {
       selectedId = null;
       session = TidePool.playAgain(session);
@@ -514,18 +644,11 @@
     }
   });
 
-  function startTidy(difficulty) {
-    activeGame = "tidy";
+  function startTidy(difficulty, restartRound) {
+    var roundIndex = restartRound ? session.roundIndex : 0;
     selectedId = null;
-    session = TidePool.createSession({ difficulty: difficulty });
-    hide(menuScreen);
-    hide(difficultyScreen);
-    hide(pathScreen);
-    hide(puzzleScreen);
-    hide(paintScreen);
-    hide(crayonScreen);
-    show(playScreen);
-    hideCheer();
+    session = TidePool.createSessionAt(roundIndex, { difficulty: difficulty });
+    showActivity("tidy", playScreen);
     renderTidy();
   }
 
@@ -555,7 +678,7 @@
       el.dataset.pool = pool.id;
       var label = pool.picture === "orange-shell" ? "orange shells" : pool.label;
       el.innerHTML =
-        '<div class="pool-art">' +
+        '<div class="pool-art' + (pool.picture === "rock" ? " is-pair" : "") + '">' +
         poolPicture(pool.picture) +
         "</div>" +
         '<div class="pool-catch" data-catch="' +
@@ -601,10 +724,12 @@
 
   function bindDrag(btn, item) {
     btn.addEventListener("pointerdown", function (event) {
-      if (event.button !== undefined && event.button !== 0) return;
+      if (drag || event.isPrimary === false || event.button !== 0) return;
       event.preventDefault();
+      BeachSound.play("pick");
       var rect = btn.getBoundingClientRect();
       drag = {
+        pointerId: event.pointerId,
         id: item.id,
         btn: btn,
         dx: event.clientX - rect.left,
@@ -620,7 +745,7 @@
     });
 
     btn.addEventListener("pointermove", function (event) {
-      if (!drag || drag.btn !== btn) return;
+      if (!drag || drag.pointerId !== event.pointerId || drag.btn !== btn) return;
       var dist = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
       if (!drag.moved && dist < 10) return;
       if (!drag.moved) {
@@ -645,20 +770,23 @@
     var fresh = poolsEl.querySelector('[data-pool="' + poolEl.dataset.pool + '"]');
     pulse(fresh, result.ok ? "splash" : "wiggle");
     if (result.ok) {
+      BeachSound.play("splash");
       reactKid("nod", { won: session.complete });
       if (session.complete) afterTidyRound();
     } else {
+      BeachSound.play("retry");
       reactKid("hmm", { didMiss: true });
     }
     return true;
   }
 
   function finishPointer(event) {
-    if (!drag) return;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     var btn = drag.btn;
     var id = drag.id;
     var moved = drag.moved;
-    var poolEl = poolFromPoint(event.clientX, event.clientY);
+    var canceled = event.type === "pointercancel";
+    var poolEl = canceled ? null : poolFromPoint(event.clientX, event.clientY);
     drag = null;
     btn.classList.remove("dragging");
     btn.style.left = "";
@@ -666,13 +794,15 @@
     btn.style.width = "";
     btn.style.height = "";
 
-    if (!moved) {
+    if (canceled) {
+      renderTidy();
+    } else if (!moved) {
       selectedId = selectedId === id ? null : id;
       renderTidy();
-      return;
+    } else if (!tryDrop(id, poolEl)) {
+      BeachSound.play("setDown");
+      renderTidy();
     }
-
-    if (!tryDrop(id, poolEl)) renderTidy();
   }
 
   poolsEl.addEventListener("click", function (event) {
@@ -683,36 +813,26 @@
 
   function afterTidyRound() {
     selectedId = null;
-    cheerWords.textContent = "All tidy!";
-    show(cheerEl);
     celebrateKid();
     if (session.roundIndex >= TidePool.ROUND_COUNT - 1) {
+      cheerWords.textContent = "All tidy!";
+      show(cheerEl);
       session = TidePool.advance(session);
       show(playAgainBtn);
       show(moreGamesBtn);
       return;
     }
-    hide(playAgainBtn);
-    hide(moreGamesBtn);
-    var wait = reduceMotion ? 0 : 2000;
     cheerTimer = window.setTimeout(function () {
       session = TidePool.advance(session);
       hideCheer();
       renderTidy();
-    }, wait);
+    }, reduceMotion ? 650 : 1350);
   }
 
-  function startPath(difficulty) {
-    activeGame = "path";
-    pathSession = CrabPath.createSession({ difficulty: difficulty });
-    hide(menuScreen);
-    hide(difficultyScreen);
-    hide(playScreen);
-    hide(puzzleScreen);
-    hide(paintScreen);
-    hide(crayonScreen);
-    show(pathScreen);
-    hideCheer();
+  function startPath(difficulty, restartRound) {
+    var levelIndex = restartRound ? pathSession.levelIndex : 0;
+    pathSession = CrabPath.createSessionAt(levelIndex, { difficulty: difficulty });
+    showActivity("path", pathScreen);
     renderPath();
   }
 
@@ -759,11 +879,13 @@
     var y = Number(tile.dataset.y);
     var result = CrabPath.step(pathSession, x, y);
     if (!result.ok) {
+      BeachSound.play("retry");
       pulse(tile, "wiggle");
       reactKid("hmm", { didMiss: true });
       return;
     }
     pathSession = result.session;
+    BeachSound.play("step");
     renderPath();
     var fresh = pathBoard.querySelector('[data-x="' + x + '"][data-y="' + y + '"]');
     pulse(fresh, "splash");
@@ -772,42 +894,21 @@
   });
 
   function afterPath() {
-    cheerWords.textContent = "You found the bucket!";
     celebrateKid();
-    var pathKid = document.querySelector(".path-kid");
-    if (pathKid) pathKid.classList.add("is-cheering");
-    function showWinBanner() {
-      show(cheerEl);
-      var cheerKid = document.querySelector(".cheer-kid");
-      if (cheerKid) {
-        cheerKid.classList.remove("is-cheering");
-        void cheerKid.offsetWidth;
-        cheerKid.classList.add("is-cheering");
-      }
-    }
+    pathScreen.querySelector(".path-kid").classList.add("is-cheering");
     if (pathSession.levelIndex >= CrabPath.PATH_COUNT - 1) {
-      showWinBanner();
+      cheerWords.textContent = "You found the bucket!";
+      show(cheerEl);
       pathSession = CrabPath.advance(pathSession);
       show(playAgainBtn);
       show(moreGamesBtn);
       return;
     }
-    hide(playAgainBtn);
-    hide(moreGamesBtn);
-    if (reduceMotion) {
-      showWinBanner();
+    cheerTimer = window.setTimeout(function () {
       pathSession = CrabPath.advance(pathSession);
       hideCheer();
       renderPath();
-      return;
-    }
-    cheerTimer = window.setTimeout(showWinBanner, 550);
-    pathAdvanceTimer = window.setTimeout(function () {
-      pathAdvanceTimer = null;
-      pathSession = CrabPath.advance(pathSession);
-      hideCheer();
-      renderPath();
-    }, 2400);
+    }, reduceMotion ? 650 : 1350);
   }
 
   function jigPt(x1, y1, tx, ty, nx, ny, along, out) {
@@ -870,29 +971,9 @@
     return d + " Z";
   }
 
-  function puzzleMetrics(session) {
-    var stage = puzzleField.getBoundingClientRect();
-    var maxW = Math.max(280, stage.width - 24);
-    var maxH = Math.max(280, stage.height - 24);
-    var cell = Math.floor(Math.min(maxW / session.cols, maxH / session.rows));
-    if (cell < 44) cell = 44;
-    if (cell > 110) cell = 110;
-    return { cell: cell, tab: Math.round(cell * 0.3) };
-  }
-
   function startPuzzle(difficulty) {
-    activeGame = "puzzle";
-    hide(menuScreen);
-    hide(difficultyScreen);
-    hide(playScreen);
-    hide(pathScreen);
-    hide(paintScreen);
-    hide(crayonScreen);
-    show(puzzleScreen);
-    hideCheer();
-    window.requestAnimationFrame(function () {
-      startPuzzleDeal(Puzzle.createSession({ difficulty: difficulty }));
-    });
+    showActivity("puzzle", puzzleScreen);
+    startPuzzleDeal(Puzzle.createSession({ difficulty: difficulty }));
   }
 
   function fieldSize() {
@@ -930,6 +1011,7 @@
 
   function tidyPuzzle() {
     if (!puzzleSession || puzzleSession.complete || peekOpen()) return;
+    BeachSound.play("sweep");
     var field = puzzleField.getBoundingClientRect();
     var kid = puzzleScreen.querySelector(".puzzle-kid");
     var preview = rectOnField(puzzlePreview, field);
@@ -951,26 +1033,45 @@
   function startPuzzleDeal(next) {
     closePuzzlePeek();
     puzzleSession = next;
-    var src = Puzzle.pictureSrc(puzzleSession);
-    if (puzzlePreviewImg) puzzlePreviewImg.src = src;
-    if (puzzlePeekImg && peekOpen()) puzzlePeekImg.src = src;
-    var m = puzzleMetrics(puzzleSession);
-    puzzleCell = m.cell;
-    puzzleTab = m.tab;
-    var box = puzzleCell + puzzleTab * 2;
+
+    // Keep a loose pile on the lower sand and leave room above to assemble the picture.
     var field = puzzleField.getBoundingClientRect();
-    var maxX = Math.max(12, field.width - box - 12);
-    var maxY = Math.max(12, field.height - box - 88);
-    puzzlePos = {};
-    var id;
-    for (id = 0; id < puzzleSession.rows * puzzleSession.cols; id++) {
-      puzzlePos[id] = {
-        x: 12 + Math.random() * maxX,
-        y: 12 + Math.random() * maxY
-      };
+    var preview = rectOnField(puzzlePreview, field);
+    var kid = rectOnField(puzzleScreen.querySelector(".puzzle-kid"), field);
+    var tidyButton = rectOnField(puzzleTidy, field);
+    var gap = 8;
+    var width = Math.max(1, Math.min(kid.x, tidyButton.x) - gap * 2);
+    var count = next.rows * next.cols;
+    var pileWidth = width * (count > 16 ? 0.88 : 0.74);
+    var pileHeight = Math.max(1, Math.min(field.height * 0.48, field.height - preview.y - preview.h - gap * 2));
+    var cols = Math.min(count, Math.ceil(Math.sqrt(count * pileWidth / pileHeight)));
+    var rows = Math.ceil(count / cols);
+    var maxCell = Math.min(pileWidth / (1.9 + (cols - 1) * 1.04), pileHeight / (1.96 + (rows - 1) * 0.85));
+    puzzleCell = Math.min(110, Math.max(24, Math.floor(maxCell)));
+    puzzleTab = Math.round(puzzleCell * 0.3);
+    var box = puzzleCell + puzzleTab * 2;
+    var stepX = puzzleCell * 1.04;
+    var stepY = puzzleCell * 0.85;
+    var top = field.height - gap - box - (rows - 1) * stepY - puzzleCell * 0.18;
+    var dealOrder = next.groups.map(function (group) { return group[0]; });
+    for (var i = dealOrder.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var saved = dealOrder[i];
+      dealOrder[i] = dealOrder[j];
+      dealOrder[j] = saved;
     }
-    for (id = 0; id < puzzleSession.rows * puzzleSession.cols; id++) {
-      puzzlePos = PuzzleLayout.clampGroup(puzzlePos, [id], box, field.width, field.height);
+    puzzlePos = {};
+    var index = 0;
+    for (var row = 0; row < rows; row++) {
+      var length = Math.floor(count / rows) + (row < count % rows ? 1 : 0);
+      var rowWidth = box + (length - 1) * stepX;
+      var left = gap + (width - rowWidth) / 2 + (Math.random() - 0.5) * puzzleCell * 0.44;
+      for (var col = 0; col < length; col++) {
+        puzzlePos[dealOrder[index++]] = {
+          x: left + col * stepX + (Math.random() - 0.5) * puzzleCell * 0.28,
+          y: top + row * stepY + (Math.random() - 0.5) * puzzleCell * 0.36
+        };
+      }
     }
     renderPuzzle();
   }
@@ -1048,10 +1149,10 @@
 
   function bindJigDrag(btn, id) {
     btn.addEventListener("pointerdown", function (event) {
-      if (peekOpen()) return;
-      if (event.button !== undefined && event.button !== 0) return;
+      if (peekOpen() || puzzleSession.complete || drag || event.isPrimary === false || event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
+      BeachSound.play("pick");
       var ids = groupIds(id);
       var starts = {};
       var unclamped = {};
@@ -1061,6 +1162,7 @@
       });
       drag = {
         kind: "jig",
+        pointerId: event.pointerId,
         ids: ids,
         starts: starts,
         unclamped: unclamped,
@@ -1080,7 +1182,7 @@
 
     btn.addEventListener("pointermove", function (event) {
       if (peekOpen()) return;
-      if (!drag || drag.kind !== "jig") return;
+      if (!drag || drag.kind !== "jig" || drag.pointerId !== event.pointerId) return;
       var dx = event.clientX - drag.x;
       var dy = event.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 6) return;
@@ -1098,8 +1200,8 @@
     btn.addEventListener("pointercancel", finishJig);
   }
 
-  function finishJig() {
-    if (!drag || drag.kind !== "jig") return;
+  function finishJig(event) {
+    if (!drag || drag.kind !== "jig" || drag.pointerId !== event.pointerId) return;
     var ids = drag.ids;
     var unclamped = drag.unclamped;
     var moved = drag.moved;
@@ -1108,10 +1210,12 @@
       var el = puzzleField.querySelector('[data-id="' + pid + '"]');
       if (el) el.classList.remove("dragging");
     });
+    if (!moved || event.type === "pointercancel") return;
     var snapped = trySnapGroup(ids, unclamped);
     if (snapped) {
       reactKid("nod", { won: puzzleSession.complete });
     } else if (moved) {
+      BeachSound.play("setDown");
       reactKid("hmm", { didMiss: true });
     }
   }
@@ -1150,6 +1254,7 @@
         var result = Puzzle.snap(puzzleSession, ids[i], nid);
         if (!result.ok) continue;
         puzzleSession = result.session;
+        BeachSound.play("snap");
         var dx = seat.x - from.x;
         var dy = seat.y - from.y;
         ids.forEach(function (pid) {
@@ -1187,15 +1292,7 @@
   }
 
   function startPaint() {
-    activeGame = "paint";
-    hide(menuScreen);
-    hide(difficultyScreen);
-    hide(playScreen);
-    hide(pathScreen);
-    hide(puzzleScreen);
-    hide(crayonScreen);
-    show(paintScreen);
-    hideCheer();
+    showActivity("paint", paintScreen);
     paintSession = Paint.createSession();
     renderPaint();
   }
@@ -1234,7 +1331,7 @@
       label.setAttribute("stroke", "#fff8ee");
       label.setAttribute("stroke-width", "0.85");
       label.setAttribute("paint-order", "stroke");
-      label.setAttribute("pointer-events", "none");
+      label.setAttribute("data-cell", String(cell.id));
       label.textContent = String(cell.color);
       if (paintLabels) paintLabels.appendChild(label);
       else paintBlobs.appendChild(label);
@@ -1252,19 +1349,6 @@
         paintBlobs.appendChild(inkEl);
       });
     }
-    layout.forEach(function (cell) {
-      var hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      hit.setAttribute("d", cell.d);
-      hit.setAttribute("data-cell", String(cell.id));
-      hit.setAttribute("class", "paint-hit");
-      hit.setAttribute("fill", "none");
-      hit.setAttribute("stroke", "rgba(0,0,0,0.001)");
-      hit.setAttribute("stroke-width", "5");
-      hit.setAttribute("stroke-linejoin", "round");
-      hit.setAttribute("stroke-linecap", "round");
-      paintBlobs.appendChild(hit);
-    });
-
     var pots = Paint.palette(paintSession.pictureIndex);
     var used = {};
     layout.forEach(function (cell) {
@@ -1277,11 +1361,12 @@
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "paint-pot";
+      btn.disabled = !Paint.hasUnfilledColor(paintSession, n);
       if (paintSession.selectedColor === n) btn.classList.add("is-on");
       btn.style.background = Paint.hex(name);
       btn.dataset.color = String(n);
-      btn.setAttribute("aria-label", "color " + n);
-      btn.textContent = String(n);
+      btn.setAttribute("aria-label", btn.disabled ? name + " complete" : "color " + n);
+      btn.textContent = btn.disabled ? "" : String(n);
       paintPots.appendChild(btn);
     });
   }
@@ -1292,23 +1377,30 @@
     var result = Paint.selectColor(paintSession, Number(btn.dataset.color));
     if (!result.ok) return;
     paintSession = result.session;
+    BeachSound.play("color", Number(btn.dataset.color));
     renderPaint();
   });
 
-  paintBlobs.addEventListener("click", function (event) {
+  function fillPaintRegion(event) {
     var node = event.target.closest ? event.target.closest("[data-cell]") : event.target;
     if (!node || !node.getAttribute || !paintSession) return;
     var id = Number(node.getAttribute("data-cell"));
     if (id !== id) return;
     var result = Paint.fill(paintSession, id);
     if (!result.ok) {
-      pulse(node, "wiggle");
+      if (!paintSession.filled[id]) BeachSound.play("retry");
+      pulse(paintBlobs.querySelector('path[data-cell="' + id + '"]'), "wiggle");
       return;
     }
     paintSession = result.session;
+    BeachSound.play("paint");
     renderPaint();
     if (paintSession.complete) afterPaint();
-  });
+    else reactKid("nod", {});
+  }
+
+  paintBlobs.addEventListener("click", fillPaintRegion);
+  paintLabels.addEventListener("click", fillPaintRegion);
 
   function afterPaint() {
     paintScreen.classList.add("is-won");
@@ -1321,46 +1413,75 @@
   }
 
   function sizeCrayonCanvas() {
-    if (!crayonCanvas || !crayonPage) return;
     var dpr = window.devicePixelRatio || 1;
     var w = crayonPage.clientWidth;
     var h = crayonPage.clientHeight;
     if (w < 1 || h < 1) return;
-    var prev = document.createElement("canvas");
-    prev.width = crayonCanvas.width;
-    prev.height = crayonCanvas.height;
-    if (prev.width && prev.height) {
-      prev.getContext("2d").drawImage(crayonCanvas, 0, 0);
-    }
-    crayonCanvas.width = Math.max(1, Math.floor(w * dpr));
-    crayonCanvas.height = Math.max(1, Math.floor(h * dpr));
+    var width = Math.max(1, Math.floor(w * dpr));
+    var height = Math.max(1, Math.floor(h * dpr));
+    if (crayonCtx && crayonCanvas.width === width && crayonCanvas.height === height) return;
+    crayonCanvas.width = width;
+    crayonCanvas.height = height;
     crayonCtx = crayonCanvas.getContext("2d");
-    crayonCtx.lineCap = "round";
-    crayonCtx.lineJoin = "round";
-    crayonCtx.lineWidth = 0.06 * w * dpr;
-    if (prev.width && prev.height) {
-      crayonCtx.drawImage(prev, 0, 0, crayonCanvas.width, crayonCanvas.height);
-    }
+    redrawCrayon();
   }
 
   function clearCrayonCanvas() {
-    if (!crayonCanvas) return;
-    crayonCanvas.width = 0;
-    crayonCanvas.height = 0;
+    crayonEndDraw();
+    crayonStrokes = [];
+    crayonErasing = false;
     sizeCrayonCanvas();
+    redrawCrayon();
+    updateCrayonTools();
   }
 
+  // Store positions relative to the page so drawing and undo survive a resize.
   function crayonPoint(event) {
     var rect = crayonCanvas.getBoundingClientRect();
-    var x = ((event.clientX - rect.left) / rect.width) * crayonCanvas.width;
-    var y = ((event.clientY - rect.top) / rect.height) * crayonCanvas.height;
-    return { x: x, y: y };
+    return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
   }
 
-  function crayonStrokeStyle() {
-    if (!crayonSession) return "#ffe14a";
-    var name = Paint.colorName(crayonSession.pictureIndex, crayonSession.selectedColor);
-    return Paint.hex(name);
+  function setCrayonBrush(stroke) {
+    crayonCtx.globalCompositeOperation = stroke.erase ? "destination-out" : "source-over";
+    crayonCtx.lineCap = "round";
+    crayonCtx.lineWidth = crayonCanvas.width * (stroke.erase ? 0.085 : 0.06);
+    crayonCtx.fillStyle = stroke.color;
+    crayonCtx.strokeStyle = stroke.color;
+  }
+
+  function drawCrayonPoint(point, previous) {
+    var width = crayonCanvas.width;
+    var height = crayonCanvas.height;
+    crayonCtx.beginPath();
+    if (previous) {
+      crayonCtx.moveTo(previous.x * width, previous.y * height);
+      crayonCtx.lineTo(point.x * width, point.y * height);
+      crayonCtx.stroke();
+    } else {
+      crayonCtx.arc(point.x * width, point.y * height, crayonCtx.lineWidth / 2, 0, Math.PI * 2);
+      crayonCtx.fill();
+    }
+  }
+
+  function redrawCrayon() {
+    if (!crayonCtx) return;
+    crayonCtx.clearRect(0, 0, crayonCanvas.width, crayonCanvas.height);
+    crayonStrokes.forEach(function (stroke) {
+      setCrayonBrush(stroke);
+      stroke.points.forEach(function (point, index) {
+        drawCrayonPoint(point, stroke.points[index - 1]);
+      });
+    });
+  }
+
+  function updateCrayonTools() {
+    crayonEraser.setAttribute("aria-pressed", String(crayonErasing));
+    crayonUndo.disabled = !crayonStrokes.length;
+    crayonPots.querySelectorAll(".crayon-pot").forEach(function (pot) {
+      var selected = !crayonErasing && Number(pot.dataset.color) === crayonSession.selectedColor;
+      pot.classList.toggle("is-on", selected);
+      pot.setAttribute("aria-pressed", String(selected));
+    });
   }
 
   function renderCrayonPage() {
@@ -1407,31 +1528,19 @@
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "paint-pot crayon-pot";
-      if (crayonSession.selectedColor === n) btn.classList.add("is-on");
       btn.style.background = Paint.hex(name);
       btn.dataset.color = String(n);
       btn.setAttribute("aria-label", name);
       crayonPots.appendChild(btn);
     });
-    sizeCrayonCanvas();
   }
 
   function startCrayon() {
-    activeGame = "crayon";
-    hide(menuScreen);
-    hide(difficultyScreen);
-    hide(playScreen);
-    hide(pathScreen);
-    hide(puzzleScreen);
-    hide(paintScreen);
-    show(crayonScreen);
-    hideCheer();
+    showActivity("crayon", crayonScreen);
+    crayonEndDraw();
     crayonSession = Crayon.createSession();
     renderCrayonPage();
-    window.requestAnimationFrame(function () {
-      renderCrayonPage();
-      clearCrayonCanvas();
-    });
+    clearCrayonCanvas();
   }
 
   function afterCrayon() {
@@ -1445,40 +1554,57 @@
   }
 
   function crayonStartDraw(event) {
-    if (!crayonSession || crayonSession.complete || !crayonCtx) return;
+    if (!crayonSession || crayonSession.complete || !crayonCtx || crayonPointer !== null || event.isPrimary === false || event.button !== 0) return;
     event.preventDefault();
-    crayonDrawing = true;
+    var point = crayonPoint(event);
+    var color = Paint.colorName(crayonSession.pictureIndex, crayonSession.selectedColor);
+    var stroke = { erase: crayonErasing, color: Paint.hex(color), points: [point] };
+    crayonStrokes.push(stroke);
+    crayonPointer = event.pointerId;
+    crayonUndo.disabled = false;
+    BeachSound.play("draw");
     if (crayonCanvas.setPointerCapture && event.pointerId != null) {
       try {
         crayonCanvas.setPointerCapture(event.pointerId);
       } catch (err) {}
     }
-    crayonLast = crayonPoint(event);
-    crayonCtx.strokeStyle = crayonStrokeStyle();
-    crayonCtx.beginPath();
-    crayonCtx.moveTo(crayonLast.x, crayonLast.y);
-    crayonCtx.lineTo(crayonLast.x, crayonLast.y);
-    crayonCtx.stroke();
+    setCrayonBrush(stroke);
+    drawCrayonPoint(point);
   }
 
   function crayonMoveDraw(event) {
-    if (!crayonDrawing || !crayonCtx || !crayonSession || crayonSession.complete) return;
+    if (crayonPointer !== event.pointerId) return;
     event.preventDefault();
-    var pt = crayonPoint(event);
-    crayonCtx.strokeStyle = crayonStrokeStyle();
-    crayonCtx.beginPath();
-    crayonCtx.moveTo(crayonLast.x, crayonLast.y);
-    crayonCtx.lineTo(pt.x, pt.y);
-    crayonCtx.stroke();
-    crayonLast = pt;
+    var stroke = crayonStrokes[crayonStrokes.length - 1];
+    var previous = stroke.points[stroke.points.length - 1];
+    var point = crayonPoint(event);
+    if (previous.x === point.x && previous.y === point.y) return;
+    BeachSound.play("draw");
+    stroke.points.push(point);
+    drawCrayonPoint(point, previous);
   }
 
   function crayonEndDraw(event) {
-    if (!crayonDrawing) return;
+    if (crayonPointer === null || (event && crayonPointer !== event.pointerId)) return;
     if (event) event.preventDefault();
-    crayonDrawing = false;
-    crayonLast = null;
+    crayonPointer = null;
   }
+
+  crayonEraser.addEventListener("click", function () {
+    if (!crayonSession || crayonSession.complete) return;
+    crayonErasing = !crayonErasing;
+    BeachSound.play("tap");
+    updateCrayonTools();
+  });
+
+  crayonUndo.addEventListener("click", function () {
+    if (!crayonSession || crayonSession.complete || !crayonStrokes.length) return;
+    crayonEndDraw();
+    crayonStrokes.pop();
+    redrawCrayon();
+    BeachSound.play("tap");
+    updateCrayonTools();
+  });
 
   if (crayonPots) {
     crayonPots.addEventListener("click", function (event) {
@@ -1487,15 +1613,16 @@
       var result = Crayon.selectColor(crayonSession, Number(btn.dataset.color));
       if (!result.ok) return;
       crayonSession = result.session;
-      [].forEach.call(crayonPots.querySelectorAll(".paint-pot"), function (el) {
-        el.classList.toggle("is-on", el.dataset.color === String(crayonSession.selectedColor));
-      });
+      crayonErasing = false;
+      BeachSound.play("color", Number(btn.dataset.color));
+      updateCrayonTools();
     });
   }
 
   if (crayonDone) {
     crayonDone.addEventListener("click", function () {
       if (!crayonSession || crayonSession.complete) return;
+      crayonEndDraw();
       crayonSession = Crayon.done(crayonSession).session;
       afterCrayon();
     });
@@ -1506,7 +1633,12 @@
     crayonCanvas.addEventListener("pointermove", crayonMoveDraw);
     crayonCanvas.addEventListener("pointerup", crayonEndDraw);
     crayonCanvas.addEventListener("pointercancel", crayonEndDraw);
+    crayonCanvas.addEventListener("lostpointercapture", crayonEndDraw);
   }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) crayonEndDraw();
+  });
 
   if (puzzleTidy) puzzleTidy.addEventListener("click", tidyPuzzle);
   if (puzzlePreview) puzzlePreview.addEventListener("click", openPuzzlePeek);
@@ -1519,5 +1651,11 @@
   });
 
   paintKids();
+  if (profile) {
+    show(document.getElementById("choose-profile"));
+    window.addEventListener("pageshow", function (event) {
+      if (event.persisted) window.location.reload();
+    });
+  }
   setMenuPick("tidy", false);
 })();

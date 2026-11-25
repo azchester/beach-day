@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Beach Day · Family profiles</title>
+    <link rel="icon" type="image/png" href="assets/favicon-32.png" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="family.css" />
+  </head>
+  <body class="family">
+    <main class="family-main">
+      <h1>Beach Day</h1>
+      <p id="family-status" class="family-status" role="status" hidden></p>
+
+      <section id="account-panel" class="family-panel" aria-labelledby="account-title" hidden>
+        <h2 id="account-title">Caregiver sign-in</h2>
+        <form id="account-form" method="post" class="family-form">
+          <label for="account-email">Email address</label>
+          <input id="account-email" name="email" type="email" autocomplete="username" required maxlength="254" />
+          <label for="account-password">Password</label>
+          <input id="account-password" name="password" type="password" autocomplete="current-password" required maxlength="128" />
+          <p id="invite-note" class="family-note" hidden>Choose a password with at least 12 characters.</p>
+          <button id="account-submit" type="submit" class="btn">Sign in</button>
+          <button id="existing-account" type="button" class="family-link" hidden>Already have an account? Sign in</button>
+        </form>
+      </section>
+
+      <section id="picker-panel" class="family-panel" aria-labelledby="picker-title" hidden>
+        <h2 id="picker-title">Who's playing?</h2>
+        <div id="profile-picker" class="profile-grid"></div>
+        <p id="empty-picker" class="family-note" hidden>Open the caregiver profile to add a player.</p>
+        <button id="open-caregiver" type="button" class="btn family-secondary">Caregiver profile</button>
+      </section>
+
+      <section id="unlock-panel" class="family-panel" aria-labelledby="unlock-title" hidden>
+        <h2 id="unlock-title">Caregiver profile</h2>
+        <form id="unlock-form" method="post" class="family-form">
+          <label for="unlock-password">Caregiver password</label>
+          <input id="unlock-password" name="password" type="password" autocomplete="current-password" required maxlength="128" />
+          <button type="submit" class="btn">Unlock</button>
+          <button id="close-unlock" type="button" class="family-link">Back to profiles</button>
+        </form>
+      </section>
+
+      <section id="caregiver-panel" class="family-panel caregiver-panel" aria-labelledby="caregiver-title" hidden>
+        <div class="family-heading">
+          <h2 id="caregiver-title">Caregiver profile</h2>
+          <button id="lock-caregiver" type="button" class="btn family-secondary">Child profiles</button>
+        </div>
+        <ul id="child-list" class="child-list"></ul>
+
+        <form id="child-form" method="post" class="family-form">
+          <h3>Add a child profile</h3>
+          <label for="child-nickname">Nickname <span class="family-note">(optional)</span></label>
+          <input id="child-nickname" name="nickname" type="text" autocomplete="off" maxlength="32" />
+          <fieldset>
+            <legend>Choose a picture</legend>
+            <div id="icon-picker" class="icon-picker"></div>
+          </fieldset>
+          <button type="submit" class="btn">Add child</button>
+        </form>
+
+        <div class="family-actions">
+          <button id="logout" type="button" class="family-link">Sign out</button>
+          <button id="remove-household" type="button" class="family-link">Request account deletion</button>
+        </div>
+      </section>
+
+      <dialog id="avatar-dialog" class="family-panel avatar-dialog" aria-labelledby="avatar-title">
+        <div class="family-heading">
+          <h2 id="avatar-title">Beach Day avatar</h2>
+          <button id="close-avatar" class="family-link" type="button">Close</button>
+        </div>
+        <p id="avatar-mode-note" class="family-note" hidden></p>
+        <div id="saved-avatar" class="saved-avatar" hidden>
+          <img id="saved-avatar-image" alt="Current saved avatar" />
+          <div>
+            <strong>Current avatar</strong>
+            <button id="remove-avatar" class="family-link" type="button">Delete avatar</button>
+          </div>
+        </div>
+        <div id="confirm-remove-avatar" class="family-status" hidden>
+          <p>Delete this avatar and return to the default character?</p>
+          <div class="family-actions">
+            <button id="cancel-avatar-delete" type="button" class="btn family-secondary">Cancel</button>
+            <button id="delete-avatar" type="button" class="btn">Delete</button>
+          </div>
+        </div>
+        <form id="avatar-photo-form" method="post" class="family-form" hidden>
+          <label id="avatar-photo-label" for="avatar-photo">Choose a photo</label>
+          <input id="avatar-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required />
+          <button type="submit" class="btn">Generate preview</button>
+        </form>
+        <p id="avatar-status" class="family-status" role="status" hidden></p>
+        <div id="avatar-preview" class="avatar-preview" hidden>
+          <h3>Preview</h3>
+          <img id="avatar-preview-image" alt="Illustrated avatar preview" />
+        </div>
+        <div id="avatar-actions" class="family-actions" hidden>
+          <button id="approve-avatar" type="button" class="btn" hidden>Approve and save</button>
+          <button id="regenerate-avatar" type="button" class="btn family-secondary" hidden>Regenerate</button>
+          <button id="discard-avatar" type="button" class="family-link">Discard draft</button>
+        </div>
+      </dialog>
+
+      <dialog id="remove-dialog" class="family-panel" aria-labelledby="remove-title">
+        <h2 id="remove-title">Request deletion</h2>
+        <p>The pilot organizer will receive an email and follow up with you.</p>
+        <p id="remove-status" class="family-status" role="status" hidden></p>
+        <form id="remove-form" method="post" class="family-actions">
+          <button id="cancel-removal" type="button" class="btn family-secondary">Cancel</button>
+          <button type="submit" class="btn">Send request</button>
+        </form>
+      </dialog>
+    </main>
+    <script src="family.js"></script>
+  </body>
+</html>

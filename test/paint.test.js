@@ -219,6 +219,25 @@ test("selectColor 0 and 99 fail", function () {
   assert.strictEqual(Paint.selectColor(s, 99).ok, false);
 });
 
+test("a color stays selected until its last region is filled", function () {
+  var s = Paint.createSession({ random: always(0) });
+  var counts = colorCounts(s.cells);
+  var color = s.cells.find(function (cell) { return counts[cell.color] > 1; }).color;
+  var matches = s.cells.filter(function (cell) { return cell.color === color; });
+  s = Paint.selectColor(s, color).session;
+  matches.forEach(function (cell) {
+    assert.strictEqual(s.selectedColor, color);
+    assert.strictEqual(Paint.hasUnfilledColor(s, color), true);
+    s = Paint.fill(s, cell.id).session;
+  });
+  assert.strictEqual(s.selectedColor, null);
+  assert.strictEqual(Paint.hasUnfilledColor(s, color), false);
+  assert.strictEqual(Paint.selectColor(s, color).ok, false);
+  var other = s.cells.find(function (cell) { return cell.color !== color; });
+  assert.strictEqual(Paint.selectColor(s, other.color).ok, true);
+  assert.strictEqual(Paint.selectColor(Paint.playAgain(s, always(0)), color).ok, true);
+});
+
 test("fill matching empty cell succeeds and does not mutate input", function () {
   var s = Paint.createSession({ random: always(0) });
   var cell = s.cells[0];

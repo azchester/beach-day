@@ -86,12 +86,10 @@
     });
   }
 
-  function maxColor(cells) {
-    var k = 0;
-    cells.forEach(function (c) {
-      if (c.color > k) k = c.color;
+  function hasUnfilledColor(session, color) {
+    return session.cells.some(function (cell) {
+      return cell.color === color && !session.filled[cell.id];
     });
-    return k;
   }
 
   function cloneSession(s) {
@@ -132,8 +130,7 @@
 
   function selectColor(session, n) {
     var next = cloneSession(session);
-    var k = maxColor(next.cells);
-    if (typeof n !== "number" || n !== Math.floor(n) || n < 1 || n > k) {
+    if (!hasUnfilledColor(next, n)) {
       return { ok: false, session: next };
     }
     next.selectedColor = n;
@@ -155,11 +152,12 @@
     if (next.filled[cellId]) return { ok: false, session: next };
     if (cell.color !== next.selectedColor) return { ok: false, session: next };
     next.filled[cellId] = true;
-    var done = true;
-    for (i = 0; i < next.cells.length; i++) {
-      if (!next.filled[next.cells[i].id]) done = false;
+    if (!hasUnfilledColor(next, cell.color)) {
+      next.selectedColor = null;
+      next.complete = next.cells.every(function (c) {
+        return next.filled[c.id];
+      });
     }
-    next.complete = done;
     return { ok: true, session: next };
   }
 
@@ -177,6 +175,7 @@
     layout: layout,
     pictureId: pictureId,
     createSession: createSession,
+    hasUnfilledColor: hasUnfilledColor,
     selectColor: selectColor,
     fill: fill,
     playAgain: playAgain

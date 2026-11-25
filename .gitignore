@@ -5,3 +5,6 @@
 .vercel
 .worktrees/
 .superpowers/
+node_modules/
+.env
+.beachday/

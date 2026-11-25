@@ -38,6 +38,12 @@ body {
   height: 100%;
 }
 
+#app {
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
 .hidden {
   display: none !important;
 }
@@ -112,19 +118,118 @@ body {
   outline-offset: 4px;
 }
 
-.btn-foam {
-  background: var(--foam);
+.difficulty-picker {
+  width: min(34rem, calc(100% - 2rem));
+  padding: 1.8rem clamp(0.8rem, 3vw, 1.65rem) 1.9rem;
+  border: 6px solid var(--ink);
+  border-radius: 1.9rem 1.5rem 1.85rem 1.55rem;
+  background: url("assets/bg-menu.jpg") center / cover no-repeat, var(--sand);
+  color: var(--ink);
+  text-align: center;
+  box-shadow: 0 9px 0 var(--ink);
+}
+
+.difficulty-picker::backdrop {
+  background: rgba(27, 42, 74, 0.48);
+}
+
+.difficulty-picker h2 {
+  margin: 0 2.5rem 1.4rem;
+  font: 400 clamp(1.4rem, 4.8vw, 2.5rem) / 1.1 "Luckiest Guy", Fredoka, "Trebuchet MS", sans-serif;
+  color: var(--sunflower);
+  letter-spacing: 0.025em;
+  -webkit-text-stroke: 4px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 3px 4px 0 var(--ink);
 }
 
 .difficulty-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.8rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(0.4rem, 1.6vw, 0.9rem);
 }
 
-.difficulty-screen {
-  padding-bottom: 4rem;
+.difficulty-row .btn {
+  min-width: 0;
+  min-height: clamp(3.8rem, 15dvh, 5rem);
+  padding: 0.45rem 0.2rem;
+  border-width: 4px;
+  border-radius: 1.15rem 0.95rem 1.05rem 1rem;
+  background: var(--foam);
+  gap: 0.15rem;
+}
+
+.difficulty-row .btn[aria-pressed="true"] {
+  background: #a0e3df;
+}
+
+#difficulty-save-status {
+  margin: 0.9rem 0 0;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.65rem;
+  background: var(--foam);
+  font-weight: 800;
+}
+
+.difficulty-star {
+  display: block;
+  width: min(29%, 2.35rem);
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+
+.difficulty-close,
+.difficulty-toggle {
+  appearance: none;
+  position: absolute;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--foam);
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--ink);
+}
+
+.difficulty-close {
+  top: 0.55rem;
+  right: 0.55rem;
+  font: 700 1.5rem / 1 sans-serif;
+  color: var(--ink);
+}
+
+.difficulty-toggle {
+  top: 50%;
+  right: 4.4rem;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  padding: 0.25rem 0.45rem;
+  border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
+}
+
+.difficulty-toggle .difficulty-star {
+  width: 1.35rem;
+}
+
+.difficulty-close:focus-visible,
+.difficulty-toggle:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 3px;
+}
+
+.back-btn,
+#more-games {
+  background:
+    linear-gradient(rgba(255, 243, 198, 0.66), rgba(255, 243, 198, 0.44)),
+    url("assets/bg-sand.jpg") center / cover no-repeat,
+    var(--sand);
+  border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
 }
 
 .back-btn {
@@ -134,13 +239,11 @@ body {
   top: 50%;
   transform: translateY(-50%);
   border: 4px solid var(--ink);
-  background: var(--foam);
   color: var(--ink);
   font-family: Fredoka, "Trebuchet MS", sans-serif;
   font-size: 1rem;
-  font-weight: 600;
-  padding: 0.28rem 0.75rem 0.38rem;
-  border-radius: 999px;
+  font-weight: 700;
+  padding: 0.12rem 0.6rem;
   cursor: pointer;
   box-shadow: 0 3px 0 var(--ink);
   z-index: 2;
@@ -165,8 +268,8 @@ body {
 }
 
 .back-btn .btn-icon img {
-  width: 1.25em;
-  height: 1.25em;
+  width: 1.75rem;
+  height: 1.75rem;
 }
 
 .back-btn:focus-visible {
@@ -174,9 +277,122 @@ body {
   outline-offset: 3px;
 }
 
-.difficulty-back {
-  top: 0.9rem;
+.menu-profiles {
+  top: 0.7rem;
   transform: none;
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.sound-toggle {
+  appearance: none;
+  position: fixed;
+  top: max(0.3rem, env(safe-area-inset-top));
+  right: max(0.7rem, env(safe-area-inset-right));
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 44px;
+  padding: 5px;
+  border: 3px solid var(--ink);
+  border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
+  background: linear-gradient(#fff3c6bb, #fff3c688), url("assets/bg-sand.jpg") center / cover;
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.sound-toggle:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.sound-toggle:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 3px;
+}
+
+.sound-mark {
+  position: relative;
+  display: block;
+  width: 31px;
+  height: 28px;
+}
+
+.speaker-box {
+  position: absolute;
+  top: 8px;
+  left: 1px;
+  width: 10px;
+  height: 13px;
+  border: 3px solid var(--ink);
+  border-radius: 3px;
+  background: #f4bd4f;
+}
+
+.speaker-cone {
+  position: absolute;
+  inset: 2px 13px 2px 5px;
+  background: var(--ink);
+  clip-path: polygon(0 31%, 100% 0, 100% 100%, 0 69%);
+}
+
+.speaker-cone::after {
+  content: "";
+  position: absolute;
+  inset: 4px 3px;
+  background: #f4bd4f;
+  clip-path: polygon(0 31%, 100% 0, 100% 100%, 0 69%);
+}
+
+.sound-waves {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  width: 12px;
+  height: 24px;
+  border-right: 3px solid var(--ink);
+  border-radius: 50%;
+}
+
+.sound-waves::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  width: 6px;
+  height: 12px;
+  border-right: 3px solid var(--ink);
+  border-radius: 50%;
+}
+
+.sound-slash {
+  display: none;
+  position: absolute;
+  top: 12px;
+  left: 0;
+  width: 33px;
+  height: 4px;
+  background: var(--ink);
+  border-radius: 3px;
+  transform: rotate(-45deg);
+  box-shadow: 0 0 0 2px #fff3c6;
+}
+
+.sound-toggle[aria-pressed="false"] .sound-waves {
+  visibility: hidden;
+}
+
+.sound-toggle[aria-pressed="false"] .sound-slash {
+  display: block;
+}
+
+.difficulty-picker .sound-toggle {
+  position: absolute;
+  top: 0.55rem;
+  left: 0.55rem;
+  right: auto;
 }
 
 .exhibits {
@@ -352,14 +568,6 @@ body {
   margin: 0.15rem 0 0.35rem;
 }
 
-.menu-kid.is-small {
-  position: absolute;
-  left: 50%;
-  bottom: 0.2rem;
-  width: 5.4rem;
-  transform: translateX(-50%);
-}
-
 .kid-art {
   display: block;
   width: 100%;
@@ -441,7 +649,7 @@ body {
 .sun.small {
   position: absolute;
   top: 0.35rem;
-  right: 0.6rem;
+  right: 4.4rem;
   width: 2.8rem;
   height: 2.8rem;
 }
@@ -563,6 +771,17 @@ body {
   pointer-events: none;
 }
 
+.pool-art.is-pair {
+  width: min(100%, 7.5rem);
+  display: flex;
+  gap: 0.25rem;
+}
+
+.pool-art.is-pair img {
+  flex: 1;
+  min-width: 0;
+}
+
 .pool-name {
   margin: 0;
   font-size: 0.95rem;
@@ -662,6 +881,7 @@ body {
   gap: 1rem;
   background: rgba(27, 42, 74, 0.28);
   z-index: 30;
+  pointer-events: none;
 }
 
 .cheer-kid {
@@ -690,6 +910,7 @@ body {
   flex-wrap: wrap;
   gap: 0.7rem;
   justify-content: center;
+  pointer-events: auto;
 }
 
 .cheer.is-puzzle {
@@ -714,8 +935,14 @@ body {
   pointer-events: auto;
 }
 
-.puzzle-screen.is-won .puzzle-kid {
+.puzzle-screen.is-won .puzzle-kid,
+.puzzle-screen.is-won .puzzle-preview,
+.puzzle-screen.is-won .puzzle-tidy {
   display: none;
+}
+
+.puzzle-screen.is-won .sky {
+  visibility: hidden;
 }
 
 .path-screen {
@@ -910,6 +1137,7 @@ body {
   overflow: visible;
   cursor: grab;
   touch-action: none;
+  pointer-events: none;
   filter: drop-shadow(3px 4px 0 var(--shadow));
 }
 
@@ -917,6 +1145,10 @@ body {
   display: block;
   overflow: visible;
   pointer-events: none;
+}
+
+.jig svg > path {
+  pointer-events: fill;
 }
 
 .jig.dragging {
@@ -967,26 +1199,28 @@ body {
   pointer-events: none;
 }
 
+.paint-labels text {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 .paint-blobs path {
   cursor: pointer;
   transform-box: fill-box;
   transform-origin: center;
-}
-
-.paint-blobs path.paint-ink {
-  pointer-events: none;
-  cursor: default;
-}
-
-.paint-blobs path:not(.paint-hit) {
   stroke: #2a2438;
   stroke-width: 1.1;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
 
-.paint-blobs path.paint-hit {
-  pointer-events: stroke;
+.paint-blobs [data-cell] {
+  pointer-events: fill;
+}
+
+.paint-blobs path.paint-ink {
+  pointer-events: none;
+  cursor: default;
 }
 
 .paint-blobs path.wiggle {
@@ -1029,14 +1263,19 @@ body {
   box-shadow: 0 0 0 4px var(--sunflower), 3px 3px 0 var(--ink);
 }
 
+.paint-pot:disabled {
+  cursor: default;
+  box-shadow: none;
+}
+
 .crayon-screen .sun.small {
-  right: 5.6rem;
+  right: 9.3rem;
 }
 
 .done-btn {
   appearance: none;
   position: absolute;
-  right: 0.7rem;
+  right: 4.4rem;
   top: 50%;
   transform: translateY(-50%);
   border: 4px solid var(--ink);
@@ -1092,6 +1331,97 @@ body {
   color: transparent;
 }
 
+.crayon-toolbar {
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.crayon-colors,
+.crayon-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.55rem;
+}
+
+.crayon-colors {
+  flex-wrap: wrap;
+}
+
+.crayon-tool {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  padding: 0;
+  border: 4px solid var(--ink);
+  border-radius: 1rem 0.85rem 0.95rem 0.85rem;
+  background: linear-gradient(#fff3c6bb, #fff3c688), url("assets/bg-sand.jpg") center / cover;
+  box-shadow: 3px 3px 0 var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.crayon-tool[aria-pressed="true"] {
+  box-shadow: 0 0 0 4px var(--sunflower), 3px 3px 0 var(--ink);
+}
+
+.crayon-tool:disabled {
+  opacity: 0.5;
+  box-shadow: none;
+  cursor: default;
+}
+
+.crayon-tool:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 3px;
+}
+
+.eraser-pencil {
+  position: relative;
+  width: 37px;
+  height: 15px;
+  border-radius: 6px 0 0 6px;
+  background: var(--ink);
+  clip-path: polygon(0 0, 76% 0, 100% 50%, 76% 100%, 0 100%);
+  transform: rotate(-40deg);
+}
+
+.eraser-pencil::before {
+  content: "";
+  position: absolute;
+  inset: 3px 4px 3px 3px;
+  border-radius: 3px 0 0 3px;
+  background: linear-gradient(90deg, #ed91a1 22%, var(--ink) 22% 31%, #ffca50 31% 73%, #ffedc5 73% 95%, var(--ink) 95%);
+  clip-path: polygon(0 0, 80% 0, 100% 50%, 80% 100%, 0 100%);
+}
+
+.undo-mark {
+  position: relative;
+  width: 24px;
+  height: 18px;
+  margin-left: 6px;
+  margin-top: 4px;
+  border: 4px solid var(--ink);
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+}
+
+.undo-mark::before {
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: -6px;
+  width: 12px;
+  height: 14px;
+  background: var(--ink);
+  clip-path: polygon(0 50%, 84% 0, 100% 12%, 100% 88%, 84% 100%);
+}
+
+.crayon-screen.is-won .crayon-actions {
+  visibility: hidden;
+}
+
 .crayon-screen.is-won .crayon-kid {
   display: none;
 }
@@ -1124,6 +1454,200 @@ body {
 
 .paint-screen.is-won .paint-kid {
   display: none;
+}
+
+@media (orientation: landscape) {
+  .menu-screen {
+    justify-content: center;
+    gap: clamp(0.4rem, 2dvh, 1rem);
+    padding: 1rem clamp(1rem, 3vw, 2.5rem) clamp(2.5rem, 9dvh, 5.2rem);
+    overflow: hidden;
+  }
+
+  .menu-screen h1 {
+    font-size: clamp(2.15rem, 10dvh, 5rem);
+  }
+
+  .menu-screen .tag {
+    margin-bottom: 0;
+    font-size: clamp(0.95rem, 2.7dvh, 1.5rem);
+  }
+
+  .menu-screen .sun {
+    top: 5%;
+    right: 8%;
+    width: clamp(3rem, 13dvh, 6.2rem);
+    height: auto;
+    pointer-events: none;
+  }
+
+  .menu-kid.is-hero {
+    width: clamp(3.6rem, 12dvh, 7.6rem);
+  }
+
+  .exhibits {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: stretch;
+    gap: clamp(0.45rem, 1.7vw, 1.2rem);
+  }
+
+  .exhibit {
+    min-width: 0;
+    justify-content: center;
+    padding: clamp(0.35rem, 1.3vw, 1rem);
+    border-width: clamp(3px, 0.5vw, 6px);
+    border-radius: clamp(0.8rem, 2vw, 1.6rem);
+  }
+
+  .exhibit-art {
+    height: clamp(3rem, 14dvh, 6.8rem);
+  }
+
+  .tidy-art,
+  .path-art {
+    align-items: center;
+  }
+
+  .path-art {
+    padding: 0;
+  }
+
+  .tidy-art img,
+  .path-art img {
+    min-width: 0;
+    width: min(31%, 74px);
+    height: clamp(2rem, 11dvh, 4.6rem);
+  }
+
+  .path-art img {
+    width: min(45%, 74px);
+  }
+
+  .puzzle-thumb,
+  .paint-thumb {
+    min-width: 0;
+    max-width: 100%;
+    height: min(12dvh, 90px);
+  }
+
+  .paint-thumb-pots {
+    flex-shrink: 0;
+    gap: 0.12rem;
+  }
+
+  .paint-thumb-pot {
+    width: clamp(0.8rem, 3dvh, 1.45rem);
+    height: clamp(0.8rem, 3dvh, 1.45rem);
+    border-width: 2px;
+    font-size: 0.62rem;
+  }
+
+  .exhibit-name {
+    font-size: clamp(0.95rem, 2.1vw, 1.55rem);
+  }
+
+  .exhibit-blurb {
+    font-size: clamp(0.72rem, 1.45vw, 1rem);
+  }
+
+  .menu-crab {
+    display: block;
+    bottom: clamp(0.25rem, 1.6dvh, 1.4rem);
+    width: clamp(2rem, 8.5dvh, 5.75rem);
+  }
+
+  .back-btn,
+  .done-btn {
+    min-height: 44px;
+  }
+
+  .hint {
+    padding-inline: clamp(6.8rem, 13vw, 9rem);
+    text-align: center;
+  }
+
+  .play-screen {
+    grid-template-rows: auto minmax(0, 1fr) 12px minmax(8rem, 34%);
+  }
+
+  .sand-stage {
+    align-items: center;
+  }
+
+  .sand-kid {
+    align-self: flex-end;
+    width: clamp(3.6rem, 11vw, 7rem);
+  }
+
+  .sand {
+    gap: clamp(0.4rem, 1.7vw, 1.3rem);
+    padding: 0.55rem;
+  }
+
+  .sand .piece {
+    width: clamp(3rem, min(11vw, 17dvh), 7.75rem);
+    height: clamp(3rem, min(11vw, 17dvh), 7.75rem);
+  }
+
+  .tide {
+    gap: clamp(0.4rem, 2vw, 1rem);
+    padding: clamp(0.35rem, 1.5dvh, 1rem);
+  }
+
+  .pool {
+    justify-content: center;
+    gap: 0.2rem;
+    padding: 0.3rem 0.6rem;
+  }
+
+  .pool-art {
+    width: clamp(2.4rem, 10dvh, 4.5rem);
+    height: clamp(2.4rem, 10dvh, 4.5rem);
+  }
+
+  .pool-catch {
+    min-height: 2.1rem;
+  }
+
+  .piece.in-pool {
+    width: clamp(1.7rem, min(5vw, 7.5dvh), 3.75rem);
+    height: clamp(1.7rem, min(5vw, 7.5dvh), 3.75rem);
+  }
+
+  .path-stage {
+    --path-side: clamp(3.75rem, 11vw, 8rem);
+    --path-tile: min(6.5rem, calc((100vw - 2 * var(--path-side) - 4.5rem) / 6), calc((100dvh - 7.6rem) / 4));
+    min-height: 0;
+  }
+
+  .tile {
+    width: var(--path-tile);
+    height: var(--path-tile);
+  }
+
+  .path-stage .path-kid,
+  .path-stage .path-kid.is-cheering {
+    width: var(--path-side);
+  }
+
+  .puzzle-kid,
+  .paint-kid {
+    width: clamp(3.5rem, 16dvh, 7rem);
+  }
+
+  .paint-page {
+    width: min(65vw, calc(100dvh - 9rem), 31rem);
+  }
+
+  .paint-pot {
+    width: clamp(2.75rem, 9dvh, 3.25rem);
+    height: clamp(2.75rem, 9dvh, 3.25rem);
+  }
+
+  .cheer-kid {
+    width: clamp(5.5rem, 25dvh, 10.5rem);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,261 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { mkdtemp, readFile, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { makeServer } = require("../server/index");
+const { openStore } = require("../server/store");
+const { deletionMailer } = require("../server/mail");
+const { avatarRenderer } = require("../server/avatars");
+const { settings } = require("../server/settings");
+const sharp = require("sharp");
+
+const origin = "http://127.0.0.1:8766";
+const password = "Seashell Story 2026";
+
+async function fixture(t, options = {}) {
+  const store = openStore(":memory:", options.now);
+  const server = makeServer({ store, origin, ...options });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  function client(initialCookie) {
+    let cookie = initialCookie;
+    return {
+      cookie: () => cookie,
+      async request(path, body, requestOrigin = origin) {
+        const headers = cookie ? { Cookie: cookie } : {};
+        const image = Buffer.isBuffer(body);
+        if (body) Object.assign(headers, { Origin: requestOrigin, "Content-Type": image ? "image/png" : "application/json" });
+        const response = await fetch(base + path, {
+          redirect: "manual", method: body ? "POST" : "GET", headers,
+          body: image ? body : body ? JSON.stringify(body) : undefined
+        });
+        const setCookie = response.headers.get("set-cookie");
+        if (setCookie) cookie = setCookie.split(";")[0];
+        const type = response.headers.get("content-type");
+        const result = type?.includes("application/json") ? await response.json()
+          : type === "image/png" ? Buffer.from(await response.arrayBuffer()) : await response.text();
+        return { status: response.status, headers: response.headers, result };
+      }
+    };
+  }
+
+  async function register(email) {
+    const caregiver = client();
+    const invite = store.issueInvite();
+    assert.equal((await caregiver.request("/api/register", { invite, email, password })).status, 201);
+    return { caregiver, invite };
+  }
+
+  return { client, register, store };
+}
+
+function playerSettings(html) {
+  return JSON.parse(html.match(/id="player-settings">([^<]+)<\/script>/)[1]);
+}
+
+test("invite-only household access, caregiver lock, and separate saved difficulties", async t => {
+  let time = Date.now();
+  const { client, register, store } = await fixture(t, { now: () => time });
+  const guest = client();
+  assert.equal((await guest.request("/games")).status, 302);
+  assert.equal((await guest.request("/server/store.js")).status, 404);
+  const expired = store.issueInvite();
+  time += 8 * 24 * 60 * 60 * 1000;
+  assert.equal((await guest.request("/api/register", { invite: expired, email: "guest@example.test", password })).status, 400);
+
+  const { caregiver, invite } = await register("grownup@example.test");
+  const passwordRecord = store.householdByEmail("grownup@example.test").password_hash;
+  assert.match(passwordRecord, /^[a-f0-9]{32}:[a-f0-9]{64}$/);
+  assert.equal((await guest.request("/api/register", { invite, email: "other@example.test", password })).status, 400);
+  assert.equal((await caregiver.request("/api/session")).result.parent, true);
+  const originDenied = await caregiver.request("/api/children", { nickname: "Kai", icon: "crab" }, "https://other.example.test");
+  assert.equal(originDenied.status, 403);
+
+  const first = await caregiver.request("/api/children", { nickname: "Kai", icon: "crab" });
+  const second = await caregiver.request("/api/children", { nickname: "June", icon: "shell" });
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  const kai = first.result.id;
+  const june = second.result.id;
+  const elevated = caregiver.cookie();
+  assert.equal((await caregiver.request("/api/player/select", { childId: kai })).status, 200);
+  assert.equal((await client(elevated).request("/api/children", { nickname: "Another", icon: "hut" })).status, 401);
+  assert.equal((await caregiver.request("/api/session")).result.parent, false);
+  assert.equal((await caregiver.request("/api/children", { nickname: "Another", icon: "hut" })).status, 403);
+  assert.equal((await caregiver.request("/api/player/difficulty", { childId: kai, game: "puzzle", level: "hard" })).status, 200);
+  assert.equal((await caregiver.request("/api/player/difficulty", { childId: june, game: "puzzle", level: "easy" })).status, 409);
+  const initialPage = await caregiver.request("/games");
+  assert.equal(initialPage.headers.get("cache-control"), "no-store");
+  assert.deepEqual(playerSettings(initialPage.result), { childId: kai, difficulty: { puzzle: "hard" } });
+
+  assert.equal((await caregiver.request("/api/player/select", { childId: june })).status, 200);
+  assert.deepEqual(playerSettings((await caregiver.request("/games")).result), { childId: june, difficulty: {} });
+  assert.equal((await caregiver.request("/api/player/difficulty", { childId: june, game: "puzzle", level: "easy" })).status, 200);
+  assert.equal((await caregiver.request("/api/parent/unlock", { password: "incorrect" })).status, 403);
+  assert.equal((await caregiver.request("/api/parent/unlock", { password })).status, 200);
+  time += 16 * 60 * 1000;
+  assert.equal((await caregiver.request("/api/children", { nickname: "Another", icon: "hut" })).status, 403);
+
+  assert.equal((await caregiver.request("/api/logout", {})).status, 200);
+  assert.equal((await caregiver.request("/api/login", { email: "grownup@example.test", password })).status, 200);
+  assert.equal((await caregiver.request("/api/session")).result.children.length, 2);
+  await caregiver.request("/api/player/select", { childId: kai });
+  assert.deepEqual(playerSettings((await caregiver.request("/games")).result).difficulty, { puzzle: "hard" });
+  await caregiver.request("/api/player/select", { childId: june });
+  assert.deepEqual(playerSettings((await caregiver.request("/games")).result).difficulty, { puzzle: "easy" });
+
+  const { caregiver: other } = await register("another.household@example.test");
+  assert.deepEqual((await other.request("/api/session")).result.children, []);
+  assert.equal((await other.request("/api/player/select", { childId: kai })).status, 404);
+  assert.equal((await other.request("/api/deletion-requests", { scope: "child", childId: kai })).status, 404);
+});
+
+test("deletion requests are private, retryable, and emailed once per target", async t => {
+  const outbox = await mkdtemp(join(tmpdir(), "beach-day-mail-"));
+  t.after(() => rm(outbox, { recursive: true, force: true }));
+  const deliver = deletionMailer({ previewDir: outbox });
+  const attempts = [];
+  const { caregiver } = await (await fixture(t, {
+    mailPreview: true,
+    async sendDeletionRequest(request) {
+      attempts.push(request);
+      if (attempts.length === 1) throw new Error("test delivery unavailable");
+      return deliver(request);
+    }
+  })).register("caregiver@example.test");
+  const { result: child } = await caregiver.request("/api/children", { nickname: "Private nickname", icon: "sun" });
+  const request = { scope: "child", childId: child.id };
+  assert.equal((await caregiver.request("/api/deletion-requests", request)).status, 502);
+  assert.equal((await caregiver.request("/api/deletion-requests", request)).status, 201);
+  assert.equal(attempts[0].id, attempts[1].id);
+  const receipt = await caregiver.request("/api/deletion-requests", request);
+  assert.deepEqual(receipt.result, { ok: true, alreadySent: true, preview: true });
+  assert.equal(attempts.length, 2);
+  const email = await readFile(join(outbox, `${attempts[1].id}.eml`), "utf8");
+  assert.match(email, /To: pilot@example.test/);
+  assert.match(email, /Reply-To: caregiver@example.test/);
+  assert(email.includes(child.id));
+  assert(!email.includes("Private nickname"));
+  assert.equal((await caregiver.request("/api/deletion-requests", { scope: "household" })).status, 201);
+  const accountEmail = await readFile(join(outbox, `${attempts[2].id}.eml`), "utf8");
+  assert.match(accountEmail, /Scope: entire household account/);
+  assert.equal((await caregiver.request("/api/session")).result.children.length, 1);
+  await caregiver.request("/api/player/select", { childId: child.id });
+  assert.equal((await caregiver.request("/api/deletion-requests", request)).status, 403);
+});
+
+test("avatar previews, originals, and saved versions follow the caregiver approval lifecycle", async t => {
+  const image = await sharp({ create: { width: 32, height: 32, channels: 4, background: "#1177aa80" } }).png().toBuffer();
+  const photos = [];
+  let finishPending;
+  let time = Date.now();
+  const { client, register, store } = await fixture(t, {
+    now: () => time,
+    avatarMode: "sample",
+    async renderAvatar(source) {
+      const metadata = await sharp(source).metadata();
+      assert.equal(metadata.format, "jpeg");
+      assert.equal(metadata.exif, undefined);
+      photos.push(source);
+      if (photos.length === 5) return new Promise(resolve => { finishPending = resolve; });
+      return image;
+    }
+  });
+  const { caregiver } = await register("avatars@example.test");
+  const { result: kai } = await caregiver.request("/api/children", { nickname: "Kai", icon: "crab" });
+  const { result: june } = await caregiver.request("/api/children", { nickname: "June", icon: "shell" });
+  const path = `/api/avatars/${kai.id}`;
+  const guest = client();
+  assert.equal((await guest.request(`${path}/photo`, image)).status, 401);
+  assert.equal((await caregiver.request(`${path}/photo`, Buffer.from("not an image"))).status, 400);
+  assert.equal((await caregiver.request(`${path}/photo`, image, "https://other.example.test")).status, 403);
+
+  async function ready() {
+    for (let i = 0; i < 50; i++) {
+      const { result } = await caregiver.request(path);
+      if (result.status === "ready") return result;
+      assert.notEqual(result.status, "failed");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail("Avatar preview did not become ready");
+  }
+
+  assert.equal((await caregiver.request(`${path}/photo`, image)).status, 202);
+  const first = await ready();
+  const { caregiver: other } = await register("other-avatars@example.test");
+  assert.equal((await other.request(first.previewUrl)).status, 404);
+  const player = client();
+  await player.request("/api/login", { email: "avatars@example.test", password });
+  await player.request("/api/player/select", { childId: kai.id });
+  assert.equal((await player.request(first.previewUrl)).status, 403);
+  assert.equal(playerSettings((await player.request("/games")).result).avatar, undefined);
+  assert.equal((await caregiver.request(`${path}/regenerate`, { draftId: first.draftId })).status, 202);
+  const second = await ready();
+  assert.notEqual(second.previewId, first.previewId);
+  assert.equal(photos[0], photos[1]);
+  assert.equal((await caregiver.request(first.previewUrl)).status, 404);
+  assert.equal((await caregiver.request(`${path}/approve`, { previewId: first.previewId })).status, 409);
+  assert.equal((await caregiver.request(`${path}/approve`, { previewId: second.previewId })).status, 200);
+  assert(photos[0].every(byte => byte === 0), "source is cleared after approval");
+  assert.equal((await caregiver.request(second.previewUrl)).status, 404);
+  assert.equal((await caregiver.request(`${path}/regenerate`, { draftId: second.draftId })).status, 409);
+
+  const firstAvatar = playerSettings((await player.request("/games")).result).avatar;
+  const served = await player.request(firstAvatar);
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get("cache-control"), "no-store");
+  assert.equal((await other.request(firstAvatar)).status, 404);
+  await player.request("/api/player/select", { childId: june.id });
+  assert.equal((await player.request(firstAvatar)).status, 404);
+  await player.request("/api/player/select", { childId: kai.id });
+
+  await caregiver.request(`${path}/photo`, image);
+  const replacement = await ready();
+  assert.equal(playerSettings((await player.request("/games")).result).avatar, firstAvatar);
+  await caregiver.request(`${path}/approve`, { previewId: replacement.previewId });
+  assert(photos[2].every(byte => byte === 0));
+  assert.equal((await player.request(firstAvatar)).status, 404);
+  assert.equal((await caregiver.request(`${path}/delete`, { savedVersion: second.previewId })).status, 409);
+
+  await caregiver.request(`${path}/photo`, image);
+  await ready();
+  time += 21 * 60 * 1000;
+  await caregiver.request("/api/parent/unlock", { password });
+  assert.equal((await caregiver.request(path)).result.status, "empty");
+  assert(photos[3].every(byte => byte === 0), "abandoned source is cleared on expiry");
+
+  await caregiver.request(`${path}/photo`, image);
+  for (let i = 0; !finishPending && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert(finishPending, "replacement render is in flight");
+  assert.equal((await caregiver.request(`${path}/delete`, { savedVersion: replacement.previewId })).status, 200);
+  assert(photos[4].every(byte => byte === 0));
+  finishPending(image);
+  assert.equal((await caregiver.request(path)).result.status, "empty");
+  assert.equal(store.avatarVersion(kai.id), null);
+  assert.equal(playerSettings((await player.request("/games")).result).avatar, undefined);
+});
+
+test("live rendering requires explicit Zero Data Retention setup and sends one transient edit", async () => {
+  assert.throws(() => settings({ BEACH_DAY_AVATARS: "openai", OPENAI_API_KEY: "fixture" }), /Zero Data Retention/);
+  const image = await sharp({ create: { width: 16, height: 16, channels: 4, background: "#33669980" } }).png().toBuffer();
+  const render = avatarRenderer({ mode: "openai", apiKey: "fixture" }, async (url, options) => {
+    assert.equal(url, "https://api.openai.com/v1/images/edits");
+    assert.equal(options.body.get("model"), "gpt-image-2.5-flare-2026-09-08");
+    assert.equal(options.body.get("background"), "transparent");
+    assert.equal(options.body.get("output_format"), "png");
+    assert.deepEqual(options.body.getAll("image[]").map(file => file.name), ["photo.jpg", "style.png"]);
+    return Response.json({ data: [{ b64_json: image.toString("base64") }] });
+  });
+  assert.deepEqual(await render(image, new AbortController().signal), image);
+});
