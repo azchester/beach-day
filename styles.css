@@ -1361,12 +1361,12 @@ body {
 
 .picture-toggle.btn {
   margin-right: auto;
+  min-width: 48px;
   min-height: 44px;
-  padding: 0.2rem 0.65rem;
+  padding: 4px;
   border-width: 4px;
   border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
   background: var(--foam);
-  font-size: 1rem;
   box-shadow: 0 3px 0 var(--ink);
 }
 
@@ -1512,7 +1512,6 @@ body {
   }
 
   .paint-sky .back-btn,
-  .paint-sky .picture-toggle,
   .paint-sky .done-btn {
     padding-inline: 0.38rem;
     font-size: 0.92rem;
