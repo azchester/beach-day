@@ -1377,23 +1377,13 @@ body {
   outline-offset: 3px;
 }
 
-.eraser-pencil {
-  position: relative;
-  width: 37px;
-  height: 15px;
-  border-radius: 6px 0 0 6px;
-  background: var(--ink);
-  clip-path: polygon(0 0, 76% 0, 100% 50%, 76% 100%, 0 100%);
+.eraser-mark {
+  width: 30px;
+  height: 19px;
+  border: 3px solid var(--ink);
+  border-radius: 5px;
+  background: linear-gradient(90deg, #ed91a1 0 57%, var(--ink) 57% 68%, #ffedc5 68% 100%);
   transform: rotate(-40deg);
-}
-
-.eraser-pencil::before {
-  content: "";
-  position: absolute;
-  inset: 3px 4px 3px 3px;
-  border-radius: 3px 0 0 3px;
-  background: linear-gradient(90deg, #ed91a1 22%, var(--ink) 22% 31%, #ffca50 31% 73%, #ffedc5 73% 95%, var(--ink) 95%);
-  clip-path: polygon(0 0, 80% 0, 100% 50%, 80% 100%, 0 100%);
 }
 
 .undo-mark {
