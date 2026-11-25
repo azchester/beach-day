@@ -78,7 +78,7 @@
             <span class="exhibit-name">Crab Path</span>
             <span class="exhibit-blurb">Hop to the bucket</span>
           </button>
-          <button type="button" class="exhibit" data-game="paint" role="option" aria-selected="false">
+          <button type="button" class="exhibit" data-game="paint" role="option" aria-selected="false" aria-haspopup="dialog">
             <div class="exhibit-art paint-art" aria-hidden="true">
               <div class="paint-thumb">
                 <img src="assets/paint/menu-preview.svg" alt="" />
@@ -92,7 +92,7 @@
             <span class="exhibit-name">Paint by Number</span>
             <span class="exhibit-blurb">Color the picture</span>
           </button>
-          <button type="button" class="exhibit" data-game="crayon" role="option" aria-selected="false">
+          <button type="button" class="exhibit" data-game="crayon" role="option" aria-selected="false" aria-haspopup="dialog">
             <div class="exhibit-art paint-art" aria-hidden="true">
               <div class="paint-thumb">
                 <img src="assets/paint/crayon-preview.svg" alt="" />
@@ -143,6 +143,14 @@
         </form>
         <h2 id="puzzle-picker-title">Choose a puzzle</h2>
         <div id="puzzle-options" class="puzzle-options"></div>
+      </dialog>
+
+      <dialog id="picture-picker" class="picture-picker" aria-labelledby="picture-picker-title">
+        <form method="dialog">
+          <button class="picker-close" aria-label="Close picture picker">×</button>
+        </form>
+        <h2 id="picture-picker-title">Pick a picture</h2>
+        <div id="picture-choices" class="picture-choices"></div>
       </dialog>
 
       <section id="play-screen" class="screen play-screen hidden" hidden>
@@ -219,13 +227,14 @@
       </section>
 
       <section id="paint-screen" class="screen path-screen paint-screen hidden" hidden>
-        <div class="sky">
+        <div class="sky paint-sky">
           <button type="button" class="back-btn" data-back>
             <span class="btn-icon" aria-hidden="true">
               <img src="assets/icon-beach-hut.png" alt="" />
             </span>
             Games
           </button>
+          <button type="button" class="btn picture-toggle" data-pick-picture aria-haspopup="dialog">Pictures</button>
           <img class="sun small" src="assets/sun.png" alt="" aria-hidden="true" />
         </div>
         <div class="paint-stage">
@@ -239,13 +248,14 @@
       </section>
 
       <section id="crayon-screen" class="screen path-screen paint-screen crayon-screen hidden" hidden>
-        <div class="sky">
+        <div class="sky paint-sky">
           <button type="button" class="back-btn" data-back>
             <span class="btn-icon" aria-hidden="true">
               <img src="assets/icon-beach-hut.png" alt="" />
             </span>
             Games
           </button>
+          <button type="button" class="btn picture-toggle" data-pick-picture aria-haspopup="dialog">Pictures</button>
           <img class="sun small" src="assets/sun.png" alt="" aria-hidden="true" />
           <button type="button" class="done-btn" id="crayon-done">Done</button>
         </div>
@@ -278,7 +288,7 @@
             <span class="btn-icon" aria-hidden="true">
               <img src="assets/icon-replay-arrow.png" alt="" />
             </span>
-            Play again
+            <span id="play-again-label">Play again</span>
           </button>
           <button type="button" id="more-games" class="btn hidden" hidden>
             <span class="btn-icon" aria-hidden="true">

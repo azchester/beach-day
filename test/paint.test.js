@@ -126,6 +126,17 @@ test("pictureIndex is 0..7 and pictureId 0 is sun", function () {
   assert.strictEqual(typeof Paint.pictureSrc, "undefined");
 });
 
+test("createSession uses the chosen picture and initializes its blank page", function () {
+  Paint.PICTURES.forEach(function (id, index) {
+    var s = Paint.createSession({ pictureIndex: index, random: always((index + 1) % Paint.PICTURE_COUNT / Paint.PICTURE_COUNT) });
+    assert.strictEqual(Paint.pictureId(s), id);
+    assert.deepStrictEqual(s.cells, Paint.layout(index).map(function (cell) {
+      return { id: cell.id, color: cell.color };
+    }));
+    assert.deepStrictEqual(s.filled, {});
+  });
+});
+
 test("sun palette and colorName", function () {
   var pal = Paint.palette(0);
   assert.deepStrictEqual(pal, ["sunflower", "orange", "sky", "sand", "water", "kelp", "coral", "peach"]);

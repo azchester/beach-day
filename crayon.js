@@ -30,8 +30,7 @@
   }
 
   function createSession(opts) {
-    opts = opts || {};
-    var paint = PaintApi.createSession({ random: opts.random });
+    var paint = PaintApi.createSession(opts);
     return {
       pictureIndex: paint.pictureIndex,
       selectedColor: 1,

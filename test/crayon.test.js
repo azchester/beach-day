@@ -55,6 +55,13 @@ test("createSession deals the same picture as Paint for the same random", functi
   assert.strictEqual(c2.pictureIndex, p2.pictureIndex);
 });
 
+test("createSession uses the chosen picture instead of the random deal", function () {
+  var s = Crayon.createSession({ pictureIndex: 5, random: always(0) });
+  assert.strictEqual(Crayon.pictureId(s), "boat");
+  assert.strictEqual(s.selectedColor, 1);
+  assert.strictEqual(s.complete, false);
+});
+
 test("selectColor(1) succeeds and does not mutate the input", function () {
   var s = Crayon.createSession({ random: always(0) });
   var result = Crayon.selectColor(s, 2);

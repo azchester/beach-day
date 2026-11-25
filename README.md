@@ -77,11 +77,13 @@ Tap Crab Path and help the crab hop to the bucket. Only the glowing squares next
 
 ### Paint by Number
 
-Tap Paint by Number and a beach picture is waiting. Tap a numbered pot, then tap every blob with that number — sky, water, and sand too. Wrong number? It wiggles and stays empty. No Easy / Medium / Hard, no timer, no score.
+Tap Paint by Number and pick a beach picture. Tap a numbered pot, then tap every blob with that number, including the sky, water, and sand. A wrong number wiggles and stays empty. No timer or score.
 
 ### Crayon
 
-Tap Crayon and a beach picture is waiting, with no numbers. Tap a color pot (the first one is already picked), then drag to crayon the picture. The outlines stay on top of the marks. Tap **Done** when you are finished. No Easy / Medium / Hard, no timer, no score.
+Tap Crayon and pick a beach picture. Tap a color pot (the first one is already picked), then drag to crayon the picture. The outlines stay on top of the marks. Tap **Done** when you are finished.
+
+In either game, tap **Pictures** to choose another scene and start a fresh page.
 
 Tap **Games** any time to come back to the menu.
 

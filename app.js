@@ -35,6 +35,9 @@
   var menuScreen = document.getElementById("menu-screen");
   var difficultyPicker = document.getElementById("difficulty-picker");
   var puzzlePicker = document.getElementById("puzzle-picker");
+  var picturePicker = document.getElementById("picture-picker");
+  var pictureChoices = document.getElementById("picture-choices");
+  var picturePickerGame = null;
   var playScreen = document.getElementById("play-screen");
   var pathScreen = document.getElementById("path-screen");
   var sandEl = document.getElementById("sand");
@@ -79,6 +82,7 @@
   var cheerEl = document.getElementById("cheer");
   var cheerWords = document.getElementById("cheer-words");
   var playAgainBtn = document.getElementById("play-again");
+  var playAgainLabel = document.getElementById("play-again-label");
   var moreGamesBtn = document.getElementById("more-games");
   var exhibits = document.getElementById("exhibits");
   var menuCrab = document.getElementById("menu-crab");
@@ -96,6 +100,10 @@
     tidy: { screen: playScreen, start: startTidy },
     path: { screen: pathScreen, start: startPath },
     puzzle: { screen: puzzleScreen, start: startPuzzle }
+  };
+  var pictureGames = {
+    paint: { screen: paintScreen, start: startPaint },
+    crayon: { screen: crayonScreen, start: startCrayon }
   };
 
   function show(el) {
@@ -118,6 +126,7 @@
     if (paintScreen) paintScreen.classList.remove("is-won");
     if (crayonScreen) crayonScreen.classList.remove("is-won");
     hide(playAgainBtn);
+    playAgainLabel.textContent = "Play again";
     hide(moreGamesBtn);
     stopCelebrate();
     maybeStartKidIdle();
@@ -400,6 +409,8 @@
     stopKidIdle();
     window.clearTimeout(hopTimer);
     if (difficultyPicker.open) difficultyPicker.close();
+    if (puzzlePicker.open) puzzlePicker.close();
+    if (picturePicker.open) picturePicker.close();
     activeGame = null;
     activeDifficulty = null;
     drag = null;
@@ -513,13 +524,51 @@
     activity.start(level, restartRound);
   }
 
+  Paint.PICTURES.forEach(function (id, index) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn picture-choice";
+    button.dataset.pictureIndex = String(index);
+    var name = document.createElement("span");
+    name.textContent = id.charAt(0).toUpperCase() + id.slice(1);
+    button.append(picturePreview(id, index), name);
+    pictureChoices.appendChild(button);
+  });
+
+  function showPicturePicker(game) {
+    if (picturePicker.open) return;
+    picturePickerGame = game;
+    var current = game === "paint" ? paintSession : crayonSession;
+    pictureChoices.querySelectorAll("[data-picture-index]").forEach(function (button) {
+      var selected = activeGame === game && current.pictureIndex === Number(button.dataset.pictureIndex);
+      if (selected) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    });
+    picturePicker.showModal();
+    picturePicker.scrollTop = 0;
+  }
+
+  pictureChoices.addEventListener("click", function (event) {
+    var choice = event.target.closest("[data-picture-index]");
+    if (!choice || !picturePicker.open) return;
+    var game = picturePickerGame;
+    var activity = pictureGames[game];
+    var current = game === "paint" ? paintSession : crayonSession;
+    var index = Number(choice.dataset.pictureIndex);
+    picturePicker.close();
+    if (activeGame === game && current.pictureIndex === index && !current.complete) return;
+    activity.start(index);
+    activity.screen.querySelector("[data-pick-picture]").focus();
+  });
+
+  function pickerOpen() {
+    return difficultyPicker.open || puzzlePicker.open || picturePicker.open;
+  }
+
   function openGame(game) {
-    if (game === "paint") {
-      startPaint();
-      return;
-    }
-    if (game === "crayon") {
-      startCrayon();
+    if (pickerOpen()) return;
+    if (pictureGames[game]) {
+      showPicturePicker(game);
       return;
     }
     var level = savedDifficulty(game);
@@ -551,7 +600,7 @@
   });
 
   document.addEventListener("keydown", function (event) {
-    if (menuScreen.hidden || difficultyPicker.open || puzzlePicker.open) return;
+    if (menuScreen.hidden || pickerOpen()) return;
     if (event.target.closest && event.target.closest("[data-sound-toggle]")) return;
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
@@ -574,6 +623,12 @@
 
   document.querySelectorAll("[data-back]").forEach(function (btn) {
     btn.addEventListener("click", goMenu);
+  });
+
+  document.querySelectorAll("[data-pick-picture]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      showPicturePicker(activeGame);
+    });
   });
 
   document.querySelectorAll("[data-change-difficulty]").forEach(function (btn) {
@@ -620,7 +675,7 @@
 
   document.addEventListener("click", function (event) {
     var control = event.target.closest ? event.target.closest(
-      ".exhibit, [data-back], [data-change-difficulty], [data-difficulty], .picker-close, #more-games, #play-again, #choose-puzzle, .puzzle-option, #puzzle-preview, #puzzle-peek-close, #puzzle-peek-dim"
+      ".exhibit, [data-back], [data-change-difficulty], [data-difficulty], .picker-close, [data-pick-picture], [data-picture-index], #more-games, #play-again, #choose-puzzle, .puzzle-option, #puzzle-preview, #puzzle-peek-close, #puzzle-peek-dim"
     ) : null;
     if (control && !control.disabled) BeachSound.play("tap");
   });
@@ -630,18 +685,15 @@
       puzzlePicker.showModal();
       return;
     }
+    if (pictureGames[activeGame]) {
+      showPicturePicker(activeGame);
+      return;
+    }
     BeachSound.stopEffects();
     hideCheer();
     if (activeGame === "path") {
       pathSession = CrabPath.playAgain(pathSession);
       renderPath();
-    } else if (activeGame === "paint") {
-      paintSession = Paint.playAgain(paintSession);
-      renderPaint();
-    } else if (activeGame === "crayon") {
-      crayonSession = Crayon.playAgain(crayonSession);
-      renderCrayonPage();
-      clearCrayonCanvas();
     } else {
       selectedId = null;
       session = TidePool.playAgain(session);
@@ -1320,10 +1372,40 @@
     show(moreGamesBtn);
   }
 
-  function startPaint() {
+  function startPaint(pictureIndex) {
     showActivity("paint", paintScreen);
-    paintSession = Paint.createSession();
+    paintSession = Paint.createSession({ pictureIndex: pictureIndex });
     renderPaint();
+  }
+
+  function picturePreview(id, index) {
+    var svgNS = "http://www.w3.org/2000/svg";
+    var preview = document.createElementNS(svgNS, "svg");
+    preview.setAttribute("viewBox", "0 0 100 100");
+    preview.setAttribute("aria-hidden", "true");
+    Paint.layout(index).forEach(function (cell) {
+      var path = document.createElementNS(svgNS, "path");
+      path.setAttribute("d", cell.d);
+      path.setAttribute("fill", Paint.hex(Paint.colorName(index, cell.color)));
+      preview.appendChild(path);
+    });
+    appendPictureInk(preview, id);
+    return preview;
+  }
+
+  function appendPictureInk(svg, id) {
+    var ink = window.PAINT_INK && window.PAINT_INK[id];
+    if (!Array.isArray(ink)) return;
+    ink.forEach(function (d) {
+      var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("class", "paint-ink");
+      path.setAttribute("d", d);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", "#2a2438");
+      path.setAttribute("stroke-width", "1.1");
+      path.setAttribute("pointer-events", "none");
+      svg.appendChild(path);
+    });
   }
 
   function renderPaint() {
@@ -1365,19 +1447,7 @@
       if (paintLabels) paintLabels.appendChild(label);
       else paintBlobs.appendChild(label);
     });
-    var ink = window.PAINT_INK && window.PAINT_INK[Paint.pictureId(paintSession)];
-    if (Array.isArray(ink)) {
-      ink.forEach(function (d) {
-        var inkEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        inkEl.setAttribute("class", "paint-ink");
-        inkEl.setAttribute("d", d);
-        inkEl.setAttribute("fill", "none");
-        inkEl.setAttribute("stroke", "#2a2438");
-        inkEl.setAttribute("stroke-width", "1.1");
-        inkEl.setAttribute("pointer-events", "none");
-        paintBlobs.appendChild(inkEl);
-      });
-    }
+    appendPictureInk(paintBlobs, Paint.pictureId(paintSession));
     var pots = Paint.palette(paintSession.pictureIndex);
     var used = {};
     layout.forEach(function (cell) {
@@ -1424,17 +1494,18 @@
     paintSession = result.session;
     BeachSound.play("paint");
     renderPaint();
-    if (paintSession.complete) afterPaint();
+    if (paintSession.complete) afterPicture(paintScreen);
     else reactKid("nod", {});
   }
 
   paintBlobs.addEventListener("click", fillPaintRegion);
   paintLabels.addEventListener("click", fillPaintRegion);
 
-  function afterPaint() {
-    paintScreen.classList.add("is-won");
+  function afterPicture(screen) {
+    screen.classList.add("is-won");
     cheerEl.classList.add("is-paint");
     cheerWords.textContent = "What a picture!";
+    playAgainLabel.textContent = "Pick a picture";
     show(cheerEl);
     celebrateKid();
     show(playAgainBtn);
@@ -1532,19 +1603,7 @@
       lineEl.setAttribute("stroke-linecap", "round");
       if (crayonLines) crayonLines.appendChild(lineEl);
     });
-    var ink = window.PAINT_INK && window.PAINT_INK[Crayon.pictureId(crayonSession)];
-    if (Array.isArray(ink) && crayonLines) {
-      ink.forEach(function (d) {
-        var inkEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        inkEl.setAttribute("class", "paint-ink");
-        inkEl.setAttribute("d", d);
-        inkEl.setAttribute("fill", "none");
-        inkEl.setAttribute("stroke", "#2a2438");
-        inkEl.setAttribute("stroke-width", "1.1");
-        inkEl.setAttribute("pointer-events", "none");
-        crayonLines.appendChild(inkEl);
-      });
-    }
+    if (crayonLines) appendPictureInk(crayonLines, Crayon.pictureId(crayonSession));
     var pots = Paint.palette(crayonSession.pictureIndex);
     var used = {};
     layout.forEach(function (cell) {
@@ -1564,22 +1623,12 @@
     });
   }
 
-  function startCrayon() {
+  function startCrayon(pictureIndex) {
     showActivity("crayon", crayonScreen);
     crayonEndDraw();
-    crayonSession = Crayon.createSession();
+    crayonSession = Crayon.createSession({ pictureIndex: pictureIndex });
     renderCrayonPage();
     clearCrayonCanvas();
-  }
-
-  function afterCrayon() {
-    crayonScreen.classList.add("is-won");
-    cheerEl.classList.add("is-paint");
-    cheerWords.textContent = "What a picture!";
-    show(cheerEl);
-    celebrateKid();
-    show(playAgainBtn);
-    show(moreGamesBtn);
   }
 
   function crayonStartDraw(event) {
@@ -1653,7 +1702,7 @@
       if (!crayonSession || crayonSession.complete) return;
       crayonEndDraw();
       crayonSession = Crayon.done(crayonSession).session;
-      afterCrayon();
+      afterPicture(crayonScreen);
     });
   }
 
