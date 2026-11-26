@@ -109,6 +109,33 @@ test("centerGroup centers above a bottom reserve", function () {
   assert.strictEqual(next[0].y, 60);
 });
 
+test("resizing a portrait field keeps the loose pile together at the bottom", function () {
+  var start = { 0: { x: 50, y: 680 }, 1: { x: 120, y: 740 } };
+  var portrait = { w: 400, h: 820, cell: 50, box: 80 };
+  var landscape = { w: 820, h: 400 };
+  var resized = PuzzleLayout.resizePieces(start, portrait, landscape, 4, 50);
+  assert.strictEqual(resized.scale, 1);
+  assert.strictEqual(resized.pos[0].y, 260);
+  assert.strictEqual(resized.pos[1].y, 320);
+  assert.strictEqual(resized.pos[1].x - resized.pos[0].x, 70);
+  assert.deepStrictEqual(start, { 0: { x: 50, y: 680 }, 1: { x: 120, y: 740 } });
+});
+
+test("resizing scales joined pieces together and recovers their size on a larger field", function () {
+  var start = { 0: { x: 60, y: 320 }, 1: { x: 110, y: 320 }, 2: { x: 300, y: 620 } };
+  var tall = { w: 400, h: 700, cell: 50, box: 80 };
+  var short = { w: 700, h: 190, cell: 25, box: 40 };
+  var resized = PuzzleLayout.resizePieces(start, tall, short, 5, 50);
+  assert.strictEqual(resized.scale, 0.5);
+  assert.strictEqual(resized.pos[1].x - resized.pos[0].x, short.cell);
+  assert.strictEqual(resized.pos[1].y, resized.pos[0].y);
+  assert.strictEqual(resized.pos[2].y + short.box, short.h);
+  var restored = PuzzleLayout.resizePieces(resized.pos, short, tall, 5, 50);
+  assert.strictEqual(restored.scale, 2);
+  assert.strictEqual(restored.pos[1].x - restored.pos[0].x, tall.cell);
+  assert.strictEqual(restored.pos[2].y + tall.box, tall.h);
+});
+
 test("tidyPositions does not mutate input", function () {
   var start = pos({ 0: { x: 200, y: 40 } });
   PuzzleLayout.tidyPositions({

@@ -96,6 +96,33 @@
     return clampGroup(next, ids, box, fieldW, fieldH);
   }
 
+  function resizeOffset(offset, oldSpace, newSpace, fallback) {
+    var fraction = oldSpace > 0.01 ? offset / oldSpace : fallback;
+    return Math.min(1, Math.max(0, fraction)) * Math.max(0, newSpace);
+  }
+
+  function resizePieces(pos, from, to, gridSize, maxCell) {
+    var ids = Object.keys(pos);
+    var bounds = groupBox(pos, ids, from.box);
+    var solvedSize = (gridSize - 1) * from.cell + from.box;
+    var scale = Math.min(
+      maxCell / from.cell,
+      to.w / Math.max(bounds.w, solvedSize),
+      to.h / Math.max(bounds.h, solvedSize)
+    );
+    // Keep the pile together and preserve the exact spacing of joined pieces.
+    var x = resizeOffset(bounds.x, from.w - bounds.w, to.w - bounds.w * scale, 0.5);
+    var y = resizeOffset(bounds.y, from.h - bounds.h, to.h - bounds.h * scale, 1);
+    var next = {};
+    ids.forEach(function (id) {
+      next[id] = {
+        x: x + (pos[id].x - bounds.x) * scale,
+        y: y + (pos[id].y - bounds.y) * scale
+      };
+    });
+    return { pos: next, scale: scale };
+  }
+
   function overlaps(ax, ay, aw, ah, r) {
     if (!r || !r.w || !r.h) return false;
     return ax < r.x + r.w && ax + aw > r.x && ay < r.y + r.h && ay + ah > r.y;
@@ -248,6 +275,7 @@
     snapSeat: snapSeat,
     clampGroup: clampGroup,
     centerGroup: centerGroup,
+    resizePieces: resizePieces,
     tidyPositions: tidyPositions
   };
 
