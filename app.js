@@ -79,6 +79,8 @@
   var puzzlePos = {};
   var puzzleCell = 72;
   var puzzleTab = 16;
+  var puzzleDealCell;
+  var puzzleSize;
   var cheerEl = document.getElementById("cheer");
   var cheerWords = document.getElementById("cheer-words");
   var playAgainBtn = document.getElementById("play-again");
@@ -1056,9 +1058,27 @@
     });
   }
 
-  function fieldSize() {
+  function fieldSize(field) {
+    field = field || puzzleField.getBoundingClientRect();
+    return { w: field.width, h: field.height, box: puzzleCell + puzzleTab * 2, cell: puzzleCell };
+  }
+
+  function resizePuzzle() {
+    if (!puzzleSession || puzzleScreen.hidden) return;
     var field = puzzleField.getBoundingClientRect();
-    return { w: field.width, h: field.height, box: puzzleCell + puzzleTab * 2 };
+    if (!field.width || !field.height || (field.width === puzzleSize.w && field.height === puzzleSize.h)) return;
+
+    if (drag && drag.kind === "jig") finishJig({ pointerId: drag.pointerId, type: "pointercancel" });
+    var resized = PuzzleLayout.resizePieces(
+      puzzlePos, puzzleSize, fieldSize(field), puzzleSession.rows, puzzleDealCell
+    );
+    puzzlePos = resized.pos;
+    puzzleCell *= resized.scale;
+    puzzleTab *= resized.scale;
+    puzzleSize = fieldSize(field);
+    if (resized.scale !== 1) renderPuzzle();
+    if (puzzleSession.complete) centerCompletedPuzzle();
+    else if (resized.scale === 1) applyPuzzlePos();
   }
 
   function applyPuzzlePos() {
@@ -1130,6 +1150,8 @@
     var maxCell = Math.min(pileWidth / (1.9 + (cols - 1) * 1.04), pileHeight / (1.96 + (rows - 1) * 0.85));
     puzzleCell = Math.min(110, Math.max(24, Math.floor(maxCell)));
     puzzleTab = Math.round(puzzleCell * 0.3);
+    puzzleDealCell = puzzleCell;
+    puzzleSize = fieldSize(field);
     var box = puzzleCell + puzzleTab * 2;
     var stepX = puzzleCell * 1.04;
     var stepY = puzzleCell * 0.85;
@@ -1722,6 +1744,7 @@
   if (puzzlePeekDim) puzzlePeekDim.addEventListener("click", closePuzzlePeek);
   choosePuzzle.addEventListener("click", function () { puzzlePicker.showModal(); });
   buildPuzzleOptions();
+  new ResizeObserver(resizePuzzle).observe(puzzleField);
 
   window.addEventListener("resize", function () {
     if (menuScreen && !menuScreen.hidden) placeMenuCrab(menuPick);
