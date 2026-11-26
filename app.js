@@ -43,7 +43,7 @@
   var pathScreen = document.getElementById("path-screen");
   var sandEl = document.getElementById("sand");
   var poolsEl = document.getElementById("pools");
-  var hintEl = document.getElementById("round-hint");
+  var roundProgress = document.getElementById("round-progress");
   var pathProgress = document.getElementById("path-progress");
   var pathBoard = document.getElementById("path-board");
   var puzzleScreen = document.getElementById("puzzle-screen");
@@ -779,12 +779,6 @@
     renderTidy();
   }
 
-  function renderTidyHint() {
-    var n = session.roundIndex + 1;
-    var extra = session.twoRule ? " This pool wants orange shells." : "";
-    hintEl.textContent = "Round " + n + " of " + TidePool.ROUND_COUNT + "." + extra;
-  }
-
   function renderSand() {
     sandEl.innerHTML = "";
     session.sandIds.forEach(function (id) {
@@ -825,7 +819,7 @@
 
   function renderTidy() {
     clearKidHint();
-    renderTidyHint();
+    roundProgress.textContent = (session.roundIndex + 1) + "/" + TidePool.ROUND_COUNT;
     renderSand();
     renderPools();
   }

@@ -849,6 +849,15 @@ body {
   text-shadow: 3px 3px 0 var(--ink);
 }
 
+.round-progress {
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--sunflower);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 3px 3px 0 var(--ink);
+}
+
 @media (max-width: 32rem) {
   .sky-with-hint {
     grid-template-areas:
