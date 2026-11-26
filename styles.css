@@ -1102,6 +1102,25 @@ body {
   overflow: hidden;
 }
 
+.puzzle-stage::before {
+  --towel-stripe: #f6d9a6;
+  --towel-stripes: linear-gradient(to right,
+    transparent 22%, var(--towel-stripe) 22% 39%,
+    transparent 39% 61%, var(--towel-stripe) 61% 78%, transparent 78%);
+  content: "";
+  position: absolute;
+  /* Leave a sand border and cover about 75% of the play area. */
+  inset: 6.7%;
+  border: 1px solid #7e203a;
+  border-radius: clamp(12px, 2vw, 22px);
+  background:
+    var(--towel-stripes) left center / clamp(24px, 7%, 64px) 100% no-repeat,
+    var(--towel-stripes) right center / clamp(24px, 7%, 64px) 100% no-repeat,
+    #a72c4e;
+  box-shadow: inset 0 0 0 3px rgb(255 231 217 / 14%), 0 4px 8px rgb(85 52 31 / 26%);
+  pointer-events: none;
+}
+
 .puzzle-field {
   position: absolute;
   inset: 0;
