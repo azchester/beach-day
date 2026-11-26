@@ -1487,14 +1487,14 @@
       btn.style.background = Paint.hex(name);
       btn.dataset.color = String(n);
       btn.setAttribute("aria-label", btn.disabled ? name + " complete" : "color " + n);
-      btn.textContent = btn.disabled ? "" : String(n);
+      btn.textContent = btn.disabled ? "✓" : String(n);
       paintPots.appendChild(btn);
     });
   }
 
   paintPots.addEventListener("click", function (event) {
     var btn = event.target.closest ? event.target.closest("[data-color]") : null;
-    if (!btn || !paintSession) return;
+    if (!btn || btn.disabled || !paintSession) return;
     var result = Paint.selectColor(paintSession, Number(btn.dataset.color));
     if (!result.ok) return;
     paintSession = result.session;

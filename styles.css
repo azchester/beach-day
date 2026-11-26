@@ -1494,6 +1494,10 @@ body {
 .paint-pot:disabled {
   cursor: default;
   box-shadow: none;
+  font-size: 1.4rem;
+  color: var(--foam);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
 }
 
 .done-btn {
