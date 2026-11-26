@@ -12,6 +12,15 @@
   --sky: #2f96dc;
   --shadow: rgba(42, 36, 56, 0.22);
   --path-glow: var(--coral);
+  --nav-button-size: 4rem;
+  --nav-inset: 0.7rem;
+  --nav-gap: 0.5rem;
+}
+
+@media (max-width: 27rem), (max-height: 30rem) {
+  :root {
+    --nav-button-size: 3.5rem;
+  }
 }
 
 *,
@@ -182,34 +191,31 @@ body {
 .picker-close,
 .difficulty-toggle {
   appearance: none;
-  position: absolute;
-  min-width: 44px;
-  min-height: 44px;
-  display: grid;
-  place-items: center;
   border: 3px solid var(--ink);
-  border-radius: 999px;
   background: var(--foam);
   cursor: pointer;
   box-shadow: 0 3px 0 var(--ink);
 }
 
 .picker-close {
+  position: absolute;
   top: 0.55rem;
   right: 0.55rem;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
   font: 700 1.5rem / 1 sans-serif;
   color: var(--ink);
 }
 
 .difficulty-toggle {
-  top: 50%;
-  right: 4.4rem;
-  transform: translateY(-50%);
-  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.1rem;
+  margin-left: auto;
   padding: 0.25rem 0.45rem;
   border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
 }
@@ -235,10 +241,6 @@ body {
 
 .back-btn {
   appearance: none;
-  position: absolute;
-  left: 0.7rem;
-  top: 50%;
-  transform: translateY(-50%);
   border: 4px solid var(--ink);
   color: var(--ink);
   font-family: Fredoka, "Trebuchet MS", sans-serif;
@@ -254,8 +256,6 @@ body {
 }
 
 .back-btn[data-back] {
-  min-width: 44px;
-  min-height: 44px;
   justify-content: center;
   padding: 0;
 }
@@ -276,8 +276,8 @@ body {
 }
 
 .back-btn .btn-icon img {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2.25rem;
+  height: 2.25rem;
 }
 
 .back-btn:focus-visible {
@@ -286,22 +286,23 @@ body {
 }
 
 .menu-profiles {
-  top: 0.7rem;
-  transform: none;
-  min-height: 44px;
+  position: absolute;
+  top: 0.5rem;
+  left: var(--nav-inset);
+  min-height: var(--nav-button-size);
   text-decoration: none;
 }
 
 .sound-toggle {
   appearance: none;
   position: fixed;
-  top: max(0.3rem, env(safe-area-inset-top));
-  right: max(0.7rem, env(safe-area-inset-right));
+  top: calc(env(safe-area-inset-top) + 0.5rem);
+  right: calc(env(safe-area-inset-right) + var(--nav-inset));
   z-index: 50;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 44px;
+  width: var(--nav-button-size);
+  height: var(--nav-button-size);
   padding: 5px;
   border: 3px solid var(--ink);
   border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
@@ -326,6 +327,7 @@ body {
   display: block;
   width: 31px;
   height: 28px;
+  transform: scale(1.15);
 }
 
 .speaker-box {
@@ -401,6 +403,10 @@ body {
   top: 0.55rem;
   left: 0.55rem;
   right: auto;
+}
+
+.difficulty-picker h2 {
+  margin-inline: calc(var(--nav-button-size) - 0.5rem);
 }
 
 .exhibits {
@@ -655,11 +661,10 @@ body {
 }
 
 .sun.small {
-  position: absolute;
-  top: 0.35rem;
-  right: 4.4rem;
+  position: static;
   width: 2.8rem;
   height: 2.8rem;
+  pointer-events: none;
 }
 
 .play-screen {
@@ -671,22 +676,54 @@ body {
 
 .sky {
   position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: var(--nav-gap);
+  padding-block: 0.5rem;
+  /* Leave space at the end of the row for the fixed sound button. */
+  padding-inline: var(--nav-inset) calc(var(--nav-inset) + var(--nav-button-size) + var(--nav-gap));
   background:
     url("assets/bg-sky.jpg") center top / cover no-repeat,
     var(--sky);
-  min-height: 3.4rem;
   border-bottom: 5px solid var(--ink);
 }
 
+.sky button {
+  min-width: var(--nav-button-size);
+  min-height: var(--nav-button-size);
+}
+
+.sky-with-hint {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto var(--nav-button-size);
+  grid-template-areas: "games hint difficulty .";
+  padding-inline: var(--nav-inset);
+}
+
+.sky-with-hint .back-btn {
+  grid-area: games;
+}
+
+.sky-with-hint .difficulty-toggle {
+  grid-area: difficulty;
+}
+
 .hint {
+  grid-area: hint;
   margin: 0;
-  padding: 0.85rem 4.8rem 0.6rem;
+  text-align: center;
   font-family: Fredoka, "Trebuchet MS", sans-serif;
   font-size: 1.15rem;
   font-weight: 600;
+}
+
+@media (max-width: 32rem) {
+  .sky-with-hint {
+    grid-template-areas:
+      "games . difficulty ."
+      "hint hint hint hint";
+  }
 }
 
 .sand-stage {
@@ -956,15 +993,19 @@ body {
 .path-screen {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   background: url("assets/bg-sand.jpg") center / cover no-repeat, var(--sand);
 }
 
 .path-stage {
+  --path-tile: min(18vw, 104px);
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   padding: 1rem;
+  min-height: 0;
+  container-type: size;
 }
 
 .path-board {
@@ -1041,23 +1082,6 @@ body {
 .puzzle-option:focus-visible {
   outline: 3px solid var(--coral);
   outline-offset: 2px;
-}
-
-.puzzle-screen .sky {
-  justify-content: flex-start;
-  gap: 0.55rem;
-  padding-inline: 0.7rem 4.4rem;
-}
-
-.puzzle-screen .back-btn,
-.puzzle-screen .difficulty-toggle {
-  position: static;
-  transform: none;
-}
-
-.puzzle-screen .difficulty-toggle {
-  min-height: 44px;
-  margin-left: auto;
 }
 
 @media (max-width: 599px) {
@@ -1332,22 +1356,8 @@ body {
   }
 }
 
-.paint-sky {
-  justify-content: flex-start;
-  gap: clamp(0.4rem, 2vw, 0.75rem);
-  padding-inline: 0.7rem 4.4rem;
-}
-
-.paint-sky .back-btn {
-  position: relative;
-  inset: auto;
-  transform: none;
-}
-
 .picture-toggle.btn {
   margin-right: auto;
-  min-width: 48px;
-  min-height: 44px;
   padding: 4px;
   border-width: 4px;
   border-radius: 0.95rem 0.8rem 0.9rem 0.95rem;
@@ -1467,18 +1477,13 @@ body {
   box-shadow: none;
 }
 
-.crayon-screen .sun.small {
-  right: 9.3rem;
-}
-
 .done-btn {
   appearance: none;
-  min-height: 44px;
   border: 4px solid var(--ink);
   background: var(--sunflower);
   color: var(--ink);
   font-family: Fredoka, "Trebuchet MS", sans-serif;
-  font-size: 1rem;
+  font-size: 1.1rem;
   font-weight: 600;
   padding: 0.28rem 0.75rem 0.38rem;
   border-radius: 999px;
@@ -1489,17 +1494,6 @@ body {
 .done-btn:focus-visible {
   outline: 3px solid var(--coral);
   outline-offset: 3px;
-}
-
-@media (max-width: 23rem) {
-  .paint-sky {
-    gap: 0.35rem;
-  }
-
-  .paint-sky .done-btn {
-    padding-inline: 0.38rem;
-    font-size: 0.92rem;
-  }
 }
 
 .crayon-blobs {
@@ -1753,15 +1747,6 @@ body {
     width: clamp(2rem, 8.5dvh, 5.75rem);
   }
 
-  .done-btn {
-    min-height: 44px;
-  }
-
-  .hint {
-    padding-inline: clamp(6.8rem, 13vw, 9rem);
-    text-align: center;
-  }
-
   .play-screen {
     grid-template-rows: auto minmax(0, 1fr) 12px minmax(8rem, 34%);
   }
@@ -1812,13 +1797,7 @@ body {
 
   .path-stage {
     --path-side: clamp(3.75rem, 11vw, 8rem);
-    --path-tile: min(6.5rem, calc((100vw - 2 * var(--path-side) - 4.5rem) / 6), calc((100dvh - 7.6rem) / 4));
-    min-height: 0;
-  }
-
-  .tile {
-    width: var(--path-tile);
-    height: var(--path-tile);
+    --path-tile: min(6.5rem, calc((100vw - 2 * var(--path-side) - 4.5rem) / 6), calc((100cqh - 1.65rem) / 4));
   }
 
   .path-stage .path-kid,
@@ -1860,8 +1839,8 @@ body {
 
 .tile {
   appearance: none;
-  width: min(18vw, 104px);
-  height: min(18vw, 104px);
+  width: var(--path-tile);
+  height: var(--path-tile);
   padding: 0;
   border: 5px solid var(--ink);
   border-radius: 1.1rem;
@@ -2046,7 +2025,7 @@ body {
   .title-screen {
     padding-bottom: 1.6rem;
     justify-content: flex-start;
-    padding-top: 4.4rem;
+    padding-top: calc(var(--nav-button-size) + 1.4rem);
     overflow: auto;
   }
 
@@ -2069,9 +2048,20 @@ body {
   }
 
   .tile {
-    width: min(16vw, 72px);
-    height: min(16vw, 72px);
     border-width: 4px;
+  }
+}
+
+@media (max-width: 700px) and (orientation: portrait) {
+  .path-stage {
+    --path-tile: min(16vw, 72px, calc((100cqw - 2.75rem) / 6));
+    position: relative;
+  }
+
+  .path-stage .path-kid {
+    position: absolute;
+    right: 0.6rem;
+    bottom: 0.6rem;
   }
 }
 
