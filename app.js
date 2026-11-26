@@ -797,17 +797,15 @@
       var el = document.createElement("div");
       el.className = "pool";
       el.dataset.pool = pool.id;
-      var label = pool.picture === "orange-shell" ? "orange shells" : pool.label;
+      el.setAttribute("role", "group");
+      el.setAttribute("aria-label", pool.picture === "orange-shell" ? "orange shells" : pool.label);
       el.innerHTML =
         '<div class="pool-art' + (pool.picture === "rock" ? " is-pair" : "") + '">' +
         poolPicture(pool.picture) +
         "</div>" +
         '<div class="pool-catch" data-catch="' +
         pool.id +
-        '"></div>' +
-        '<p class="pool-name">' +
-        label +
-        "</p>";
+        '"></div>';
       var catcher = el.querySelector(".pool-catch");
       session.placed[pool.id].forEach(function (id) {
         var item = TidePool.itemById(session, id);

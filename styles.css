@@ -947,14 +947,14 @@ body {
 }
 
 .pool {
+  --pool-piece-gap: 0.2rem;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
   gap: 0.35rem;
-  padding: 0.7rem 0.45rem 0.55rem;
+  padding: clamp(2.75rem, 6.5dvh, 4rem) 0.45rem 0.55rem;
   background: radial-gradient(circle at 40% 30%, #6fe0d2 0 28%, #1f8c90 70%);
   border: 6px solid var(--ink);
   border-radius: 46% 54% 48% 52% / 50% 44% 56% 50%;
@@ -970,9 +970,15 @@ body {
 }
 
 .pool-art {
-  width: 72px;
-  height: 72px;
+  width: 5.25rem;
+  max-width: 100%;
+  height: 5.25rem;
   flex-shrink: 0;
+  padding: clamp(0.15rem, 0.6dvh, 0.35rem);
+  background: var(--foam);
+  border: 3px solid var(--ink);
+  border-radius: 0.75rem;
+  box-shadow: 0 2px 0 var(--shadow);
 }
 
 .pool-art img {
@@ -983,7 +989,7 @@ body {
 }
 
 .pool-art.is-pair {
-  width: min(100%, 7.5rem);
+  width: 7.5rem;
   display: flex;
   gap: 0.25rem;
 }
@@ -993,20 +999,12 @@ body {
   min-width: 0;
 }
 
-.pool-name {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-}
-
 .pool-catch {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 0.2rem;
-  min-height: 3.4rem;
+  gap: var(--pool-piece-gap);
   width: 100%;
 }
 
@@ -1052,7 +1050,8 @@ body {
 
 .piece.in-pool {
   width: 68px;
-  height: 68px;
+  height: auto;
+  aspect-ratio: 1;
   cursor: default;
   pointer-events: none;
 }
@@ -1074,7 +1073,7 @@ body {
   transform: none;
 }
 
-.pool.splash {
+.pool.splash .piece:last-child {
   animation: splash 0.45s ease;
 }
 
@@ -1977,23 +1976,17 @@ body {
   }
 
   .pool {
-    justify-content: center;
     gap: 0.2rem;
-    padding: 0.3rem 0.6rem;
+    padding: clamp(0.55rem, 2dvh, 1rem) 0.6rem 0.3rem;
   }
 
   .pool-art {
-    width: clamp(2.4rem, 10dvh, 4.5rem);
-    height: clamp(2.4rem, 10dvh, 4.5rem);
-  }
-
-  .pool-catch {
-    min-height: 2.1rem;
+    width: clamp(2.4rem, 11dvh, 5.25rem);
+    height: clamp(2.4rem, 11dvh, 5.25rem);
   }
 
   .piece.in-pool {
-    width: clamp(1.7rem, min(5vw, 7.5dvh), 3.75rem);
-    height: clamp(1.7rem, min(5vw, 7.5dvh), 3.75rem);
+    width: min(clamp(1.7rem, min(5vw, 7.5dvh), 3.75rem), calc((100% - 4 * var(--pool-piece-gap)) / 5));
   }
 
   .path-stage {
@@ -2163,10 +2156,6 @@ body {
     padding: 0.7rem 0.45rem 0.9rem;
   }
 
-  .pool-name {
-    font-size: 0.8rem;
-  }
-
   .menu-kid,
   .menu-kid.is-hero {
     width: 5.6rem;
@@ -2258,6 +2247,16 @@ body {
 }
 
 @media (max-width: 700px) and (orientation: portrait) {
+  .pool-art {
+    width: 4.25rem;
+    max-width: 85%;
+    height: 4.25rem;
+  }
+
+  .piece.in-pool {
+    width: min(2.25rem, calc((100% - var(--pool-piece-gap)) / 2));
+  }
+
   .path-stage {
     --path-tile: min(16vw, 72px, calc((100cqw - 2.75rem) / 6));
     position: relative;
@@ -2272,7 +2271,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .btn,
-  .pool.splash,
+  .pool.splash .piece:last-child,
   .pool.wiggle,
   .tile.legal,
   .tile.wiggle,
