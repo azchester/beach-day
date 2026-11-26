@@ -12,6 +12,7 @@
   --sky: #2f96dc;
   --shadow: rgba(42, 36, 56, 0.22);
   --path-glow: var(--coral);
+  --title-font: "Luckiest Guy", Fredoka, "Trebuchet MS", sans-serif;
   --nav-button-size: 4rem;
   --nav-inset: 0.7rem;
   --nav-gap: 0.5rem;
@@ -71,15 +72,19 @@ body {
   padding: 1.4rem 1.2rem 5.5rem;
 }
 
+.title-screen h1,
+.path-progress {
+  color: var(--sunflower);
+  letter-spacing: 0.03em;
+  paint-order: stroke fill;
+}
+
 .title-screen h1 {
   margin: 0;
-  font-family: "Luckiest Guy", Fredoka, "Trebuchet MS", sans-serif;
+  font-family: var(--title-font);
   font-weight: 400;
   font-size: clamp(2.6rem, 8vw, 5rem);
-  color: #ffe14a;
-  letter-spacing: 0.03em;
   -webkit-text-stroke: 5px var(--ink);
-  paint-order: stroke fill;
   text-shadow: 6px 6px 0 var(--ink);
 }
 
@@ -834,6 +839,14 @@ body {
   font-family: Fredoka, "Trebuchet MS", sans-serif;
   font-size: 1.15rem;
   font-weight: 600;
+}
+
+.path-progress {
+  font-family: var(--title-font);
+  font-size: 2rem;
+  font-weight: 400;
+  -webkit-text-stroke: 2.5px var(--ink);
+  text-shadow: 3px 3px 0 var(--ink);
 }
 
 @media (max-width: 32rem) {

@@ -44,7 +44,7 @@
   var sandEl = document.getElementById("sand");
   var poolsEl = document.getElementById("pools");
   var hintEl = document.getElementById("round-hint");
-  var pathHint = document.getElementById("path-hint");
+  var pathProgress = document.getElementById("path-progress");
   var pathBoard = document.getElementById("path-board");
   var puzzleScreen = document.getElementById("puzzle-screen");
   var puzzleOptions = document.getElementById("puzzle-options");
@@ -972,8 +972,7 @@
     moves.forEach(function (m) {
       legal[m.x + "," + m.y] = true;
     });
-    pathHint.textContent =
-      "Path " + (pathSession.levelIndex + 1) + " of " + CrabPath.PATH_COUNT + ". Tap a glowing square.";
+    pathProgress.textContent = (pathSession.levelIndex + 1) + "/" + CrabPath.PATH_COUNT;
     pathBoard.innerHTML = "";
     for (var y = 0; y < level.height; y++) {
       var row = document.createElement("div");
