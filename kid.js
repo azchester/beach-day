@@ -11,7 +11,9 @@
     look: 1000,
     nod: 550,
     hmm: 550,
-    fidget: 700
+    fidget: 700,
+    hint: 460,
+    sparkle: 740
   };
 
   function rand(random) {

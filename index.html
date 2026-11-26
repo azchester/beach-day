@@ -164,7 +164,10 @@
           <p class="hint" id="round-hint"></p>
         </div>
         <div class="sand-stage">
-          <div class="sand-kid" data-kid aria-hidden="true"></div>
+          <div class="sand-kid" data-kid>
+            <button type="button" class="kid-button" aria-label="Ask for a hint"></button>
+            <p class="kid-hint" role="status"></p>
+          </div>
           <div class="sand" id="sand" aria-label="things on the sand"></div>
         </div>
         <div class="surf" aria-hidden="true"></div>
@@ -183,7 +186,10 @@
         </div>
         <div class="path-stage">
           <div id="path-board" class="path-board" aria-label="sand path"></div>
-          <div class="path-kid" data-kid aria-hidden="true"></div>
+          <div class="path-kid" data-kid>
+            <button type="button" class="kid-button" aria-label="Ask for a hint"></button>
+            <p class="kid-hint" role="status"></p>
+          </div>
         </div>
       </section>
 
@@ -214,7 +220,11 @@
               </g>
             </svg>
           </button>
-          <div class="path-kid puzzle-kid" data-kid aria-hidden="true"></div>
+          <div class="path-kid puzzle-kid" data-kid>
+            <button type="button" class="kid-button" aria-label="Celebrate">
+              <span class="kid-sparkles" aria-hidden="true"></span>
+            </button>
+          </div>
           <div id="puzzle-peek" class="puzzle-peek hidden" hidden>
             <button type="button" id="puzzle-peek-dim" class="puzzle-peek-dim" aria-label="close picture"></button>
             <div class="puzzle-peek-frame">
@@ -242,7 +252,11 @@
             <svg id="paint-blobs" class="paint-blobs" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-label="coloring page"></svg>
             <svg id="paint-labels" class="paint-labels" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
           </div>
-          <div class="path-kid paint-kid" data-kid aria-hidden="true"></div>
+          <div class="path-kid paint-kid" data-kid>
+            <button type="button" class="kid-button" aria-label="Celebrate">
+              <span class="kid-sparkles" aria-hidden="true"></span>
+            </button>
+          </div>
         </div>
         <div id="paint-pots" class="paint-pots" aria-label="paints"></div>
       </section>
@@ -266,7 +280,11 @@
             <canvas id="crayon-canvas" class="crayon-canvas" aria-label="crayon"></canvas>
             <svg id="crayon-lines" class="paint-blobs crayon-lines" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-label="coloring page"></svg>
           </div>
-          <div class="path-kid paint-kid crayon-kid" data-kid aria-hidden="true"></div>
+          <div class="path-kid paint-kid crayon-kid" data-kid>
+            <button type="button" class="kid-button" aria-label="Celebrate">
+              <span class="kid-sparkles" aria-hidden="true"></span>
+            </button>
+          </div>
         </div>
         <div class="paint-pots crayon-toolbar" role="group" aria-label="Coloring tools">
           <div id="crayon-pots" class="crayon-colors" role="group" aria-label="Crayons"></div>
