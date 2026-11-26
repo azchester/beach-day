@@ -288,6 +288,20 @@
     return moves;
   }
 
+  function hintMove(session) {
+    if (session.complete) return null;
+    var best = null;
+    var bestDistance = Infinity;
+    legalMoves(session).forEach(function (move) {
+      var distance = shortestLen(session.cells, move, session.goal);
+      if (distance >= 0 && distance < bestDistance) {
+        best = move;
+        bestDistance = distance;
+      }
+    });
+    return best;
+  }
+
   function step(session, x, y) {
     var next = cloneSession(session);
     var ok = false;
@@ -329,6 +343,7 @@
     currentLevel: currentLevel,
     cellAt: cellAt,
     legalMoves: legalMoves,
+    hintMove: hintMove,
     step: step,
     advance: advance,
     playAgain: playAgain

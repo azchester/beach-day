@@ -95,6 +95,32 @@ function neighborOf(session, cell) {
   return null;
 }
 
+test("hint picks a hop around rocks and stops at the bucket", function () {
+  var s = {
+    width: 4,
+    height: 3,
+    cells: [
+      ["sand", "sand", "sand", "rock"],
+      ["sand", "rock", "rock", "goal"],
+      ["sand", "sand", "sand", "sand"]
+    ],
+    start: { x: 0, y: 0 },
+    crab: { x: 0, y: 0 },
+    goal: { x: 3, y: 1 },
+    complete: false
+  };
+  assert.deepStrictEqual(CrabPath.hintMove(s), { x: 0, y: 1 });
+  assert.deepStrictEqual(s.crab, s.start);
+  for (var i = 0; i < 6; i++) {
+    var hop = CrabPath.hintMove(s);
+    var result = CrabPath.step(s, hop.x, hop.y);
+    assert.strictEqual(result.ok, true);
+    s = result.session;
+  }
+  assert.strictEqual(s.complete, true);
+  assert.strictEqual(CrabPath.hintMove(s), null);
+});
+
 test("createSession with no args is medium path 1", function () {
   var s = CrabPath.createSession({ random: lcg(1) });
   assert.strictEqual(s.difficulty, "medium");

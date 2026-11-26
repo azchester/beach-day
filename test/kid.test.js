@@ -86,14 +86,16 @@ test("shouldReact allows nod on splash/snap/hop", function () {
   assert.strictEqual(BeachKid.shouldReact("nod", { won: false }), true);
 });
 
-test("POSE_MS matches the spec table", function () {
+test("POSE_MS keeps the idle, play, and hint poses brief", function () {
   assert.deepStrictEqual(BeachKid.POSE_MS, {
     think: 1000,
     glance: 600,
     look: 1000,
     nod: 550,
     hmm: 550,
-    fidget: 700
+    fidget: 700,
+    hint: 460,
+    sparkle: 740
   });
 });
 

@@ -356,6 +356,7 @@
     createSessionAt: createSessionAt,
     currentRound: currentRound,
     itemById: itemById,
+    accepts: accepts,
     drop: drop,
     advance: advance,
     playAgain: playAgain

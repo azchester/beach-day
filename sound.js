@@ -10,7 +10,7 @@
   var away = false;
   var lastPlayed = {};
   var notes = [392, 440, 523.25, 587.33, 659.25, 783.99, 880, 1046.5];
-  var cooldowns = { tap: 90, pick: 100, step: 90, retry: 300, celebrate: 700 };
+  var cooldowns = { tap: 90, pick: 100, step: 90, retry: 300, hint: 300, celebrate: 700 };
 
   try {
     muted = window.localStorage.getItem(preferenceKey) === "true";
@@ -114,6 +114,7 @@
 
   var cues = {
     tap: function () { tone(480, 0.09, 0.13, 0, 390); },
+    hint: function () { tone(783.99, 0.15, 0.10); tone(1046.5, 0.19, 0.10, 0.075); },
     pick: function () { tone(620, 0.1, 0.1); brush(0.07, 0.07, 1400); },
     splash: function () {
       brush(0.3, 0.18, 1000);

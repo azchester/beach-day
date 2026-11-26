@@ -30,6 +30,7 @@
   var kidLookFlipTimer = null;
   var kidLastIdle = null;
   var kidThoughtThisStretch = false;
+  var kidHint = null;
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   var menuScreen = document.getElementById("menu-screen");
@@ -119,6 +120,7 @@
   }
 
   function hideCheer() {
+    clearKidHint();
     window.clearTimeout(cheerTimer);
     cheerTimer = null;
     hide(cheerEl);
@@ -169,7 +171,13 @@
         kidState = "still";
       });
       img.src = KID_IDLE;
-      el.replaceChildren(img);
+      var button = el.querySelector(".kid-button");
+      if (button) {
+        button.prepend(img);
+        button.addEventListener("click", function () { onKidTap(el, button); });
+      } else {
+        el.replaceChildren(img);
+      }
     });
     if (personalizedKid) return;
     [KID_THINK, KID_LOOK].forEach(function (src) {
@@ -197,6 +205,7 @@
 
   function celebrateKid() {
     BeachSound.play("celebrate");
+    clearKidHint();
     stopKidIdle();
     stopCelebrate();
     var cheerKid = document.querySelector(".cheer-kid");
@@ -237,6 +246,62 @@
     return host ? host.querySelector(".kid-art") : null;
   }
 
+  function clearKidHint() {
+    if (!kidHint) return;
+    window.clearTimeout(kidHint.timer);
+    kidHint.bubble.textContent = "";
+    kidHint.targets.forEach(function (el) {
+      el.classList.remove("kid-hint-target");
+    });
+    kidHint = null;
+  }
+
+  function currentKidHint() {
+    if (activeGame === "tidy" && !session.complete) {
+      var id = selectedId || session.sandIds[0];
+      var item = TidePool.itemById(session, id);
+      var pool = session.pools.find(function (pool) {
+        return TidePool.accepts(item, pool.id, session);
+      });
+      return {
+        text: selectedId ? "Try this pool!" : "Match this one to its pool!",
+        targets: [
+          sandEl.querySelector('[data-id="' + id + '"]'),
+          poolsEl.querySelector('[data-pool="' + pool.id + '"]')
+        ]
+      };
+    }
+    if (activeGame === "path") {
+      var move = CrabPath.hintMove(pathSession);
+      if (move) return {
+        text: "Hop here!",
+        targets: [pathBoard.querySelector('[data-x="' + move.x + '"][data-y="' + move.y + '"]')]
+      };
+    }
+    return null;
+  }
+
+  function onKidTap(host, button) {
+    if (host !== visibleKidHost() || !cheerEl.hidden || peekOpen() || drag || crayonPointer !== null) return;
+    var bubble = host.querySelector(".kid-hint");
+    var hint = bubble && currentKidHint();
+    if (bubble && !hint) return;
+    stopKidIdle();
+    kidThoughtThisStretch = false;
+    if (!bubble) {
+      void button.offsetWidth;
+      playKidPose("sparkle");
+      return;
+    }
+    clearKidHint();
+    void bubble.offsetWidth;
+    bubble.textContent = hint.text;
+    hint.targets.forEach(function (el) { el.classList.add("kid-hint-target"); });
+    kidHint = { bubble: bubble, targets: hint.targets, timer: window.setTimeout(clearKidHint, 5500) };
+    playKidPose("hint");
+    BeachSound.play("hint");
+  }
+
   function clearKidTimers() {
     if (kidIdleTimer) {
       window.clearTimeout(kidIdleTimer);
@@ -255,7 +320,7 @@
   function resetKidArt(img) {
     if (!img) return;
     img.src = KID_IDLE;
-    img.classList.remove("is-looking-right", "is-nodding", "is-hmm", "is-fidgeting");
+    img.classList.remove("is-looking-right", "is-nodding", "is-hmm", "is-fidgeting", "is-hinting", "is-sparkling");
   }
 
   function stopKidIdle() {
@@ -281,7 +346,6 @@
   }
 
   function maybeStartKidIdle() {
-    if (reduceMotion) return;
     if (cheerEl && !cheerEl.hidden) return;
     if (peekOpen()) return;
     if (!visibleKidHost()) return;
@@ -297,7 +361,7 @@
   }
 
   function playKidPose(kind, side) {
-    if (reduceMotion) return;
+    if (reduceMotion && kind !== "sparkle") return;
     if (!BeachKid.canStart(kidState)) return;
     var img = visibleKidArt();
     if (!img) return;
@@ -328,6 +392,10 @@
     } else if (kind === "fidget") {
       img.classList.add("is-fidgeting");
       kidLastIdle = "fidget";
+    } else if (kind === "hint") {
+      img.classList.add("is-hinting");
+    } else if (kind === "sparkle") {
+      img.classList.add("is-sparkling");
     }
     var ms = BeachKid.POSE_MS[kind] || 600;
     kidPoseTimer = window.setTimeout(function () {
@@ -756,6 +824,7 @@
   }
 
   function renderTidy() {
+    clearKidHint();
     renderTidyHint();
     renderSand();
     renderPools();
@@ -896,6 +965,7 @@
   }
 
   function renderPath() {
+    clearKidHint();
     var level = CrabPath.currentLevel(pathSession);
     var moves = CrabPath.legalMoves(pathSession);
     var legal = {};
