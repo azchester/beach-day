@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: snapdly-beta
+    runtime: node
+    plan: starter
+    region: virginia
+    branch: main
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/session
+    domains:
+      - beta.snapdly.com
+    disk:
+      name: household-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 24.x
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: BEACH_DAY_ORIGIN
+        value: https://beta.snapdly.com
+      - key: BEACH_DAY_DB
+        value: /var/data/households.sqlite
+      - key: BEACH_DAY_AVATARS
+        value: "off"
