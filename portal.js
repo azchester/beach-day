@@ -512,6 +512,7 @@
     }
 
     function update(nextState, tablet) {
+      const sessionChanged = Boolean(state?.deviceId && state.deviceId !== nextState.deviceId);
       state = nextState;
       const parent = state.signedIn && state.parent;
       nav.hidden = !state.pilot || !parent;
@@ -519,9 +520,10 @@
       nav.querySelector("[data-view=account]").hidden = !state.emailVerified;
       byId("lock-caregiver").hidden = state.pilot && !tablet;
       byId("remove-household").hidden = Boolean(state.pilot && (!tablet || !state.emailVerified));
-      if (!parent) {
+      if (!parent || sessionChanged) {
         activeView = null;
         dates = null;
+        requestedTarget = "";
         archiveProfiles = [];
         stopPolling();
         clearReports();
@@ -539,7 +541,7 @@
         byId("consent-form").reset();
         consentTarget = null;
         confirmation = null;
-        return;
+        if (!parent) return;
       }
       if (!state.pilot) {
         stopPolling();

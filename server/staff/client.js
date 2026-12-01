@@ -6,10 +6,14 @@ const keyName = "snapdly-staff-session";
 let key = sessionStorage.getItem(keyName);
 let tab = null;
 let selection = 0;
+let expiresAt = 0;
+let expiryTimer;
 const status = message => { byId("status").textContent = message; };
 function element(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 function reset() {
   key = null;
+  clearTimeout(expiryTimer);
+  expiresAt = 0;
   selection++;
   sessionStorage.removeItem(keyName);
   byId("workspace").hidden = byId("logout").hidden = true;
@@ -20,9 +24,25 @@ function reset() {
   for (const id of ["household", "requests", "consents", "tabs"]) byId(id).replaceChildren();
   for (const form of document.forms) form.reset();
 }
+function clearExpired() {
+  if (!expiresAt || Date.now() < expiresAt) return;
+  reset();
+  status("Session ended. Start a new dashboard session from your staff terminal.");
+}
+document.addEventListener("visibilitychange", clearExpired);
+window.addEventListener("pageshow", clearExpired);
 async function request(path, content, credential = key) {
+  const requested = Date.now();
+  const originalKey = key;
   const response = await fetch(path, { method: "POST", mode: "same-origin", credentials: "omit", cache: "no-store",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + credential }, body: JSON.stringify(content) });
+  if (originalKey !== key) throw new Error("Session ended.");
+  const ttl = Number(response.headers.get("X-Staff-Session-TTL"));
+  if (ttl > 0 && path !== "/logout") {
+    expiresAt = requested + ttl;
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(clearExpired, Math.max(0, expiresAt - Date.now()));
+  }
   if (!response.ok) {
     if (response.status === 401) reset();
     throw new Error((await response.json()).error || "The request failed.");
@@ -30,15 +50,20 @@ async function request(path, content, credential = key) {
   return response;
 }
 async function action(name, args, confirmed = false) {
+  const authenticated = key;
   const response = await request("/action", { action: name, args, confirmed });
   if (["export-form", "export-data"].includes(name)) {
-    const url = URL.createObjectURL(await response.blob());
+    const data = await response.blob();
+    if (!authenticated || authenticated !== key) throw new Error("Session ended.");
+    const url = URL.createObjectURL(data);
     const link = document.createElement("a");
     link.href = url; link.download = name === "export-form" ? "consent-form.pdf" : "verified-review.json";
     link.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
     return;
   }
-  return (await response.json()).result;
+  const result = (await response.json()).result;
+  if (!authenticated || authenticated !== key) throw new Error("Session ended.");
+  return result;
 }
 function handle(control, perform, event = "click") {
   control.addEventListener(event, async ev => {

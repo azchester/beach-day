@@ -40,7 +40,9 @@ test("Named staff use a single-use code, scoped actions and case audit separatel
   }, body: JSON.stringify(data) });
   assert.equal((await post("/action", "", { action: "privacy-queue", args: [] })).status, 401);
   assert.equal((await post("/session", code, {}, "https://snapdly.example.test")).status, 403);
-  const signed = await (await post("/session", code)).json();
+  const signedResponse = await post("/session", code);
+  assert.equal(Number(signedResponse.headers.get("x-staff-session-ttl")), 15 * 60_000);
+  const signed = await signedResponse.json();
   assert.equal(signed.actor, identity.actor);
   assert.equal((await post("/session", code)).status, 401);
   const run = (action, args, confirmed = false) => post("/action", signed.key, { action, args, confirmed });

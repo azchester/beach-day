@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run as root on a clean Amazon Linux 2023 x86_64 image builder with Python 3.11+.
 set -euo pipefail
+umask 022
 if [[ $# != 5 || $EUID != 0 ]]; then
   echo "Usage (root): prepare-image.sh OLLAMA_LINUX_ARCHIVE ARCHIVE_SHA256 MODEL_CACHE MODEL:TAG MANIFEST_SHA256" >&2
   exit 2
@@ -17,7 +18,8 @@ install -m 0644 "$here/snapdly-model.service" /etc/systemd/system/
 systemctl disable --now ollama.service 2>/dev/null || true
 install -d -m 0755 /etc/systemd/coredump.conf.d
 printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' > /etc/systemd/coredump.conf.d/90-snapdly.conf
-systemctl mask --now kdump.service
+if systemctl is-active --quiet kdump.service; then systemctl stop kdump.service; fi
+systemctl mask kdump.service
 swapoff -a
 if findmnt --fstab --types swap --noheadings | read -r _; then
   echo 'Remove persistent swap configuration from the image before capturing it' >&2

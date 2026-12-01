@@ -65,7 +65,7 @@
       .then(next => {
         if (epoch !== sessionEpoch || busy) return;
         const changed = JSON.stringify(next.children) !== JSON.stringify(state.children);
-        if (!next.signedIn || next.parent !== state.parent ||
+        if (!next.signedIn || next.deviceId !== state.deviceId || next.parent !== state.parent ||
             next.emailVerified !== state.emailVerified || changed) return refresh(next);
       })
       .catch(() => { /* Resume checking once the connection returns. */ })
@@ -459,9 +459,10 @@
     const next = checkedState?.signedIn !== undefined ? checkedState : await api("session");
     if (epoch !== sessionEpoch) return;
     const clear = !next.signedIn && (markedTablet() || (isTablet() && state.signedIn && state.pilot));
-    if (JSON.stringify(next.children) !== JSON.stringify(state.children)) closeDownloads();
+    const sessionChanged = Boolean(state.deviceId && next.deviceId !== state.deviceId);
+    if (sessionChanged || JSON.stringify(next.children) !== JSON.stringify(state.children)) closeDownloads();
     state = next;
-    if (familyPicnicView && (!state.parent || !state.familyPicnic ||
+    if (familyPicnicView && (sessionChanged || !state.parent || !state.familyPicnic ||
         !state.children?.some(child => child.id === familyPicnicView.childId && child.eligible))) {
       familyPicnicView = null;
       const link = byId("family-picnic-link");
@@ -470,7 +471,7 @@
       byId("family-picnic-manage").close();
     }
     document.querySelector(".portal-footer").hidden = !state.pilot;
-    if (!state.signedIn || !state.parent) {
+    if (!state.signedIn || !state.parent || sessionChanged) {
       closeDownloads();
       if (avatarDialog.open) closeAvatar();
       if (nicknameDialog.open) nicknameDialog.close();

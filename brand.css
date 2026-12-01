@@ -36,3 +36,20 @@
     radial-gradient(ellipse at 23% 94%, #ab98de 0 39%, transparent 41%), var(--brand-plum);
   transform: rotate(-8deg);
 }
+.link-arrow {
+  display: inline-block;
+  width: .56em;
+  height: .56em;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  vertical-align: .08em;
+}
+.link-arrow::after {
+  content: "";
+  display: block;
+  height: 2px;
+  width: .68em;
+  transform-origin: right;
+  transform: translate(-.22em,-.07em) rotate(-45deg);
+  background: currentColor;
+}

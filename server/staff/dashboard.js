@@ -47,6 +47,7 @@ function dashboard(operator, now = Date.now) {
         const identity = operator.identity();
         loginCode = null;
         session = { key: token(), started: now(), lastUsed: now() };
+        res.setHeader("X-Staff-Session-TTL", 15 * 60_000);
         return reply(res, 200, { ...identity, key: session.key });
       }
       if (!session || now() - session.started >= 60 * 60_000 || now() - session.lastUsed >= 15 * 60_000) {
@@ -55,6 +56,7 @@ function dashboard(operator, now = Date.now) {
       }
       authorize(req, session.key);
       session.lastUsed = now();
+      res.setHeader("X-Staff-Session-TTL", Math.min(15 * 60_000, session.started + 60 * 60_000 - session.lastUsed));
       if (req.url === "/logout") {
         session = null;
         return reply(res, 200, {});

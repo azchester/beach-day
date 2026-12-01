@@ -123,6 +123,8 @@ Use `server/operator.js consent-queue`, `export-form`, `approve`, `privacy-queue
 
 ## Prepare the single-host pilot
 
+Install and rehearse the [pilot host services](../infra/pilot-host/README.md) for supervised app, relay, off-host removal authority and TLS ingress.
+
 ```text
 Caregiver browser and tablet → public TLS ingress → app on 127.0.0.1:8766
                                                     ├── private app SQLite and WAL

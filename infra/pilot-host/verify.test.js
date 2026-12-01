@@ -53,11 +53,11 @@ test("The app uses a separate read-only authority connection and a restart-safe 
     await Promise.all([...processes].map(stop));
     await rm(directory, { recursive: true, force: true });
   });
-  const holders = await Promise.all([0, 1, 2, 3, 4].map(async () => {
+  const holders = await Promise.all([0, 1, 2, 3].map(async () => {
     const holder = createServer().listen(0, "127.0.0.1");
     await once(holder, "listening"); return holder;
   }));
-  const [appPort, relayPort, ledgerPort, tlsPort, redirectPort] = holders.map(holder => holder.address().port);
+  const [appPort, relayPort, ledgerPort, tlsPort] = holders.map(holder => holder.address().port);
   await Promise.all(holders.map(holder => new Promise(resolve => holder.close(resolve))));
   const appOrigin = "http://127.0.0.1:" + appPort, relayOrigin = "http://127.0.0.1:" + relayPort;
   const ledgerOrigin = "http://127.0.0.1:" + ledgerPort, relayToken = secret();
@@ -97,9 +97,9 @@ test("The app uses a separate read-only authority connection and a restart-safe 
     const source = await readFile(join(__dirname, "Caddyfile"), "utf8");
     await writeFile(config, `{
 	admin off
-	http_port ${redirectPort}
+	auto_https disable_redirects
 }
-` + source);
+` + source.replace(" {", " {\n\tbind 127.0.0.1"));
     const ca = await readFile(cert);
     const tlsRequest = () => new Promise((resolve, reject) => {
       const req = httpsGet({ host: "127.0.0.1", port: tlsPort, path: "/api/session", servername: "pilot.example.test",
