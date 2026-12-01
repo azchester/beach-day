@@ -1907,14 +1907,15 @@ body {
 
 @media (orientation: landscape) {
   .menu-screen {
-    justify-content: center;
-    gap: clamp(0.4rem, 2dvh, 1rem);
-    padding: 1rem clamp(1rem, 3vw, 2.5rem) clamp(2.5rem, 9dvh, 5.2rem);
-    overflow: hidden;
+    justify-content: safe center;
+    gap: clamp(0.35rem, 1.3dvh, 0.8rem);
+    padding: 1rem clamp(1rem, 3vw, 2.5rem) clamp(2.35rem, 8dvh, 5rem);
+    overflow: auto;
+    touch-action: pan-y;
   }
 
   .menu-screen h1 {
-    font-size: clamp(2.15rem, 10dvh, 5rem);
+    font-size: clamp(2.15rem, 9dvh, 4.6rem);
   }
 
   .menu-screen .tag {
@@ -1931,7 +1932,7 @@ body {
   }
 
   .menu-kid.is-hero {
-    width: clamp(3.6rem, 12dvh, 7.6rem);
+    width: clamp(3.6rem, 9.5dvh, 7.6rem);
   }
 
   .exhibits {
@@ -1944,13 +1945,13 @@ body {
   .exhibit {
     min-width: 0;
     justify-content: center;
-    padding: clamp(0.35rem, 1.3vw, 1rem);
+    padding: clamp(0.35rem, 1.3dvh, 1rem) clamp(0.35rem, 1.3vw, 1rem);
     border-width: clamp(3px, 0.5vw, 6px);
     border-radius: clamp(0.8rem, 2vw, 1.6rem);
   }
 
   .exhibit-art {
-    height: clamp(3rem, 14dvh, 6.8rem);
+    height: clamp(3rem, 11dvh, 6rem);
   }
 
   .tidy-art,
@@ -1993,7 +1994,7 @@ body {
   }
 
   .exhibit-name {
-    font-size: clamp(0.95rem, 2.1vw, 1.55rem);
+    font-size: clamp(0.95rem, min(2.1vw, 2.8dvh), 1.55rem);
   }
 
   .exhibit-blurb {
@@ -2338,18 +2339,105 @@ body {
   }
 }
 
-.added-game-art {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #155b83;
-  font-size: clamp(2rem, 5vw, 4rem);
+.activity-art {
+  display: grid;
+  place-items: center;
 }
 
-.added-game-art img {
-  width: 3.5rem;
-  height: 3.5rem;
+.activity-art img {
+  width: min(100%, 7rem);
+  height: 100%;
+  min-height: 0;
   object-fit: contain;
+  pointer-events: none;
+}
+
+.beach-activity {
+  overflow-y: auto;
+  touch-action: pan-y;
+  background: url("assets/bg-menu.jpg") center / cover no-repeat var(--sand);
+  padding: clamp(0.45rem, 1.8dvh, 1.1rem);
+  text-align: center;
+}
+
+.beach-activity :is(.picnic-heading, .hunt-heading) {
+  flex-wrap: wrap;
+  margin: 0 auto 0.6rem;
+  padding-inline: 0.25rem calc(var(--nav-button-size) + var(--nav-inset));
+}
+
+.beach-activity h2 {
+  margin: 0;
+  color: var(--sunflower);
+  font: 400 clamp(1.35rem, 4vw, 2.5rem) / 1.15 var(--title-font);
+  letter-spacing: 0.025em;
+  -webkit-text-stroke: 4px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 2px 3px var(--ink);
+}
+
+.beach-activity :is(.picnic-picker, .hunt-picker) {
+  padding: clamp(4rem, 13dvh, 8rem) 0.3rem 1rem;
+}
+
+.beach-activity :is(.picnic-picker, .hunt-picker) h2 {
+  margin: 0 0 0.8rem;
+  font-size: clamp(2rem, 6.5vw, 4.25rem);
+  -webkit-text-stroke-width: 5px;
+  text-shadow: 3px 4px var(--ink);
+}
+
+:where(.beach-activity) :is(.picnic-button, .hunt-button, .picnic-host, .hunt-avatar, .picnic-card, .hunt-card, .hunt-speaker) {
+  appearance: none;
+  border: 3px solid var(--ink);
+  border-radius: 0.95rem 0.8rem 0.9rem 0.85rem;
+  background: var(--foam);
+  box-shadow: 0 3px var(--ink);
+  color: var(--ink);
+  padding: 0.35rem 0.7rem;
+  font: 600 1rem / 1.1 Fredoka, "Trebuchet MS", sans-serif;
+  cursor: pointer;
+}
+
+:where(.beach-activity) :is(.picnic-card, .hunt-card) {
+  border-width: 4px;
+  border-radius: 1.25rem 1.1rem 1.2rem 1rem;
+  box-shadow: 0 5px var(--ink);
+  padding: clamp(0.4rem, 1.8vw, 0.85rem);
+  font-size: clamp(1rem, 2.5vw, 1.4rem);
+}
+
+.beach-activity :is(.picnic-card, .hunt-card):hover {
+  background: #fff2c6;
+}
+
+.beach-activity :is(.picnic-status, .hunt-status):not(:empty), .picnic-picker > p {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.5rem auto 0.75rem;
+  border: 2px solid var(--ink);
+  border-radius: 0.7rem;
+  background: var(--foam);
+  padding: 0.15rem 0.6rem;
+  font-weight: 800;
+}
+
+.beach-activity button:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 3px;
+}
+
+@media (max-width: 30rem) {
+  .beach-activity :is(.picnic-heading, .hunt-heading) {
+    padding: 0.55rem 0 0;
+  }
+
+  .beach-activity :is(.picnic-heading, .hunt-heading) h2 {
+    order: -1;
+    width: 100%;
+    min-height: 2.5rem;
+    padding-inline: calc(var(--nav-button-size) + var(--nav-gap));
+  }
 }
 
 .tidy-pilot-piece {
