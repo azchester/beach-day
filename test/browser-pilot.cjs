@@ -46,12 +46,18 @@ async function main() {
     }
   });
 
+  async function checkPortalBrand(page) {
+    assert.equal(await page.title(), "snapdly · Parent portal");
+    await page.getByRole("heading", { level: 1, name: "snapdly", exact: true }).waitFor();
+  }
   async function signIn(page, path) {
     await page.goto(origin + path);
+    await checkPortalBrand(page);
     await page.getByLabel("Email address", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("heading", { name: "Parent portal", exact: true }).waitFor();
+    await checkPortalBrand(page);
   }
   async function playAs(child, labeled = "Play with default as ") {
     await tablet.getByRole("button", { name: labeled + child.nickname, exact: true }).click();
@@ -134,6 +140,9 @@ async function main() {
 
   try {
     await signIn(parent, "/");
+    await parent.getByRole("link", { name: "Privacy notice", exact: true }).click();
+    await parent.getByRole("heading", { name: "snapdly pilot privacy notice", exact: true }).waitFor();
+    await parent.getByRole("link", { name: "Return to snapdly", exact: true }).click();
     await parent.locator('[data-view="reports"]').click();
     await parent.locator("#report-child").selectOption(sunny.id);
     assert.equal((await reports(sunny.id)).length, 0, "use a fresh synthetic household");
@@ -189,6 +198,7 @@ async function main() {
     const snapshot = await get(parent, "/api/parent/reports/" + saved.id);
     await parent.goto(origin + "/reports/" + saved.id);
     await parent.locator("#saved-evidence").getByText(/Matched .* attempted regions/).waitFor();
+    await checkPortalBrand(parent);
     await parent.screenshot({ path: join(evidenceDir, "04-caregiver-saved-report.png") });
     assert.deepEqual(await get(parent, "/api/parent/reports/" + saved.id), snapshot);
     const mailDir = join(fixturePath, "..", "mail");
