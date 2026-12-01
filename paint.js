@@ -81,7 +81,8 @@
         color: cell.color,
         d: cell.d,
         lx: cell.lx,
-        ly: cell.ly
+        ly: cell.ly,
+        size: cell.size
       };
     });
   }

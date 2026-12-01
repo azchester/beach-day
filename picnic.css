@@ -1,0 +1,152 @@
+.picnic-screen {
+  overflow-y: auto;
+  background: linear-gradient(180deg, #d2f1ff 0 30%, #ffebbd 30%);
+  color: #27475a;
+  padding: clamp(0.35rem, 1vh, 0.8rem);
+  text-align: center;
+  font-family: Nunito, system-ui, sans-serif;
+}
+.picnic-heading, .picnic-actions, .picnic-rounds, .picnic-choices {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.3rem, 1.4vw, 1rem);
+  flex-wrap: wrap;
+}
+.picnic-heading h2, .picnic-picker h2 {
+  margin: 0.2em 0.45em;
+  font-family: Fredoka, system-ui, sans-serif;
+}
+.picnic-button, .picnic-host, .picnic-card {
+  font: inherit;
+  color: #27475a;
+  background: #fff7da;
+  border: 2px solid #27475a;
+  border-radius: 0.8rem;
+  padding: 0.42rem 0.7rem;
+  cursor: pointer;
+  font-weight: 800;
+}
+.picnic-button:focus-visible, .picnic-card:focus-visible, .picnic-host:focus-visible, .picnic-part:focus-visible {
+  outline: 3px solid #00626d;
+  outline-offset: 3px;
+}
+.picnic-rounds button {
+  min-width: 2.2rem;
+  border-radius: 50%;
+  padding: 0.28rem;
+}
+.picnic-rounds [aria-current] {
+  background: #fbc961;
+}
+.picnic-picker {
+  padding: 9vh 1rem 1rem;
+}
+.picnic-picker h2 {
+  font-size: clamp(2rem, 8vh, 5rem);
+}
+.picnic-card {
+  display: inline-grid;
+  gap: 0.35rem;
+  width: clamp(8rem, 25vw, 14rem);
+  background: #fff;
+}
+.picnic-card svg {
+  display: block;
+  width: 100%;
+}
+.picnic-back {
+  margin-top: 0.7rem;
+}
+.picnic-host {
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  overflow: hidden;
+}
+.picnic-host img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.picnic-board {
+  display: block;
+  margin: 0.3rem auto 0;
+  width: min(97vw, 68rem);
+  height: min(62dvh, 44rem);
+  touch-action: none;
+  user-select: none;
+}
+.picnic-basket {
+  fill: #f5c88c;
+  stroke: #9a6848;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+.picnic-mat {
+  fill: #fff6d9;
+  stroke: #df845b;
+  stroke-width: 2;
+}
+.picnic-target {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 2;
+}
+.picnic-highlight {
+  fill: #ffdf70;
+  stroke: #81520d;
+}
+.picnic-part {
+  cursor: pointer;
+}
+.picnic-part > :not(.picnic-target), .picnic-ghost {
+  pointer-events: none;
+}
+.picnic-dimmed {
+  opacity: 0.26;
+}
+.picnic-outline polygon {
+  fill: transparent;
+  stroke-dasharray: 2.4 2;
+  opacity: 0.7;
+}
+.picnic-outline :not(polygon) {
+  display: none;
+}
+.picnic-status {
+  min-height: 1.5em;
+  margin: 0;
+  font-weight: 800;
+}
+.picnic-arrival > image {
+  animation: picnic-arrive 350ms ease-out both;
+}
+.picnic-rejected .picnic-target {
+  stroke: #a32624;
+}
+.picnic-celebrate .picnic-host img {
+  animation: picnic-arrive 350ms ease-out;
+}
+@keyframes picnic-arrive {
+  from { opacity: 0.15; translate: 0 -4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .picnic-arrival > image, .picnic-celebrate .picnic-host img {
+    animation: none;
+  }
+}
+.picnic-opening-guide .picnic-target {
+  animation: picnic-example 650ms ease-out both;
+}
+@keyframes picnic-example {
+  from { fill: #ffdf70; stroke: #81520d; }
+  to { fill: transparent; stroke: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .picnic-opening-guide .picnic-target {
+    animation: none;
+    fill: #ffdf70;
+  }
+}

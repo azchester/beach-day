@@ -3,15 +3,28 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.16.0"
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.js",
     "invite": "node --env-file-if-exists=.env server/invite.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:browser": "node test/browser-pilot.cjs",
+    "test:browser:games": "node test/browser-games.cjs",
+    "pilot:synthetic": "node --env-file-if-exists=.env scripts/synthetic-household.js",
+    "pilot:migrate": "node --env-file-if-exists=.env server/operator.js migrate",
+    "tablet:bundle": "node scripts/build-tablet.js",
+    "tablet:sync": "npm run tablet:bundle && CAP_TELEMETRY_DISABLED=1 cap sync"
   },
   "dependencies": {
+    "@capacitor/android": "9.0.0",
+    "@capacitor/core": "9.0.0",
+    "@capacitor/ios": "9.0.0",
     "nodemailer": "^10.6.1",
     "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.0.0",
+    "playwright": "1.62.1"
   }
 }

@@ -2,22 +2,52 @@
 
 const { resolve } = require("node:path");
 
+function localOrigin(value, variable) {
+  if (!value) return undefined;
+  const url = new URL(value);
+  if (!["127.0.0.1", "[::1]"].includes(url.hostname) || url.href !== `${url.origin}/`
+    || !["http:", "https:"].includes(url.protocol)) {
+    throw new Error(`${variable} must be an origin bound to a numeric loopback address.`);
+  }
+  return url.origin;
+}
+
 function settings(env = process.env) {
   const port = Number(env.PORT || 8766);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be a valid port.");
   const host = env.HOST || "127.0.0.1";
   const origin = new URL(env.BEACH_DAY_ORIGIN || `http://127.0.0.1:${port}`);
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname);
+  const enabled = env.SNAPDLY_PILOT === "1";
+  const synthetic = env.SNAPDLY_SYNTHETIC === "1";
+  const syntheticHttps = enabled && synthetic && origin.protocol === "https:" &&
+    env.SNAPDLY_SYNTHETIC_HTTPS_ORIGIN === origin.origin && ["127.0.0.1", "::1"].includes(host);
   if (origin.protocol !== "https:" && !(origin.protocol === "http:" && loopback && env.NODE_ENV !== "production")) {
     throw new Error("BEACH_DAY_ORIGIN must use HTTPS outside local development.");
   }
   if (origin.href !== `${origin.origin}/`) throw new Error("BEACH_DAY_ORIGIN must contain only the site origin.");
-  if (env.MAIL_PREVIEW_DIR && (!loopback || env.NODE_ENV === "production" || env.SMTP_URL)) {
+  if (env.MAIL_PREVIEW_DIR && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production" || env.SMTP_URL)) {
     throw new Error("MAIL_PREVIEW_DIR is for local development without an SMTP relay.");
   }
   const avatarMode = env.BEACH_DAY_AVATARS || "off";
-  if (!["off", "sample", "openai"].includes(avatarMode)) throw new Error("BEACH_DAY_AVATARS must be off, sample, or openai.");
-  if (avatarMode === "sample" && (!loopback || env.NODE_ENV === "production")) {
+  if (!["off", "sample", "local", "openai"].includes(avatarMode)) throw new Error("BEACH_DAY_AVATARS must be off, sample, local, or openai.");
+  if (enabled && avatarMode === "openai") throw new Error("The pilot only supports a Snapdly-controlled illustrator.");
+  if (enabled && avatarMode === "sample" && !synthetic) throw new Error("Sample avatars require a synthetic pilot.");
+  if (enabled && !synthetic && !env.SNAPDLY_REMOVAL_LEDGER) {
+    throw new Error("Set SNAPDLY_REMOVAL_LEDGER to durable storage excluded from application backups.");
+  }
+  if (synthetic && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production" || env.SMTP_URL)) {
+    throw new Error("Synthetic pilot mode requires loopback or an explicitly configured HTTPS test origin without an SMTP relay.");
+  }
+  const inferenceOrigin = localOrigin(env.SNAPDLY_INFERENCE_ORIGIN, "SNAPDLY_INFERENCE_ORIGIN");
+  if (avatarMode === "local" && !inferenceOrigin) throw new Error("Local avatars require SNAPDLY_INFERENCE_ORIGIN.");
+  const mailOrigin = localOrigin(env.SNAPDLY_MAIL_ORIGIN, "SNAPDLY_MAIL_ORIGIN");
+  if (mailOrigin && !env.SNAPDLY_MAIL_TOKEN) throw new Error("Local mail requires SNAPDLY_MAIL_TOKEN.");
+  if (synthetic && mailOrigin) throw new Error("Synthetic mode uses preview mail.");
+  const database = resolve(env.BEACH_DAY_DB || ".beachday/households.sqlite");
+  const ledgerPath = env.SNAPDLY_REMOVAL_LEDGER && resolve(env.SNAPDLY_REMOVAL_LEDGER);
+  if (ledgerPath === database) throw new Error("The removal ledger must be a separate file from the application database.");
+  if (avatarMode === "sample" && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production")) {
     throw new Error("Sample avatar generation is for local development.");
   }
   if (avatarMode === "openai" && (!env.OPENAI_API_KEY || env.BEACH_DAY_AVATAR_ZDR_CONFIRMED !== "1")) {
@@ -27,13 +57,22 @@ function settings(env = process.env) {
     host,
     port,
     origin: origin.origin,
-    database: resolve(env.BEACH_DAY_DB || ".beachday/households.sqlite"),
-    avatar: { mode: avatarMode, apiKey: avatarMode === "openai" ? env.OPENAI_API_KEY : undefined },
+    database,
+    pilot: enabled ? {
+      synthetic,
+      ledgerPath, inferenceOrigin
+    } : null,
+    avatar: {
+      mode: avatarMode, apiKey: avatarMode === "openai" ? env.OPENAI_API_KEY : undefined,
+      localOrigin: inferenceOrigin
+    },
     mail: {
       url: env.SMTP_URL,
       from: env.MAIL_FROM,
       to: env.DELETION_REQUEST_TO,
-      previewDir: env.MAIL_PREVIEW_DIR && resolve(env.MAIL_PREVIEW_DIR)
+      previewDir: env.MAIL_PREVIEW_DIR && resolve(env.MAIL_PREVIEW_DIR),
+      localOrigin: mailOrigin,
+      localToken: mailOrigin ? env.SNAPDLY_MAIL_TOKEN : undefined
     }
   };
 }

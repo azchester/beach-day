@@ -47,11 +47,31 @@ async function normalizeAvatar(bytes) {
   return input.resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true }).png().toBuffer();
 }
 
-function avatarRenderer({ mode, apiKey }, fetchImage = fetch) {
+function avatarRenderer({ mode, apiKey, localOrigin }, fetchImage = fetch) {
   if (mode === "sample") {
     const samples = ["kid-look.png", "kid-cele-1.png", "kid-think.png", "kid-cele-3.png"];
     let index = 0;
     return () => readFile(join(assets, samples[index++ % samples.length]));
+  }
+  if (mode === "local") {
+    return async function renderLocal(photo, signal) {
+      const response = await fetchImage(`${localOrigin}/v1/avatar`, {
+        method: "POST", redirect: "error", headers: { "Content-Type": "image/jpeg", Accept: "image/png" }, body: photo, signal
+      });
+      const maxBytes = 8 * 1024 * 1024;
+      if (!response.ok || !response.body || response.headers.get("content-type") !== "image/png") {
+        await response.body?.cancel();
+        throw new Error("The local illustrator is unavailable.");
+      }
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of response.body) {
+        length += chunk.length;
+        if (length > maxBytes) throw new Error("The local illustration is too large.");
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks);
+    };
   }
   if (mode !== "openai") return null;
 
@@ -84,8 +104,9 @@ function avatarRenderer({ mode, apiKey }, fetchImage = fetch) {
   };
 }
 
-function createAvatarDrafts({ render, now = Date.now }) {
+function createAvatarDrafts({ render, now = Date.now, draftLifetime = DRAFT_LIFETIME, canUse }) {
   const drafts = new Map();
+  const expired = new Map();
 
   function discard(childId) {
     const draft = drafts.get(childId);
@@ -97,7 +118,11 @@ function createAvatarDrafts({ render, now = Date.now }) {
   }
 
   function expire() {
-    for (const [childId, draft] of drafts) if (draft.expiresAt <= now()) discard(childId);
+    for (const [childId, draft] of drafts) if (draft.expiresAt <= now()) {
+      discard(childId);
+      expired.set(childId, now() + draftLifetime);
+    }
+    for (const [childId, until] of expired) if (until <= now()) expired.delete(childId);
   }
 
   const sweep = setInterval(expire, 30_000);
@@ -119,7 +144,8 @@ function createAvatarDrafts({ render, now = Date.now }) {
     if (previous?.status === "pending") throw new AvatarError(409, "Wait for the current illustration or discard the draft to start over.");
     if (!previous && drafts.size >= 8) throw new AvatarError(503, "The illustrator is busy. Please try again shortly.");
     discard(childId);
-    const draft = { id: randomUUID(), childId, expiresAt: now() + DRAFT_LIFETIME, status: "pending" };
+    expired.delete(childId);
+    const draft = { id: randomUUID(), childId, expiresAt: now() + draftLifetime, status: "pending" };
     drafts.set(childId, draft);
     return draft.id;
   }
@@ -134,9 +160,9 @@ function createAvatarDrafts({ render, now = Date.now }) {
     void (async () => {
       try {
         const output = await render(draft.source, signal);
-        if (get(draft.childId) !== draft) return;
+        if (get(draft.childId) !== draft || (canUse && !canUse(draft.childId))) return;
         const preview = await normalizeAvatar(output);
-        if (get(draft.childId) !== draft) {
+        if (get(draft.childId) !== draft || (canUse && !canUse(draft.childId))) {
           preview.fill(0);
           return;
         }
@@ -173,7 +199,12 @@ function createAvatarDrafts({ render, now = Date.now }) {
   }
 
   return {
-    get, reserve, start, regenerate, cancel, preview, discard,
+    get, reserve, start, regenerate, cancel, preview, isExpired: childId => expired.has(childId),
+    discard(childId) { discard(childId); expired.delete(childId); },
+    discardWhere(predicate) {
+      for (const childId of drafts.keys()) if (predicate(childId)) discard(childId);
+      for (const childId of expired.keys()) if (predicate(childId)) expired.delete(childId);
+    },
     close() {
       clearInterval(sweep);
       for (const childId of drafts.keys()) discard(childId);

@@ -1,0 +1,35 @@
+(() => {
+  "use strict";
+  const backend = new URL(document.querySelector('meta[name="snapdly-backend"]').content);
+  const webFetch = window.fetch.bind(window);
+
+  window.SnapdlyNative = true;
+  window.fetch = async (input, options = {}) => {
+    const url = new URL(input, location.href);
+    if (url.protocol !== location.protocol || url.host !== location.host || !url.pathname.startsWith("/api/")) {
+      return webFetch(input, options);
+    }
+    if (options.signal?.aborted) throw options.signal.reason;
+    const client = window.Capacitor?.Plugins?.CapacitorHttp;
+    if (!client) throw new Error("Native network bridge is unavailable");
+    const headers = Object.fromEntries(new Headers(options.headers));
+    headers.Origin = backend.origin;
+    const method = options.method || "GET";
+    const binary = method === "GET" && /^\/api\/(player\/avatar|avatars\/[^/]+\/(saved|preview))\//.test(url.pathname);
+    if (options.body instanceof Blob) throw new Error("Use the caregiver website to upload photos.");
+    const request = client.request({
+      url: new URL(url.pathname + url.search, backend).href,
+      method, headers, data: options.body, disableRedirects: true,
+      connectTimeout: 5000, readTimeout: 5000,
+      responseType: binary ? "arraybuffer" : "json"
+    });
+    const result = await request;
+    const content = binary && result.status === 200
+      ? Uint8Array.from(atob(result.data), value => value.charCodeAt(0))
+      : typeof result.data === "string" ? result.data : JSON.stringify(result.data);
+    const type = result.headers?.["content-type"] || "application/json";
+    return new Response([204, 205, 304].includes(result.status) ? null : content, {
+      status: result.status, headers: { "Content-Type": type }
+    });
+  };
+})();

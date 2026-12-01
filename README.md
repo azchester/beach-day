@@ -1,8 +1,8 @@
 # Beach Day
 
-Five quiet beach games for a grown-up and an almost-four-year-old.
+A preschool tablet game collection with a caregiver portal.
 
-For the installed-tablet pilot, start with the [implementation plan](docs/implementation-plan.md). The [pilot handoff](docs/pilot-handoff.md) links the product brief, parent portal requirements, and seven game PRDs. The instructions below run the five-game browser prototype.
+Start with the [pilot build and verification guide](docs/pilot-build.md) to run the installed-app projects or review the synthetic household demo. The [implementation plan](docs/implementation-plan.md) and [approved handoff](docs/pilot-handoff.md) link the requirements. The setup below remains available for the original browser prototype.
 
 ## Household playtest
 

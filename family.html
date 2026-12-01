@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="family-root">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Beach Day · Family profiles</title>
-    <link rel="icon" type="image/png" href="assets/favicon-32.png" />
-    <link rel="stylesheet" href="styles.css" />
-    <link rel="stylesheet" href="family.css" />
+    <title>Beach Day · Parent portal</title>
+    <link rel="icon" type="image/png" href="/assets/favicon-32.png" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/family.css" />
   </head>
   <body class="family">
     <main class="family-main">
@@ -15,6 +15,7 @@
 
       <section id="account-panel" class="family-panel" aria-labelledby="account-title" hidden>
         <h2 id="account-title">Caregiver sign-in</h2>
+        <p id="report-sign-in-note" class="family-note" hidden>Sign in with your caregiver account to open the saved report.</p>
         <form id="account-form" method="post" class="family-form">
           <label for="account-email">Email address</label>
           <input id="account-email" name="email" type="email" autocomplete="username" required maxlength="254" />
@@ -24,6 +25,28 @@
           <button id="account-submit" type="submit" class="btn">Sign in</button>
           <button id="existing-account" type="button" class="family-link" hidden>Already have an account? Sign in</button>
         </form>
+        <button id="open-recovery" type="button" class="family-link" hidden>Forgot your password?</button>
+      </section>
+
+      <section id="recovery-panel" class="family-panel" aria-labelledby="recovery-title" hidden>
+        <h2 id="recovery-title">Recover access</h2>
+        <form id="recovery-form" method="post" class="family-form">
+          <label for="recovery-email">Caregiver email address</label>
+          <input id="recovery-email" name="email" type="email" autocomplete="email" required maxlength="254" />
+          <button type="submit" class="btn">Request password reset</button>
+        </form>
+        <form id="reset-form" method="post" class="family-form" hidden>
+          <label for="reset-password">New password</label>
+          <input id="reset-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128" />
+          <button type="submit" class="btn">Set new password</button>
+        </form>
+        <button id="close-recovery" type="button" class="family-link">Back to sign-in</button>
+      </section>
+
+      <section id="verify-panel" class="family-panel" aria-labelledby="verify-title" hidden>
+        <h2 id="verify-title">Verify caregiver email</h2>
+        <p>Verify your email to finish setting up your Beach Day household.</p>
+        <button id="verify-email" type="button" class="btn">Verify email</button>
       </section>
 
       <section id="picker-panel" class="family-panel" aria-labelledby="picker-title" hidden>
@@ -40,6 +63,7 @@
           <input id="unlock-password" name="password" type="password" autocomplete="current-password" required maxlength="128" />
           <button type="submit" class="btn">Unlock</button>
           <button id="close-unlock" type="button" class="family-link">Back to profiles</button>
+          <button id="unlock-sign-out" type="button" class="family-link" hidden>Sign out</button>
         </form>
       </section>
 
@@ -48,24 +72,175 @@
           <h2 id="caregiver-title">Caregiver profile</h2>
           <button id="lock-caregiver" type="button" class="btn family-secondary">Child profiles</button>
         </div>
-        <ul id="child-list" class="child-list"></ul>
+        <nav id="portal-nav" class="portal-nav" aria-label="Parent portal" hidden>
+          <button type="button" data-view="reports">Reports</button>
+          <button type="button" data-view="children">Children</button>
+          <button type="button" data-view="devices">Devices</button>
+          <button type="button" data-view="account">Account</button>
+        </nav>
 
-        <form id="child-form" method="post" class="family-form">
-          <h3>Add a child profile</h3>
-          <label for="child-nickname">Nickname <span class="family-note">(optional)</span></label>
-          <input id="child-nickname" name="nickname" type="text" autocomplete="off" maxlength="32" />
-          <fieldset>
-            <legend>Choose a picture</legend>
-            <div id="icon-picker" class="icon-picker"></div>
-          </fieldset>
-          <button type="submit" class="btn">Add child</button>
-        </form>
+        <section id="portal-reports" class="portal-view" aria-labelledby="reports-title" hidden>
+          <div id="live-reports">
+            <h3 id="reports-title">Learning brief</h3>
+            <form id="report-filters" class="report-filters">
+              <label>Child <select id="report-child" name="childId"></select></label>
+              <label>From <input id="report-from" name="from" type="date" required /></label>
+              <label>Through <input id="report-to" name="to" type="date" required /></label>
+              <button type="submit" class="btn family-secondary">Show dates</button>
+            </form>
+            <p id="report-period" class="family-note"></p>
+            <p id="report-updated" class="family-note" hidden></p>
+            <p id="report-status" class="family-status" role="status" hidden></p>
+            <div id="live-evidence" class="report-evidence"></div>
+            <section class="report-archive" aria-labelledby="archive-title">
+              <h3 id="archive-title">Saved reports</h3>
+              <label>Show <select id="archive-child" name="archiveChild"><option value="">All children</option></select></label>
+              <p id="archive-status" class="family-note" role="status"></p>
+              <ul id="archive-list" class="portal-list"></ul>
+            </section>
+          </div>
+          <section id="saved-report" aria-labelledby="saved-report-title" hidden>
+            <a href="/" class="family-link" id="report-back">Back to reports</a>
+            <h3 id="saved-report-title" tabindex="-1">Saved report</h3>
+            <p id="saved-report-meta" class="family-note"></p>
+            <p id="saved-report-status" class="family-status" role="status" hidden></p>
+            <div id="saved-evidence" class="report-evidence"></div>
+            <button id="archive-privacy" class="family-link" type="button" hidden>Privacy requests for this child</button>
+          </section>
+        </section>
+
+        <section id="portal-children" class="portal-view" aria-labelledby="children-title">
+          <h3 id="children-title" hidden>Children and setup</h3>
+          <div id="setup-notice" hidden>
+            <p id="setup-next"></p>
+            <a class="family-link" href="/privacy">Privacy notice and consent</a>
+            <button id="verify-resend" type="button" class="family-link" hidden>Resend verification email</button>
+            <button id="setup-refresh" type="button" class="family-link">Check setup status</button>
+          </div>
+          <ul id="child-list" class="child-list"></ul>
+          <details id="tablet-downloads" class="tablet-downloads" hidden>
+            <summary>Crayon downloads</summary>
+            <p id="tablet-download-status" class="family-note" role="status" hidden></p>
+            <ul id="tablet-download-list" class="portal-list"></ul>
+          </details>
+
+          <form id="child-form" method="post" class="family-form">
+            <h3>Add a child profile</h3>
+            <label id="child-nickname-label" for="child-nickname">Nickname <span class="family-note">(optional)</span></label>
+            <input id="child-nickname" name="nickname" type="text" autocomplete="off" maxlength="32" />
+            <fieldset>
+              <legend>Choose a picture</legend>
+              <div id="icon-picker" class="icon-picker"></div>
+            </fieldset>
+            <label id="child-age-label" class="family-checkbox" hidden>
+              <input type="checkbox" name="ageConfirmed" value="yes" />
+              I confirm this child is four years old.
+            </label>
+            <button id="add-child" type="submit" class="btn">Add child</button>
+          </form>
+        </section>
+
+        <section id="portal-devices" class="portal-view" aria-labelledby="devices-title" hidden>
+          <h3 id="devices-title">Signed-in devices</h3>
+          <p id="devices-status" class="family-note" role="status"></p>
+          <ul id="devices-list" class="portal-list"></ul>
+          <button id="revoke-all" type="button" class="btn family-secondary" hidden>Sign out all devices</button>
+        </section>
+
+        <section id="portal-account" class="portal-view" aria-labelledby="privacy-title" hidden>
+          <h3 id="privacy-title">Account and privacy</h3>
+          <form id="zone-form" method="post" class="family-form">
+            <label for="household-zone">Household time zone</label>
+            <input id="household-zone" name="timeZone" type="text" list="time-zones" required maxlength="100" aria-describedby="zone-explanation" />
+            <datalist id="time-zones"></datalist>
+            <p id="zone-explanation" class="family-note">This controls play dates and when the reporting week closes.</p>
+            <button type="submit" class="btn family-secondary">Save time zone</button>
+          </form>
+          <p><a class="family-link" href="/privacy">Privacy and retention policy</a></p>
+          <form id="privacy-form" method="post" class="family-form">
+            <h3>Privacy requests</h3>
+            <label for="privacy-scope">Whose data?</label>
+            <select id="privacy-scope" name="target"></select>
+            <label for="privacy-action">Request</label>
+            <select id="privacy-action" name="action"></select>
+            <button type="submit" class="btn family-secondary">Review request</button>
+          </form>
+          <p id="privacy-status" class="family-note" role="status"></p>
+          <ul id="privacy-list" class="portal-list"></ul>
+        </section>
 
         <div class="family-actions">
           <button id="logout" type="button" class="family-link">Sign out</button>
           <button id="remove-household" type="button" class="family-link">Request account deletion</button>
         </div>
       </section>
+
+      <section id="policy-panel" class="family-panel caregiver-panel" aria-labelledby="policy-title" hidden>
+        <h2 id="policy-title">Beach Day pilot privacy notice</h2>
+        <p>Snapdly uses the caregiver’s email to manage the invited household, verify access, and send links to reports that require caregiver sign-in.</p>
+        <p>With confirmed core consent, Beach Day uses each child’s profile and game actions to remember progress and show learning reports. With separate photo consent, Snapdly uses a supplied photo to generate an avatar for caregiver approval. Children can use every activity with the default character. Drawings made in Crayon stay on the originating tablet.</p>
+        <p>Caregivers can see their household’s profiles and reports. Authorized pilot staff can process verification and privacy requests. The pilot requirements keep child data on Snapdly-controlled systems and authorized family devices, with no advertising, third-party analytics, or model training.</p>
+        <h3>Retention</h3>
+        <ul>
+          <li>Unused avatar drafts expire within 24 hours. Saving or discarding a draft clears its source and unused previews.</li>
+          <li>Individual game events are kept for up to 90 days. Attempt summaries support longer-term progress.</li>
+          <li>Live profiles and progress expire after 12 months without play or a caregiver report view, with at least 30 days’ notice. Saved reports are kept for the life of the account and are subject to verified removal.</li>
+          <li>Backups expire within 30 days. Verified removal blocks new collection for the affected scope, with active-store removal due within seven calendar days of verification.</li>
+        </ul>
+        <h3>Consent and requests</h3>
+        <p>Review the uses above before giving core or optional photo consent in the caregiver setup. If the pilot uses signed forms, submit a separate signed PDF for each requested scope. Include the verified caregiver email, the profile label, your relationship to the child, the authorized scope, and your signature and date.</p>
+        <p>To contact the pilot operator for review, withdrawal, or deletion, use Account in the parent portal.</p>
+        <a class="family-link" href="/">Return to Beach Day</a>
+      </section>
+
+      <section id="public-remove-panel" class="family-panel" aria-labelledby="public-remove-title" hidden>
+        <h2 id="public-remove-title">Request account deletion</h2>
+        <p>Sign in with your caregiver email and go to Account. Under Privacy requests, choose Household account and Request removal. You will receive a request reference and the operator will verify your authority to remove the data.</p>
+        <p>Verified removal blocks new collection for the account. Active-store removal is due within seven calendar days of verification. Backups expire within 30 days.</p>
+        <a class="family-link" href="/?view=account">Sign in to request deletion</a>
+        <a class="family-link" href="/?recover=1">Recover account access</a>
+      </section>
+
+      <dialog id="consent-dialog" class="family-panel avatar-dialog" aria-labelledby="consent-title">
+        <h2 id="consent-title">Submit consent</h2>
+        <p id="consent-purpose"></p>
+        <p><a href="/privacy" class="family-link" target="_blank" rel="noopener">Read the pilot privacy notice</a></p>
+        <form id="consent-form" method="post" class="family-form">
+          <label class="family-checkbox"><input type="checkbox" name="attested" required /> I’m the child’s parent or legal guardian, and I consent to the uses described for this scope.</label>
+          <label for="consent-file">Signed consent form (PDF)</label>
+          <input id="consent-file" type="file" accept="application/pdf,.pdf" required />
+          <p id="consent-status" class="family-note" role="status"></p>
+          <div class="family-actions">
+            <button id="consent-cancel" type="button" class="btn family-secondary">Cancel</button>
+            <button type="submit" class="btn">Submit for review</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="nickname-dialog" class="family-panel avatar-dialog" aria-labelledby="nickname-title">
+        <h2 id="nickname-title">Edit nickname</h2>
+        <form id="nickname-form" method="post" class="family-form">
+          <label for="nickname-entry">Nickname <span class="family-note">(optional)</span></label>
+          <input id="nickname-entry" name="nickname" type="text" autocomplete="off" maxlength="32" />
+          <p id="nickname-status" class="family-note" role="status"></p>
+          <div class="family-actions">
+            <button id="nickname-cancel" type="button" class="btn family-secondary">Cancel</button>
+            <button type="submit" class="btn">Save nickname</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="portal-confirm" class="family-panel avatar-dialog" aria-labelledby="portal-confirm-title">
+        <form id="portal-confirm-form" class="family-form">
+          <h2 id="portal-confirm-title" tabindex="-1"></h2>
+          <p id="portal-confirm-detail"></p>
+          <p id="portal-confirm-status" class="family-note" role="status"></p>
+          <div class="family-actions">
+            <button id="portal-confirm-cancel" type="button" class="btn family-secondary">Cancel</button>
+            <button id="portal-confirm-submit" type="submit" class="btn">Confirm</button>
+          </div>
+        </form>
+      </dialog>
 
       <dialog id="avatar-dialog" class="family-panel avatar-dialog" aria-labelledby="avatar-title">
         <div class="family-heading">
@@ -113,7 +288,14 @@
           <button type="submit" class="btn">Send request</button>
         </form>
       </dialog>
+      <footer class="portal-footer">
+        <a href="/privacy">Privacy notice</a>
+        <a href="/account-deletion">Account deletion</a>
+      </footer>
     </main>
-    <script src="family.js"></script>
+    <script src="/portal.js"></script>
+    <script src="/pilot.js"></script>
+    <script src="/crayon-downloads.js"></script>
+    <script src="/family.js"></script>
   </body>
 </html>

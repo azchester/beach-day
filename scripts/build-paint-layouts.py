@@ -387,8 +387,8 @@ def write_js(all_layouts, all_ink):
         lines.append("    " + json.dumps(name) + ": [")
         for cell in all_layouts.get(name, []):
             lines.append(
-                "      { color: %d, d: \"%s\", lx: %s, ly: %s },"
-                % (cell["color"], js_escape(cell["d"]), cell["lx"], cell["ly"])
+                '      { color: %d, d: "%s", lx: %s, ly: %s, size: "%s" },'
+                % (cell["color"], js_escape(cell["d"]), cell["lx"], cell["ly"], cell["size"])
             )
         lines.append("    ],")
     lines.append("  };")
@@ -592,12 +592,14 @@ def load_picture(name):
     for cell in scene["cells"]:
         pix = raster_path(cell["d"], RASTER_SIZE)
         lx, ly = label_point(pix - ink_pixels, RASTER_SIZE, RASTER_SIZE)
+        area = len(pix) / (RASTER_SIZE * RASTER_SIZE)
         layout.append(
             {
                 "color": cell["color"],
                 "d": cell["d"],
                 "lx": round(lx, 2),
                 "ly": round(ly, 2),
+                "size": "small" if area < 0.04 else "medium" if area < 0.10 else "large",
             }
         )
     print("  {}  cells={}".format(name, len(layout)))

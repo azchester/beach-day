@@ -1,0 +1,139 @@
+(function (root, factory) {
+  "use strict";
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./sound-hunt-content"));
+  else root.SoundHunt = factory(root.SoundHuntContent);
+})(globalThis, function (Content) {
+  "use strict";
+
+  const PICTURE = "sound-picture";
+  const LETTER = "sound-letter";
+  const twoTargetQuotas = { 4: [[1, 1]], 5: [[1, 2], [2, 1]], 6: [[1, 3], [2, 2], [3, 1]] };
+  const oneTargetQuotas = { 1: [[1, 1]], 2: [[1, 2]], 3: [[2, 2], [3, 1]] };
+
+  function sample(items, size, random) {
+    const pool = [...items];
+    return Array.from({ length: size }, () => pool.splice(Math.floor(random() * pool.length), 1)[0]);
+  }
+
+  function groupBank(activity, words) {
+    const groups = new Map();
+    for (const word of words) {
+      const id = activity === LETTER ? word.letter : word.phoneme;
+      if (!groups.has(id)) groups.set(id, { id, words: [], sounds: new Set() });
+      const group = groups.get(id);
+      group.words.push(word);
+      group.sounds.add(word.phoneme);
+    }
+    return groups;
+  }
+
+  function feasiblePlans(activity, level, words = Content.words, requested) {
+    if ((activity !== PICTURE && activity !== LETTER) || !Number.isInteger(level) || level < 1 || level > 6) return [];
+    const groups = groupBank(activity, words);
+    const pool = [...groups.values()];
+    const offset = activity === PICTURE ? 1 : 0;
+    const plans = [];
+    for (const first of requested?.length ? [groups.get(requested[0])].filter(Boolean) : pool) {
+      if (level <= 3) {
+        const distractors = words.filter(word => !first.sounds.has(word.phoneme));
+        const quotas = oneTargetQuotas[level].filter(([matches, misses]) =>
+          first.words.length >= matches + offset && distractors.length >= misses);
+        if (quotas.length) plans.push({ groups: [first], quotas, distractors });
+      } else {
+        for (const second of requested?.length === 2 ? [groups.get(requested[1])].filter(Boolean) : pool) {
+          if ([...second.sounds].some(phoneme => first.sounds.has(phoneme))) continue;
+          const quotas = twoTargetQuotas[level].filter(([left, right]) =>
+            first.words.length >= left + offset && second.words.length >= right + offset);
+          if (quotas.length) plans.push({ groups: [first, second], quotas });
+        }
+      }
+    }
+    return plans;
+  }
+
+  function signature(targets, choices) {
+    return `${targets.map(target => target.id).sort().join("|")}/${choices.map(choice => choice.word.id).sort().join("|")}`;
+  }
+
+  function deal(activity, level, plan, quota, random) {
+    const targets = [];
+    const choices = [];
+    for (const [index, group] of plan.groups.entries()) {
+      const selected = sample(group.words, quota[index] + (activity === PICTURE ? 1 : 0), random);
+      const targetWord = activity === PICTURE ? selected.shift() : null;
+      targets.push(targetWord || Content.letters.find(letter => letter.id === group.id));
+      choices.push(...selected.map(word => ({ word, target: index, responses: 0 })));
+    }
+    if (level <= 3) choices.push(...sample(plan.distractors, quota[1], random).map(word => ({ word, target: -1, responses: 0 })));
+    return { targets, choices: sample(choices, choices.length, random) };
+  }
+
+  function createBoard(activity, level, { words = Content.words, previous, random = Math.random, requested } = {}) {
+    const plans = feasiblePlans(activity, level, words, requested);
+    if (!plans.length) return null;
+    const attempts = sample(plans, plans.length, random);
+    let board;
+    for (const plan of attempts) {
+      for (const quota of sample(plan.quotas, plan.quotas.length, random)) {
+        for (let draw = 0; draw < 3; draw++) {
+          board = deal(activity, level, plan, quota, draw === 2 ? () => 0.999999 : random);
+          board.signature = signature(board.targets, board.choices);
+          if (board.signature !== previous) return ready(board, activity, level);
+        }
+      }
+    }
+    return ready(board, activity, level);
+  }
+
+  function ready(board, activity, level) {
+    return { ...board, level, activity, events: [], mistakes: 0, hints: new Set(), complete: false };
+  }
+
+  function hint(board) {
+    if (board.complete) return null;
+    const choice = board.choices.find(card => card.target >= 0 && !card.done);
+    if (!choice) return null;
+    board.hints.add(choice.word.id);
+    return { action: "hint", itemId: choice.word.id, targetId: board.targets[choice.target].id, outcome: "shown" };
+  }
+
+  function answer(board, id, target) {
+    const choice = board.choices.find(card => card.word.id === id);
+    if (!choice || choice.done || board.complete) return null;
+    const drag = board.targets.length > 1;
+    if (drag && !board.targets[target]) return { action: "answer", itemId: id, gesture: "drag", outcome: "canceled" };
+    const correct = choice.target === (drag ? target : 0);
+    choice.responses++;
+    const outcome = correct ? "correct" : drag ? "wrong-target" : "wrong-tap";
+    const event = { action: "answer", itemId: id, targetId: board.targets[drag ? target : 0].id,
+      gesture: drag ? "drag" : "tap", outcome, response: choice.responses,
+      assisted: board.hints.has(id), corrected: correct && choice.responses > 1 };
+    board.events.push(event);
+    if (!correct) board.mistakes++;
+    if (correct || !drag) choice.done = outcome;
+    board.complete = board.choices.every(card => card.target < 0 || card.done === "correct");
+    return event;
+  }
+
+  function evidence(board) {
+    const required = board.choices.filter(choice => choice.target >= 0);
+    return {
+      opportunities: required.length, accepted: required.filter(choice => choice.done === "correct").length,
+      mistakes: board.mistakes, hints: board.hints.size, clean: board.complete && board.mistakes === 0,
+      independent: board.events.filter(event => event.outcome === "correct" && event.response === 1 && !event.assisted).length,
+      gesture: board.targets.length === 1 ? "tap" : "drag", targets: board.targets.map(target => target.id),
+      choices: board.choices.map(choice => ({ id: choice.word.id, target: choice.target }))
+    };
+  }
+
+  async function runId(childId, activity, number) {
+    const payload = new TextEncoder().encode(`snapdly:sound:${childId}:${activity}:${number}`);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
+    digest[6] = (digest[6] & 15) | 128;
+    digest[8] = (digest[8] & 63) | 128;
+    const hex = Array.from(digest.slice(0, 16), value => value.toString(16).padStart(2, "0")).join("");
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  }
+
+  return { PICTURE, LETTER, createBoard, feasiblePlans, hint, answer, evidence, runId };
+});
