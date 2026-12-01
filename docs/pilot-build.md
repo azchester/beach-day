@@ -2,6 +2,14 @@
 
 The implementation is based on approved plan commit `efed2891eb1abfccecb2b6a7adc6ccd6fcb1d910`. The [implementation plan](implementation-plan.md) sets the delivery order. The [product brief](product-mvp.md), [parent portal PRD](parent-portal.md), [curriculum](preschool-curriculum.md), and [game PRDs](games/) define release acceptance.
 
+## Develop in Codex Cloud
+
+Connect `azchester/beach-day` to a private Codex Cloud environment with Node.js 24 and `npm ci`. While [the pilot pull request](https://github.com/azchester/beach-day/pull/2) is open, start pilot tasks from `codex/snapdly-pilot-implementation`. Open the original cloud task on mobile to pick up its work. Commit and push changes to GitHub so they are available to other tasks. [Codex Cloud environments](https://developers.openai.com/codex/environments/cloud-environments)
+
+The [Development checks workflow](../.github/workflows/development.yml) runs the Node suite, a synthetic Chromium test of tablet-to-caregiver sync, the Android debug build, and the unsigned iPad simulator build. Review the results in the pull request’s Checks tab. Use the device steps below for installed-app acceptance.
+
+For a private web preview, start a synthetic pilot and forward port `8767` using HTTP Previews. For sign-in from the preview URL, set both `BEACH_DAY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to its exact HTTPS origin, with `HOST=127.0.0.1`. Account creation through the HTTPS preview uses the invitation and file-only mail flow below. The loopback browser test uses its own fresh database and origin.
+
 ## Run a synthetic household
 
 Node.js 22.16 or newer is required by the backup command. Use a fresh private directory each time you want a clean fixture. These commands use loopback HTTP and deliver email to files. [Node.js SQLite backup API](https://nodejs.org/download/release/v22.18.0/docs/api/sqlite.html#sqlitebackupsource-db-destination-options)
