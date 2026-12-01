@@ -1,7 +1,7 @@
 # Paint by Number scenes — Design
 
 Date: 2026-08-18  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 This spec **replaces** the picture, layout, outline, and palette-use sections of `2026-08-18-paint-by-number-design.md`. Fill rules, session shape, menu flow, cheer, and the other three games stay as that spec has them.

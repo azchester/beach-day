@@ -1,12 +1,12 @@
 # Beach Puzzle — Design
 
 Date: 2026-08-17  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 ## Purpose
 
-A third Beach Day game. She snaps painted puzzle pieces into one picture of herself on a magical beach. He can talk it through. No timer, no losing score, no required reading.
+A third snapdly game. She snaps painted puzzle pieces into one picture of herself on a magical beach. He can talk it through. No timer, no losing score, no required reading.
 
 Tide Pool Tidy stays sort. Crab Path stays hop. Sandcastle Stack stays removed. This spec is **Beach Puzzle only**.
 
@@ -28,7 +28,7 @@ No hint sentence she must read. The sky still has **Games** and the sun.
 
 ## Pictures
 
-Twelve painted scenes, already in the repo, same cartoon girl and Beach Day crayon-outline style. Do not replace or restyle them in this spec.
+Twelve painted scenes, already in the repo, same cartoon girl and snapdly crayon-outline style. Do not replace or restyle them in this spec.
 
 | Index | File |
 |-------|------|
@@ -100,7 +100,7 @@ Reduced motion: snap is instant, no bounce.
 Same pattern as Tidy and Path. No new libraries. No server. No network except the existing optional Google Fonts.
 
 ```
-ai-sync/beach-day/
+snapdly/
   puzzle.js                 # pictures, grid, edges, snap, complete
   test/puzzle.test.js
   app.js                    # third game: menu, drag, snap, cheer
@@ -214,4 +214,4 @@ Changing Tidy or Path. Bringing Sandcastle Stack back. Rotating pieces. Pinch-zo
 
 ## Spec coverage
 
-This is a new game. It reuses the Beach Day shell (menu, difficulty, cheer, drag, painted art) and adds one snap-together jigsaw verb.
+This is a new game. It reuses the snapdly shell (menu, difficulty, cheer, drag, painted art) and adds one snap-together jigsaw verb.

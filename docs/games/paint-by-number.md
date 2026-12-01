@@ -1,6 +1,6 @@
 # Paint by Number
 
-**Snapdly private pilot · Age four · Keep the existing game**  
+**snapdly private pilot · Age four · Keep the existing game**\
 The Sensorial objective is to match the printed mark on a paint pot to the identical mark in the picture.
 
 ## Child experience

@@ -1,6 +1,6 @@
 # Beach Sound Hunt
 
-**Snapdly private pilot · Age four · New game**  
+**snapdly private pilot · Age four · New game**\
 **Curriculum:** Language. The child matches pictures by the first sound of their spoken names and matches spoken sounds to uppercase letters.
 
 ## Two activities

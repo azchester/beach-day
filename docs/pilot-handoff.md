@@ -1,8 +1,8 @@
-# Snapdly Beach Day pilot — implementation handoff
+# snapdly pilot — implementation handoff
 
 Reviewed November 30, 2026. Seven game PRDs cover nine activities for children who are four at enrollment. Each game received an individual review and a second pass across games. Development can start against the behaviors and acceptance cases in the linked documents. The existing browser prototype supports only part of the pilot; the installed iPad and Android apps and the caregiver web flows require their own acceptance runs.
 
-Read the **[Beach Day product brief](product-mvp.md)** for app entry, profiles, caregiver consent, device revocation, offline play, conflicts and reports. Open the game PRD for its board rules, child controls, progression and tests. The [preschool curriculum](preschool-curriculum.md) explains the learning objectives and in-person observations.
+Read the **[snapdly product brief](product-mvp.md)** for app entry, profiles, caregiver consent, device revocation, offline play, conflicts and reports. Open the game PRD for its board rules, child controls, progression and tests. The [preschool curriculum](preschool-curriculum.md) explains the learning objectives and in-person observations.
 
 [Parent Portal PRD](parent-portal.md) covers caregiver setup, child profiles and avatars, live and saved reports, device sign-out, privacy requests, and website acceptance checks.
 
@@ -14,7 +14,7 @@ Use the [implementation plan](implementation-plan.md) for milestone owners, depe
 2. **Second integration test — Beach Picnic.** On two tablets, finish the same child’s same activity run while offline. Reconnect in both possible orders using separate fixtures. Both sets of attempts survive, the run earns credit once, and the caregiver receives one saved report and one email link. Also exercise weekly reporting, failed delivery, and verified removal while work is pending.
 3. **Complete and release the pilot.** Bring all seven games and nine activities through device, portal, and privacy acceptance. Distribute the finished apps through the public stores with household signup by invitation. Use internal builds for the engineering demos.
 
-Start Sound Hunt’s 127 picture-and-word pairs and 26 letter cues alongside the first tablet build. Validate Crab Path routes and Tide Pool Tidy collections in parallel. Test personalized avatar generation on Snapdly-controlled infrastructure with synthetic images. The first demo uses the default character while this work proceeds.
+Start Sound Hunt’s 127 picture-and-word pairs and 26 letter cues alongside the first tablet build. Validate Crab Path routes and Tide Pool Tidy collections in parallel. Test personalized avatar generation on snapdly-controlled infrastructure with synthetic images. The first demo uses the default character while this work proceeds.
 
 ## Game-by-game review
 
@@ -35,7 +35,7 @@ Start Sound Hunt’s 127 picture-and-word pairs and 26 letter cues alongside the
 | Crab Path, Crayon, Beach Puzzle, Paint by Number | The November 29 evening game-specific revisions on the Mac. These supplied the detailed progression, drawing and reporting rules that the older pilot copies lacked. |
 | Beach Picnic | The November 30 pilot revision. Built-in side characters fill the guest seats; the child is the host. |
 | Beach Sound Hunt, Tide Pool Tidy | The Mac and pilot source files matched before review. |
-| Beach Day product brief | The November 30 pilot revision for the installed apps, web portal, offline/current-game rule, device management and saved reports. Its game summaries now match the reviewed game PRDs. |
+| snapdly product brief | The November 30 pilot revision for the installed apps, web portal, offline/current-game rule, device management and saved reports. Its game summaries now match the reviewed game PRDs. |
 
 ## Shared implementation choices
 

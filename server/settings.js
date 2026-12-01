@@ -1,6 +1,7 @@
 "use strict";
 
 const { resolve } = require("node:path");
+const { localDataPath } = require("./local-data");
 
 function localOrigin(value, variable) {
   if (!value) return undefined;
@@ -16,22 +17,22 @@ function settings(env = process.env) {
   const port = Number(env.PORT || 8766);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be a valid port.");
   const host = env.HOST || "127.0.0.1";
-  const origin = new URL(env.BEACH_DAY_ORIGIN || `http://127.0.0.1:${port}`);
+  const origin = new URL(env.SNAPDLY_ORIGIN || env.BEACH_DAY_ORIGIN || `http://127.0.0.1:${port}`);
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname);
   const enabled = env.SNAPDLY_PILOT === "1";
   const synthetic = env.SNAPDLY_SYNTHETIC === "1";
   const syntheticHttps = enabled && synthetic && origin.protocol === "https:" &&
     env.SNAPDLY_SYNTHETIC_HTTPS_ORIGIN === origin.origin && ["127.0.0.1", "::1"].includes(host);
   if (origin.protocol !== "https:" && !(origin.protocol === "http:" && loopback && env.NODE_ENV !== "production")) {
-    throw new Error("BEACH_DAY_ORIGIN must use HTTPS outside local development.");
+    throw new Error("SNAPDLY_ORIGIN must use HTTPS outside local development.");
   }
-  if (origin.href !== `${origin.origin}/`) throw new Error("BEACH_DAY_ORIGIN must contain only the site origin.");
+  if (origin.href !== `${origin.origin}/`) throw new Error("SNAPDLY_ORIGIN must contain only the site origin.");
   if (env.MAIL_PREVIEW_DIR && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production" || env.SMTP_URL)) {
     throw new Error("MAIL_PREVIEW_DIR is for local development without an SMTP relay.");
   }
-  const avatarMode = env.BEACH_DAY_AVATARS || "off";
-  if (!["off", "sample", "local", "openai"].includes(avatarMode)) throw new Error("BEACH_DAY_AVATARS must be off, sample, local, or openai.");
-  if (enabled && avatarMode === "openai") throw new Error("The pilot only supports a Snapdly-controlled illustrator.");
+  const avatarMode = env.SNAPDLY_AVATARS || env.BEACH_DAY_AVATARS || "off";
+  if (!["off", "sample", "local", "openai"].includes(avatarMode)) throw new Error("SNAPDLY_AVATARS must be off, sample, local, or openai.");
+  if (enabled && avatarMode === "openai") throw new Error("The pilot only supports a snapdly-controlled illustrator.");
   if (enabled && avatarMode === "sample" && !synthetic) throw new Error("Sample avatars require a synthetic pilot.");
   if (enabled && !synthetic && !env.SNAPDLY_REMOVAL_LEDGER) {
     throw new Error("Set SNAPDLY_REMOVAL_LEDGER to durable storage excluded from application backups.");
@@ -52,14 +53,16 @@ function settings(env = process.env) {
     throw new Error("Use the synthetic mail relay with a loopback relay origin and no in-process preview directory.");
   }
   if (synthetic && mailOrigin && !relayPreview) throw new Error("Synthetic mode uses preview mail.");
-  const database = resolve(env.BEACH_DAY_DB || ".beachday/households.sqlite");
+  const databasePath = env.SNAPDLY_DB || env.BEACH_DAY_DB;
+  const database = databasePath ? resolve(databasePath) : localDataPath("households.sqlite");
   const ledgerPath = env.SNAPDLY_REMOVAL_LEDGER && resolve(env.SNAPDLY_REMOVAL_LEDGER);
   if (ledgerPath === database) throw new Error("The removal ledger must be a separate file from the application database.");
   if (avatarMode === "sample" && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production")) {
     throw new Error("Sample avatar generation is for local development.");
   }
-  if (avatarMode === "openai" && (!env.OPENAI_API_KEY || env.BEACH_DAY_AVATAR_ZDR_CONFIRMED !== "1")) {
-    throw new Error("Live avatar generation requires an OpenAI key from a Zero Data Retention project and BEACH_DAY_AVATAR_ZDR_CONFIRMED=1.");
+  const zdrConfirmed = env.SNAPDLY_AVATAR_ZDR_CONFIRMED ?? env.BEACH_DAY_AVATAR_ZDR_CONFIRMED;
+  if (avatarMode === "openai" && (!env.OPENAI_API_KEY || zdrConfirmed !== "1")) {
+    throw new Error("Live avatar generation requires an OpenAI key from a Zero Data Retention project and SNAPDLY_AVATAR_ZDR_CONFIRMED=1.");
   }
   return {
     host,

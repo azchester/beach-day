@@ -10,18 +10,18 @@ function deletionMailer({ url, from, to, previewDir }) {
   const transport = previewDir
     ? nodemailer.createTransport({ streamTransport: true, buffer: true })
     : nodemailer.createTransport({ url, requireTLS: true, dnsTimeout: 8000, connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 12000 });
-  const sender = from || "beach-day@example.test";
-  const senderDomain = sender.match(/@([a-z\d.-]+)>?$/i)?.[1] || "beach-day.local";
+  const sender = from || "snapdly@example.test";
+  const senderDomain = sender.match(/@([a-z\d.-]+)>?$/i)?.[1] || "snapdly.local";
 
   return async function sendDeletionRequest({ id, householdId, caregiverEmail, childId }) {
     const message = {
       from: sender,
       to: to || "pilot@example.test",
       replyTo: caregiverEmail,
-      messageId: `<beach-day-${id}@${senderDomain}>`,
-      subject: `Beach Day deletion request: ${childId ? "child profile" : "household account"}`,
+      messageId: `<snapdly-${id}@${senderDomain}>`,
+      subject: `snapdly deletion request: ${childId ? "child profile" : "household account"}`,
       text: [
-        "A caregiver requested removal in Beach Day.",
+        "A caregiver requested removal in snapdly.",
         "",
         `Request ID: ${id}`,
         `Caregiver contact: ${caregiverEmail}`,

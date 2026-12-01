@@ -1,12 +1,12 @@
 # Crayon — Design
 
 Date: 2026-08-19  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 ## Purpose
 
-A fifth Beach Day game. Same eight coloring-book scenes as Paint by Number, but she crayons freely: a stroke follows her finger, any color, anywhere on the page, including over the ink.
+A fifth snapdly game. Same eight coloring-book scenes as Paint by Number, but she crayons freely: a stroke follows her finger, any color, anywhere on the page, including over the ink.
 
 Tide Pool Tidy stays sort. Beach Puzzle stays snap. Crab Path stays hop. Paint by Number stays match-the-number. Sandcastle Stack stays removed. Sea Glass stays unimplemented. This spec is **Crayon only**.
 
@@ -26,7 +26,7 @@ No hint sentence she must read. The adult can name the colors. The sky still has
 
 ## Visual style
 
-Same paint / crayon Beach Day look as Paint by Number: chunky navy outlines, bright field-trip colors, gouache-ish fills.
+Same paint / crayon snapdly look as Paint by Number: chunky navy outlines, bright field-trip colors, gouache-ish fills.
 
 The outline is the same authored scene SVG Paint by Number uses (`Paint.layout`). Empty cells are white. Ink stays navy. Numbers are not drawn. A transparent canvas sits on top of that SVG; the crayon lives only on the canvas.
 
@@ -74,7 +74,7 @@ On Done the engine marks `complete`. Further drawing is ignored. Play again / Ga
 Same pattern as Tidy, Path, Puzzle, and Paint. No new libraries. No server. No network except the existing optional Google Fonts.
 
 ```
-ai-sync/beach-day/
+snapdly/
   crayon.js                        # deal, selectColor, done, playAgain
   test/crayon.test.js
   app.js                           # fifth game: menu, pots, canvas stroke, Done, cheer

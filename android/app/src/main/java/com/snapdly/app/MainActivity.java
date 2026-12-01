@@ -1,4 +1,4 @@
-package com.snapdly.beachday;
+package com.snapdly.app;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

@@ -1,12 +1,12 @@
 # Sandcastle Stack — Design
 
 Date: 2026-08-17  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 ## Purpose
 
-A third Beach Day game. She looks at a small finished castle and builds the same one, ground up, from a tray of painted pieces. He talks it through with her. No timer, no losing score, no required reading.
+A third snapdly game. She looks at a small finished castle and builds the same one, ground up, from a tray of painted pieces. He talks it through with her. No timer, no losing score, no required reading.
 
 Tide Pool Tidy stays sort. Crab Path stays hop. This spec is **Sandcastle Stack only**. Those two games do not change their rules.
 
@@ -141,7 +141,7 @@ Spot layout and `topKind` do not randomize. Two Medium plays of castle 4 can dif
 Same shape as the other two games. No new libraries. No server. No network except the existing optional Google Fonts.
 
 ```
-ai-sync/beach-day/
+snapdly/
   stack.js              # recipes, generator, open spots, place, advance
   test/stack.test.js
   app.js                # third game: menu, difficulty title, tap/drag, wiggle, cheer
@@ -320,4 +320,4 @@ Changing Tidy or Path rules. New painted pieces. SVG or generated vector art. Un
 
 ## Spec coverage
 
-This is a new game. It reuses the Beach Day shell (menu, difficulty, six-beat session, cheer, tap/drag, wiggle, painted assets) and adds one build/copy verb.
+This is a new game. It reuses the snapdly shell (menu, difficulty, six-beat session, cheer, tap/drag, wiggle, painted assets) and adds one build/copy verb.

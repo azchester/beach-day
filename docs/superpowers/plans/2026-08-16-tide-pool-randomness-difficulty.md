@@ -4,7 +4,7 @@
 
 **Goal:** Each Tide Pool Tidy play is a new beach, and the adult picks Easy / Medium / Hard before the sand appears.
 
-**Architecture:** `game.js` replaces static `ROUNDS` lists with per-difficulty recipes plus a generator. Sessions carry `difficulty`, `twoRule`, generated `items`, and ordered `pools`. `app.js` inserts a difficulty screen after choosing Tide Pool Tidy on the Beach Day menu. Tests inject `random()`.
+**Architecture:** `game.js` replaces static `ROUNDS` lists with per-difficulty recipes plus a generator. Sessions carry `difficulty`, `twoRule`, generated `items`, and ordered `pools`. `app.js` inserts a difficulty screen after choosing Tide Pool Tidy on the snapdly menu. Tests inject `random()`.
 
 **Tech Stack:** HTML, CSS, vanilla JS. Node `assert` tests. No build step. No new libraries.
 
@@ -39,8 +39,8 @@
 ### Task 1: Generator and session API
 
 **Files:**
-- Modify: `ai-sync/beach-day/test/game.test.js`
-- Modify: `ai-sync/beach-day/game.js`
+- Modify: `test/game.test.js`
+- Modify: `game.js`
 
 **Interfaces:**
 - Consumes: existing `drop` / `advance` behavior
@@ -304,7 +304,7 @@ console.log(passed + " passed");
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `node "/Users/aaronchester/Library/CloudStorage/GoogleDrive-azchester@gmail.com/My Drive/ai-sync/beach-day/test/game.test.js"`
+Run: `node test/game.test.js`
 
 Expected: FAIL on missing `difficulty` / `ROUND_COUNT` / `session.items` / hard two-rule via options — not on a syntax error in the test file.
 
@@ -638,7 +638,7 @@ Replace static `ROUNDS` item lists with catalog + recipes + generator. Keep the 
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `node "/Users/aaronchester/Library/CloudStorage/GoogleDrive-azchester@gmail.com/My Drive/ai-sync/beach-day/test/game.test.js"`
+Run: `node test/game.test.js`
 
 Expected: all PASS. Also run `node test/path.test.js` — still all PASS.
 
@@ -649,14 +649,14 @@ Expected: all PASS. Also run `node test/path.test.js` — still all PASS.
 ### Task 2: Difficulty screen and tidy wiring
 
 **Files:**
-- Modify: `ai-sync/beach-day/index.html`
-- Modify: `ai-sync/beach-day/app.js`
-- Modify: `ai-sync/beach-day/styles.css`
-- Modify: `ai-sync/beach-day/README.md`
+- Modify: `index.html`
+- Modify: `app.js`
+- Modify: `styles.css`
+- Modify: `README.md`
 
 **Interfaces:**
 - Consumes: Task 1 `TidePool` API
-- Produces: Beach Day → Tide Pool Tidy → Easy/Medium/Hard → play. Play again keeps difficulty. Hint uses `session.twoRule`.
+- Produces: snapdly → Tide Pool Tidy → Easy/Medium/Hard → play. Play again keeps difficulty. Hint uses `session.twoRule`.
 
 - [ ] **Step 1: Add the difficulty screen to `index.html`**
 

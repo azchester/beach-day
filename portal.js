@@ -428,7 +428,7 @@
         if (request !== sectionRequest || !permit("devices")) return;
         const rows = devices.map(device => {
           const row = element("li");
-          const label = device.label || (device.kind === "tablet" ? "Snapdly tablet" : "Web browser");
+          const label = device.label || (device.kind === "tablet" ? "snapdly tablet" : "Web browser");
           const name = label + (device.current ? " · This device" : "");
           row.append(element("strong", name));
           const meta = [device.platform, "Last active " + timeLabel(device.lastSeen, state.timeZone)].filter(Boolean);
@@ -512,8 +512,8 @@
       consentTarget = { childId: child.id, scope };
       byId("consent-title").textContent = (scope === "core" ? "Core play consent" : "Optional photo consent") + " for " + childName(child);
       byId("consent-purpose").textContent = scope === "core"
-        ? "Allow Beach Day to record play for this profile, remember progress, and share learning reports with your caregiver account."
-        : "Allow Snapdly to use a supplied photo to create an illustrated avatar. With confirmed core consent, your child can play with the default character.";
+        ? "Allow snapdly to record play for this profile, remember progress, and share learning reports with your caregiver account."
+        : "Allow snapdly to use a supplied photo to create an illustrated avatar. With confirmed core consent, your child can play with the default character.";
       byId("consent-form").reset();
       message("", byId("consent-status"));
       byId("consent-dialog").showModal();
@@ -706,5 +706,5 @@
     return { update, openConsent, consentSummary, requestPrivacy, navigate };
   }
 
-  window.BeachDayPortal = { createPortal, reportPath };
+  window.SnapdlyPortal = { createPortal, reportPath };
 })();

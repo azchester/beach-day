@@ -1,4 +1,4 @@
-# Snapdly Beach Day implementation plan
+# snapdly implementation plan
 
 **Adopted November 30, 2026.** The first demo takes one Paint by Number picture from an installed tablet to a caregiver’s report. Build it on both iPad and Android with the default avatar. Develop personalized avatars in parallel. The family pilot includes seven games, nine activities, publicly downloadable tablet apps, and invitation-only household signup.
 
@@ -6,7 +6,7 @@ The product brief governs consent, offline play, progress and retention. The por
 
 ## Starting point
 
-The reviewed code at `27aaad4` contains five browser games, reusable artwork and input logic, a Node/SQLite household prototype, invitations, a profile picker, and a caregiver avatar approval flow. The current prototype stores selected game preferences. Its deletion flow emails an operator. Its configurable image adapter can call an external provider, and avatar generation is disabled in the checked-in deployment configuration. The installed apps, gameplay queue, parent reporting and managed deletion workflow require implementation. Beach Picnic and Beach Sound Hunt are new games. [Prototype README](https://github.com/azchester/beach-day/blob/27aaad47c7cd26a46699f5c72054f515cac06033/README.md) · [Session and preference storage](https://github.com/azchester/beach-day/blob/27aaad47c7cd26a46699f5c72054f515cac06033/server/store.js) · [Image adapter](https://github.com/azchester/beach-day/blob/27aaad47c7cd26a46699f5c72054f515cac06033/server/avatars.js)
+The reviewed code at `27aaad4` contains five browser games, reusable artwork and input logic, a Node/SQLite household prototype, invitations, a profile picker, and a caregiver avatar approval flow. The prototype stores selected game preferences. Its deletion flow emails an operator. Its configurable image adapter can call an external provider, and avatar generation is disabled in the checked-in deployment configuration. The installed apps, gameplay queue, parent reporting and managed deletion workflow require implementation. Beach Picnic and Beach Sound Hunt are new games. Consult `README.md`, `server/store.js`, and `server/avatars.js` at the reviewed commit for the prototype behavior.
 
 ## 1. Demonstrate Paint from tablet to caregiver
 
@@ -59,7 +59,7 @@ Finish the portal’s invite redemption, email verification, account recovery, p
 | --- | --- | --- |
 | Sound Hunt content | Produce a small set of illustrations, recorded picture names and letter cues. Review each picture and pronunciation together and measure actual throughput. | Validate and bundle 127 picture/word entries and 26 letter cues. Verify the approved pronunciations, X exception, unambiguous boards and offline playback. |
 | Board validation | Run Crab Path’s route fixtures and Tidy’s collection and practice constraints independently of the tablet UI. | Run the fixtures against the release content and on generator changes. |
-| Local inference and avatars | Select a Snapdly-controlled host. Use synthetic images and gameplay to benchmark generation, cancellation, cleanup and reporting under competing demand. | Verify private drafts, approval, discard and replacement. Confirm the release configuration restricts photo processing to Snapdly-controlled infrastructure before enabling real uploads. |
+| Local inference and avatars | Select a snapdly-controlled host. Use synthetic images and gameplay to benchmark generation, cancellation, cleanup and reporting under competing demand. | Verify private drafts, approval, discard and replacement. Confirm the release configuration restricts photo processing to snapdly-controlled infrastructure before enabling real uploads. |
 | Staffing and release preparation | Assign responsibility for mobile/backend delivery, content production, inference operations, release, and caregiver request fulfillment. Establish access to test devices and store accounts. | Build a schedule from the first device results and asset-production rate. Record ownership, release configuration and results for each acceptance gate. |
 
 ## 4. Release and observe

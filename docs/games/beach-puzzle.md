@@ -1,6 +1,6 @@
 # Beach Puzzle
 
-**Snapdly private pilot · Age four**
+**snapdly private pilot · Age four**
 
 **PRD status** Ready for pilot implementation
 
@@ -53,7 +53,7 @@ For each child and level, combine unique hint-free completion attempt IDs from v
 
 ## Parent brief
 
-Follow the shared parent-report requirements in the Beach Day product brief. A full Beach Puzzle activity is one completed 25-piece picture, with or without an avatar cue. Every completed 25-piece attempt, including a replay, earns one archived activity report and one caregiver delivery after backend acceptance. Use child and attempt ID for deduplication. A completed nine- or 16-piece board, a level unlock, or a partial 25-piece board updates the live and applicable weekly reports. None of those events triggers the full-activity report. Show the child’s saved level and a recent attempt that illustrates how they put the picture together. Report the piece count and completion outcome. For an unfinished board, use the largest connected group to describe observed progress. State how many avatar cues appeared when relevant, and describe reference preview or Tidy use as a choice the child made during play.
+Follow the shared parent-report requirements in the snapdly product brief. A full Beach Puzzle activity is one completed 25-piece picture, with or without an avatar cue. Every completed 25-piece attempt, including a replay, earns one archived activity report and one caregiver delivery after backend acceptance. Use child and attempt ID for deduplication. A completed nine- or 16-piece board, a level unlock, or a partial 25-piece board updates the live and applicable weekly reports. None of those events triggers the full-activity report. Show the child’s saved level and a recent attempt that illustrates how they put the picture together. Report the piece count and completion outcome. For an unfinished board, use the largest connected group to describe observed progress. State how many avatar cues appeared when relevant, and describe reference preview or Tidy use as a choice the child made during play.
 
 | What happened | What the parent brief shows |
 |---|---|
@@ -66,7 +66,7 @@ For example, “Finished the nine-piece picture in 4 minutes 20 seconds without 
 
 ## Required telemetry
 
-Collect the shared gameplay records in the Beach Day product brief for each puzzle. Give each new board its own attempt ID, including retries of the same picture. Measure progress through group merges and completed boards. Free moves and failed snaps are exploration.
+Collect the shared gameplay records in the snapdly product brief for each puzzle. Give each new board its own attempt ID, including retries of the same picture. Measure progress through group merges and completed boards. Free moves and failed snaps are exploration.
 
 | When | Data to record |
 |---|---|

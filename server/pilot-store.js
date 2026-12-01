@@ -10,7 +10,7 @@ const { activityCompletions, gameProgress, paintCredit, puzzleCredit } = require
 const digest = input => createHash("sha256").update(input).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const NOTICE_VERSION = "beach-day-pilot-1";
+const NOTICE_VERSION = "snapdly-pilot-1";
 
 function attemptSignature(attempt, legacyPaint = false) {
   let { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events } = attempt;
@@ -288,7 +288,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
     if (kind === "verify" && account(householdId).emailVerified) return;
     const key = token();
     const path = kind === "verify" ? "verify" : "reset";
-    const subject = kind === "verify" ? "Verify your Snapdly email address" : "Reset your Snapdly password";
+    const subject = kind === "verify" ? "Verify your snapdly email address" : "Reset your snapdly password";
     const lifetime = kind === "verify" ? DAY : 30 * 60_000;
     transaction(() => {
       sql("INSERT INTO pilot_account_tokens VALUES (?, ?, ?, ?)").run(digest(key), householdId, kind, now() + lifetime);
@@ -306,8 +306,8 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
       if (kind === "verify") {
         sql("UPDATE pilot_accounts SET verified_at = ? WHERE household_id = ?").run(now(), record.household_id);
         const email = sql("SELECT email FROM households WHERE id = ?").get(record.household_id).email;
-        addDelivery(record.household_id, email, null, "Snapdly caregiver notice",
-          "Snapdly collects a profile nickname and icon, activity evidence, and an optional photo for an approved avatar. Review the privacy notice and submit separate signed consent for each scope from caregiver setup. Sign in to review your child's information, withdraw authorization or request removal.");
+        addDelivery(record.household_id, email, null, "snapdly caregiver notice",
+          "snapdly collects a profile nickname and icon, activity evidence, and an optional photo for an approved avatar. Review the privacy notice and submit separate signed consent for each scope from caregiver setup. Sign in to review your child's information, withdraw authorization or request removal.");
       } else {
         sql("UPDATE households SET password_hash = ? WHERE id = ?").run(passwordHash, record.household_id);
         sql("DELETE FROM pilot_devices WHERE household_id = ?").run(record.household_id);
@@ -635,7 +635,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
     if (!result.changes) return null;
     const caregiver = sql(`SELECT h.email FROM households h JOIN pilot_accounts a ON a.household_id = h.id
       WHERE h.id = ? AND a.verified_at IS NOT NULL`).get(householdId);
-    if (caregiver) addDelivery(householdId, caregiver.email, id, "A Snapdly report is ready",
+    if (caregiver) addDelivery(householdId, caregiver.email, id, "A snapdly report is ready",
       `A saved report is ready in your caregiver account. Sign in to view it at ${origin}/reports/${id}`);
     return id;
   }
@@ -722,7 +722,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
     return transaction(() => {
       sql("INSERT INTO pilot_privacy VALUES (?, ?, ?, ?, ?, ?, ?, NULL)")
         .run(id, session.household_id, child || null, action, state, requestedAt, expectedBy);
-      addDelivery(session.household_id, session.email, null, "Snapdly privacy request received",
+      addDelivery(session.household_id, session.email, null, "snapdly privacy request received",
         `We received your request. Reference ${id}. We will follow up after verification. Target date ${localDate(expectedBy, currentZone(session.household_id))}.`);
       return { id, state, requestedAt, expectedBy };
     });
@@ -768,7 +768,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
         .run(id, household, child, action, now(), reference || id);
       reconcile();
     }
-    if (email) addDelivery(child || action === "review" ? household : null, email, null, "Snapdly privacy request complete",
+    if (email) addDelivery(child || action === "review" ? household : null, email, null, "snapdly privacy request complete",
       `We completed the verified request ${id}. Encrypted backups are scheduled to expire within 30 days.`);
     return true;
   }
@@ -785,7 +785,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
       `).all(time - 335 * DAY);
       for (const child of inactive) {
         if (!child.notice_at) {
-          addDelivery(child.household_id, child.email, null, "A Snapdly profile is scheduled to expire",
+          addDelivery(child.household_id, child.email, null, "A snapdly profile is scheduled to expire",
             `A profile has been inactive. Sign in to review it at ${origin}/. Saved reports remain available.`);
           sql("UPDATE pilot_inactivity SET notice_at = ? WHERE child_id = ?").run(time, child.child_id);
         } else if (child.notice_at <= time - 30 * DAY && child.last_access <= time - 365 * DAY) {

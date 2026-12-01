@@ -1,6 +1,6 @@
 # Tide Pool Tidy
 
-**Snapdly private pilot · Age four · Extend an existing game**  
+**snapdly private pilot · Age four · Extend an existing game**\
 **Curriculum** · Sensorial. **Primary objective** · Recognize a kind across visually different examples and regroup the same objects by a different rule.
 
 ## Child experience
@@ -93,13 +93,13 @@ Practice uses fewer pieces and clearer cues for the same rule. In Round 4, keep 
 
 Practice begins with all pieces in the tray. The first automatic highlight covers one piece and one matching pool. Once practice ends, deal all six original pieces again, empty each pool and restore all original pool criteria. Keep the regular pool order and rule cues on every retry of this round.
 
-Use the shared assessment in the Beach Day product brief to track kind, color, size, and each two-attribute pair separately. Use first placements after a rule change on the same collection to assess that transition. Compare like boards and distinguish practice and placements with a shown cue from unassisted placements. Time and hint use provide context for the assessment. The game rules determine advancement and practice.
+Use the shared assessment in the snapdly product brief to track kind, color, size, and each two-attribute pair separately. Use first placements after a rule change on the same collection to assess that transition. Compare like boards and distinguish practice and placements with a shown cue from unassisted placements. Time and hint use provide context for the assessment. The game rules determine advancement and practice.
 
 The parent brief can say, “Sorted all six objects by kind on the first try. After two color boards with a mismatch, practiced color with fewer objects. Then finished the six-object color board without a mismatch.” For that pattern, suggest sorting the same toys by kind and then by color. For a two-attribute challenge, suggest finding objects that match both criteria, such as toys that are both blue and small. Describe completed circuits separately from performance on a specific rule.
 
 ## Required telemetry
 
-Collect the shared gameplay records in the Beach Day product brief for each sorting board.
+Collect the shared gameplay records in the snapdly product brief for each sorting board.
 
 | When | Data to record |
 |---|---|
@@ -137,4 +137,4 @@ For each board, one offered item is one opportunity. Its first submitted placeme
 
 Watch one placement using a familiar example, one using a new-looking item and one after the rule changes. Note when the child points at the right pool but the gesture misses, or taps the character for help. A caregiver may later notice sorting by kind or color during cleanup. Record exactly what the child did and who gave the instruction.
 
-[Beach Day product brief and shared pilot requirements](../product-mvp.md)
+[snapdly product brief and shared pilot requirements](../product-mvp.md)

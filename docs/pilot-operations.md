@@ -32,11 +32,11 @@ Start the normal app in another terminal with the same environment. Keep `MAIL_P
 
 ```sh
 export SNAPDLY_PILOT=1
-export BEACH_DAY_DB="$SNAPDLY_RUN_DIR/household.sqlite"
+export SNAPDLY_DB="$SNAPDLY_RUN_DIR/household.sqlite"
 export SNAPDLY_INFERENCE_ORIGIN=http://127.0.0.1:8769
 export SNAPDLY_MAIL_ORIGIN=http://127.0.0.1:8770
 export SNAPDLY_SYNTHETIC_MAIL_RELAY=1
-export BEACH_DAY_AVATARS=local
+export SNAPDLY_AVATARS=local
 npm run pilot:migrate
 npm start
 ```
@@ -59,7 +59,7 @@ An optional local worker uses a Stable Diffusion-compatible Diffusers image-to-i
 
 ```sh
 export SNAPDLY_OLLAMA_MODEL=YOUR_APPROVED_LOCAL_MODEL_TAG
-export SNAPDLY_IMAGE_COMMAND='["/opt/snapdly/model-env/bin/python","/opt/snapdly/beach-day/services/diffusers-avatar.py","--model","/opt/models/beach-illustrator","--person-weights","/opt/models/person-segmentation.pth","--device","cuda"]'
+export SNAPDLY_IMAGE_COMMAND='["/opt/snapdly/model-env/bin/python","services/diffusers-avatar.py","--model","/opt/models/beach-illustrator","--person-weights","/opt/models/person-segmentation.pth","--device","cuda"]'
 node services/inference.js
 ```
 
@@ -67,7 +67,7 @@ Omit either model setting to keep that capability unavailable. Text and image ha
 
 Measure cold and warm performance on the intended host. Run several simultaneous caregiver reports and lesson recommendations during generation. Stop a render while a brief is being read. Check that the process exits, no image or payload is written to service logs or temporary storage, and canceled or removed profiles cannot receive a late result.
 
-On the development Mac with an Apple M3 Pro, the loopback gateway ran Ollama 0.40.19 with cloud features disabled and Qwen2.5 0.5B, digest `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`. Five warm brief and readiness pairs completed while a synthetic image job held the image slot. The longest model call in that run took 225 ms. A separate simultaneous run used ONNX Runtime 1.32.0 and the small Mosaic-9 model to style the bundled fictional Beach Day avatar. The alpha PNG returned in 1.28 seconds, while the factual brief and readiness choice returned in 297 and 448 ms. [Qwen2.5 model card](https://ollama.com/library/qwen2.5:0.5b) · [Mosaic-9 model card and declared license](https://huggingface.co/onnxmodelzoo/mosaic-9)
+On the development Mac with an Apple M3 Pro, the loopback gateway ran Ollama 0.40.19 with cloud features disabled and Qwen2.5 0.5B, digest `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`. Five warm brief and readiness pairs completed while a synthetic image job held the image slot. The longest model call in that run took 225 ms. A separate simultaneous run used ONNX Runtime 1.32.0 and the small Mosaic-9 model to style the bundled fictional snapdly avatar. The alpha PNG returned in 1.28 seconds, while the factual brief and readiness choice returned in 297 and 448 ms. [Qwen2.5 model card](https://ollama.com/library/qwen2.5:0.5b) · [Mosaic-9 model card and declared license](https://huggingface.co/onnxmodelzoo/mosaic-9)
 
 The normal app process also completed the invited synthetic flow with both model processes and the preview relay behind the authenticated gateways. In that run the interpreted Paint brief became ready in 164 ms from upload acknowledgement. The synthetic avatar was ready for approval in 661 ms from submission. The relay captured one report email without a child name. These measurements establish the local integration with synthetic inputs. They are separate from sizing and testing the approved release host.
 
@@ -75,12 +75,12 @@ The Mosaic output shows stained-glass lines across the face and residual backgro
 
 ## Connect an approved mail provider
 
-The app's delivery worker and the relay both retain the same UUID through a retry. Configure `SNAPDLY_MAIL_ORIGIN` and `SNAPDLY_MAIL_TOKEN` in the app. Configure the relay's `SNAPDLY_RELAY_UPSTREAM_ORIGIN` and `SNAPDLY_RELAY_UPSTREAM_TOKEN` for a Snapdly-controlled loopback provider adapter. The provider adapter has two requirements.
+The app's delivery worker and the relay both retain the same UUID through a retry. Configure `SNAPDLY_MAIL_ORIGIN` and `SNAPDLY_MAIL_TOKEN` in the app. Configure the relay's `SNAPDLY_RELAY_UPSTREAM_ORIGIN` and `SNAPDLY_RELAY_UPSTREAM_TOKEN` for a snapdly-controlled loopback provider adapter. The provider adapter has two requirements.
 
 - `PUT /v1/mail/<uuid>` accepts the verified caregiver destination, subject and minimal message. Persist ledger acceptance before returning success. A repeated exact delivery ID must reuse its acceptance regardless of process restarts.
 - `GET /v1/mail/<uuid>` returns success only for durable provider acceptance and 404 for a known unaccepted key. Use a retriable error when acceptance cannot be established. Preserve the actual upstream delivery ID, timestamp and bounce events in the provider adapter's restricted records.
 
-Use the approved provider's persisted reconciliation contract when authoring that adapter. An SMTP `Message-ID` alone does not establish safe retry behavior. The Snapdly relay stores only the UUID, request digest and acceptance timestamp after validation. It keeps the message in memory while forwarding. Its ledger remains available across application backup restores so a recovered queued attempt can reconcile with previous acceptance. Restrict access, keep it outside app snapshots, and verify the host's storage and log policy.
+Use the approved provider's persisted reconciliation contract when authoring that adapter. An SMTP `Message-ID` alone does not establish safe retry behavior. The snapdly relay stores only the UUID, request digest and acceptance timestamp after validation. It keeps the message in memory while forwarding. Its ledger remains available across application backup restores so a recovered queued attempt can reconcile with previous acceptance. Restrict access, keep it outside app snapshots, and verify the host's storage and log policy.
 
 In synthetic rehearsal, stop the sender after the preview provider accepts a message, restart the relay with the same receipt database, and confirm the message remains a single file. On the selected production provider, repeat with a reserved test recipient accepted by the provider, check its delivery evidence and verify bounce routing before enabling real pilot mail.
 
@@ -89,7 +89,7 @@ In synthetic rehearsal, stop the sender after the preview provider accepts a mes
 | Surface | Intended data | Verify on the actual release |
 | --- | --- | --- |
 | iPad and Android app | Profile selector, approved avatar, child-scoped play queue, local Crayon images and session credentials | Inspect the signed package and installed network destinations. Verify backup exclusions and the secure local session and deletion flows. |
-| Caregiver web and Snapdly server | Household contact, account and consent evidence, child profiles, play and reports, private photo drafts and approved avatars | Record TLS termination, storage volumes, operator access, retention jobs and encryption. Review whether hosting staff, observability agents or media proxies can receive child information. |
+| Caregiver web and snapdly server | Household contact, account and consent evidence, child profiles, play and reports, private photo drafts and approved avatars | Record TLS termination, storage volumes, operator access, retention jobs and encryption. Review whether hosting staff, observability agents or media proxies can receive child information. |
 | Local inference | Normalized, consented photo or bounded activity counts with permitted choices | Verify approved model licenses, no network egress, no payload logging or training, cancellation and the absence of source images from backups. |
 | Mail provider | Caregiver address, account notices and signed-in report links | Verify mail contents omit child labels and activity descriptions. Record subprocessors, logs, bounce events, retention, and durable delivery evidence. |
 | App stores and support | Public app listings, synthetic review access, caregiver-initiated support requests | Inspect bundled SDKs, privacy labels, reviewer workflow, deletion page and store account ownership before submission. |

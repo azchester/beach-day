@@ -77,7 +77,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     }
 
     if (req.method !== "POST") throw new HttpError(404, "Page not found.");
-    if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from Snapdly.");
+    if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
     const maxBytes = path === "/api/parent/consent" ? 8 * 1024 * 1024 : path === "/api/player/sync" ? 512 * 1024 : 4096;
     const body = await jsonBody(req, maxBytes);
     reconcileRemovals?.();

@@ -30,7 +30,7 @@
   const signedInMarker = "snapdly-tablet-authorized";
   const avatarDialog = byId("avatar-dialog");
   const avatarStatus = byId("avatar-status");
-  const portal = window.BeachDayPortal?.createPortal({ api, run, refresh, message, childName, action });
+  const portal = window.SnapdlyPortal?.createPortal({ api, run, refresh, message, childName, action });
   const nativeBackend = window.SnapdlyNative && document.querySelector('meta[name="snapdly-backend"]')?.content;
   if (nativeBackend) {
     document.querySelectorAll('a[href="/privacy"], a[href="/account-deletion"]').forEach(link => {
@@ -221,7 +221,7 @@
       : mode === "sample"
       ? "Local sample mode uses example illustrations. Use a sample picture to try the flow."
       : mode && mode !== "off"
-        ? "Choose a photo of this child. Beach Day removes the source when you save the avatar."
+        ? "Choose a photo of this child. snapdly removes the source when you save the avatar."
         : "New illustrations are unavailable. You can review or delete a saved avatar.";
     byId("saved-avatar").hidden = !saved;
     showImage("saved-avatar-image", saved);
@@ -265,7 +265,7 @@
   function openAvatar(child) {
     if (busy || avatarDialog.open) return;
     avatarChild = child;
-    byId("avatar-title").textContent = `${childName(child)}’s Beach Day avatar`;
+    byId("avatar-title").textContent = `${childName(child)}’s snapdly avatar`;
     byId("avatar-photo-form").reset();
     byId("confirm-remove-avatar").hidden = true;
     paintAvatar(null);
@@ -339,7 +339,7 @@
       byId("setup-next").textContent = !verified
         ? "Open the verification link sent to your caregiver email to continue."
         : state.children.some(child => child.eligible)
-          ? tablet ? "Choose an approved child to begin playing." : "On the tablet, sign in to Snapdly with this caregiver account and choose an approved child."
+          ? tablet ? "Choose an approved child to begin playing." : "On the tablet, sign in to snapdly with this caregiver account and choose an approved child."
           : "Start setup for a child, then submit core consent. Play becomes available after consent is confirmed.";
     }
     list.replaceChildren();
@@ -427,7 +427,7 @@
         await window.CrayonDownloads?.clear();
         markTablet(false);
       } catch {
-        message("The session ended. Restart Snapdly to finish clearing local play data.");
+        message("The session ended. Restart snapdly to finish clearing local play data.");
       }
     }
     if (isTablet() && state.signedIn && state.pilot) {
@@ -435,7 +435,7 @@
       try {
         await window.CrayonDownloads?.reconcile?.(state.deviceId, state.children);
       } catch {
-        message("This tablet couldn’t refresh its saved drawings. Reopen Snapdly to try again.");
+        message("This tablet couldn’t refresh its saved drawings. Reopen snapdly to try again.");
       }
     }
     if (epoch !== sessionEpoch) return;
@@ -453,14 +453,14 @@
       byId("account-submit").textContent = invite ? "Create caregiver account" : "Sign in";
       byId("invite-note").hidden = !invite;
       byId("existing-account").hidden = !invite;
-      byId("report-sign-in-note").hidden = !window.BeachDayPortal?.reportPath();
+      byId("report-sign-in-note").hidden = !window.SnapdlyPortal?.reportPath();
       byId("open-recovery").hidden = !state.pilot || Boolean(invite);
       byId("account-password").autocomplete = invite ? "new-password" : "current-password";
       byId("account-password").minLength = invite ? 12 : 0;
       showPanel("account");
     } else if (state.parent) {
       renderCaregiver();
-    } else if (window.BeachDayPortal?.reportPath() || (state.pilot && !isTablet())) {
+    } else if (window.SnapdlyPortal?.reportPath() || (state.pilot && !isTablet())) {
       showUnlock();
     } else {
       renderPicker();
@@ -468,7 +468,7 @@
   }
 
   function showUnlock() {
-    byId("close-unlock").hidden = Boolean(window.BeachDayPortal?.reportPath() || (state.pilot && !isTablet()));
+    byId("close-unlock").hidden = Boolean(window.SnapdlyPortal?.reportPath() || (state.pilot && !isTablet()));
     byId("unlock-sign-out").hidden = !byId("close-unlock").hidden;
     showPanel("unlock");
     byId("unlock-password").focus();
@@ -663,7 +663,7 @@
     avatarAction("regenerate", { draftId: avatarState.draftId });
   });
   byId("approve-avatar").addEventListener("click", () => {
-    avatarAction("approve", { previewId: avatarState.previewId }, "Avatar saved. Beach Day removed the source photo.");
+    avatarAction("approve", { previewId: avatarState.previewId }, "Avatar saved. snapdly removed the source photo.");
   });
   byId("discard-avatar").addEventListener("click", () => {
     avatarAction("discard", { draftId: avatarState.draftId });
@@ -700,7 +700,7 @@
     }
   });
 
-  const load = () => refresh().catch(() => message("Beach Day couldn’t load your profiles. Refresh to try again."));
+  const load = () => refresh().catch(() => message("snapdly couldn’t load your profiles. Refresh to try again."));
   window.addEventListener("hashchange", () => {
     invite = new URLSearchParams(location.hash.slice(1)).get("invite");
     load();

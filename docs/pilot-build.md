@@ -1,14 +1,14 @@
-# Beach Day pilot build and verification
+# snapdly pilot build and verification
 
 The implementation is based on approved plan commit `efed2891eb1abfccecb2b6a7adc6ccd6fcb1d910`. The [implementation plan](implementation-plan.md) sets the delivery order. The [product brief](product-mvp.md), [parent portal PRD](parent-portal.md), [curriculum](preschool-curriculum.md), and [game PRDs](games/) define release acceptance.
 
 ## Develop in Codex Cloud
 
-Connect `azchester/beach-day` to a private Codex Cloud environment with Node.js 24 and `npm ci`. While [the pilot pull request](https://github.com/azchester/beach-day/pull/2) is open, start pilot tasks from `codex/snapdly-pilot-implementation`. Open the original cloud task on mobile to pick up its work. Commit and push changes to GitHub so they are available to other tasks. [Codex Cloud environments](https://developers.openai.com/codex/environments/cloud-environments)
+Connect this GitHub repository to a private Codex Cloud environment with Node.js 24 and `npm ci`. Start pilot tasks from `main`. Open the original cloud task on mobile to pick up its work. Commit and push changes to GitHub so they are available to other tasks. [Codex Cloud environments](https://developers.openai.com/codex/environments/cloud-environments)
 
 The [Development checks workflow](../.github/workflows/development.yml) runs the Node suite, a synthetic Chromium test of tablet-to-caregiver sync, the Android debug build, and the unsigned iPad simulator build. Review the results in the pull request’s Checks tab. Use the device steps below for installed-app acceptance.
 
-For a private web preview, start a synthetic pilot and forward port `8767` using HTTP Previews. For sign-in from the preview URL, set both `BEACH_DAY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to its exact HTTPS origin, with `HOST=127.0.0.1`. Account creation through the HTTPS preview uses the invitation and file-only mail flow below. The loopback browser test uses its own fresh database and origin.
+For a private web preview, start a synthetic pilot and forward port `8767` using HTTP Previews. For sign-in from the preview URL, set both `SNAPDLY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to its exact HTTPS origin, with `HOST=127.0.0.1`. Account creation through the HTTPS preview uses the invitation and file-only mail flow below. The loopback browser test uses its own fresh database and origin.
 
 ## Run a synthetic household
 
@@ -17,9 +17,9 @@ Node.js 22.16 or newer is required by the backup command. Use a fresh private di
 ```sh
 npm ci
 export SNAPDLY_PILOT=1 SNAPDLY_SYNTHETIC=1
-export PORT=8767 HOST=127.0.0.1 BEACH_DAY_ORIGIN=http://127.0.0.1:8767
+export PORT=8767 HOST=127.0.0.1 SNAPDLY_ORIGIN=http://127.0.0.1:8767
 export SNAPDLY_DEMO_DIR="$(mktemp -d)"
-export BEACH_DAY_DB="$SNAPDLY_DEMO_DIR/households.sqlite"
+export SNAPDLY_DB="$SNAPDLY_DEMO_DIR/households.sqlite"
 export MAIL_PREVIEW_DIR="$SNAPDLY_DEMO_DIR/mail"
 npm run pilot:migrate
 npm start
@@ -61,7 +61,9 @@ See the [operations runbook](pilot-operations.md) for the authenticated local mo
 
 ## Build the tablet apps
 
-The app bundles the activity engine, fonts, art and Sound Hunt clips inside each Capacitor project. The native bridge sends API requests to the configured HTTPS origin. iPad keeps its session and queue encryption key in the device-only Keychain. Browser and Android packages use a non-exportable Web Crypto key for queue records and local drawings. For a physical synthetic check, bind the backend to loopback behind a private HTTPS reverse proxy that uses a certificate trusted by both devices. Set `BEACH_DAY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to that exact origin, leave mail in preview mode, and generate a fresh synthetic household there. The default `pilot.example.test` bundle is for source and asset inspection.
+The app bundles the activity engine, fonts, art and Sound Hunt clips inside each Capacitor project. The native bridge sends API requests to the configured HTTPS origin. iPad keeps its session and queue encryption key in the device-only Keychain. Browser and Android packages use a non-exportable Web Crypto key for queue records and local drawings. For a physical synthetic check, bind the backend to loopback behind a private HTTPS reverse proxy that uses a certificate trusted by both devices. Set `SNAPDLY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to that exact origin, leave mail in preview mode, and generate a fresh synthetic household there. The default `pilot.example.test` bundle is for source and asset inspection.
+
+The `com.snapdly.app` build installs separately from earlier development builds. Sign in after installing it. Sync pending play in the earlier build before retiring it. Drawings stay in the app installation where they were created.
 
 ```sh
 npm ci
@@ -75,18 +77,18 @@ For iPad, install Xcode 27 or later with the iOS SDK and select it with `xcode-s
 xcrun simctl list devices available
 xcodebuild -project ios/App/App.xcodeproj -scheme App \
   -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$PWD/.beachday/ios-build" CODE_SIGN_IDENTITY=- build
+  -derivedDataPath "$PWD/.snapdly/ios-build" CODE_SIGN_IDENTITY=- build
 open ios/App/App.xcodeproj
 ```
 
-Simulator output is under `.beachday/ios-build/Build/Products/Debug-iphonesimulator/`. To install it on a booted test iPad simulator, run the commands below with its UUID. Use a separate, disposable simulator for a private HTTPS test, and import the synthetic CA into that simulator's keychain. Open the caregiver portal separately to confirm the report after reconnecting.
+Simulator output is under `.snapdly/ios-build/Build/Products/Debug-iphonesimulator/`. To install it on a booted test iPad simulator, run the commands below with its UUID. Use a separate, disposable simulator for a private HTTPS test, and import the synthetic CA into that simulator's keychain. Open the caregiver portal separately to confirm the report after reconnecting.
 
 ```sh
 xcrun simctl boot "$TEST_IPAD_UUID"
 xcrun simctl bootstatus "$TEST_IPAD_UUID" -b
 xcrun simctl keychain "$TEST_IPAD_UUID" add-root-cert /path/to/local-test-ca.pem
-xcrun simctl install "$TEST_IPAD_UUID" .beachday/ios-build/Build/Products/Debug-iphonesimulator/App.app
-xcrun simctl launch "$TEST_IPAD_UUID" com.snapdly.beachday
+xcrun simctl install "$TEST_IPAD_UUID" .snapdly/ios-build/Build/Products/Debug-iphonesimulator/App.app
+xcrun simctl launch "$TEST_IPAD_UUID" com.snapdly.app
 ```
 
 The Android project uses JDK 21 and Android SDK Platform 37. Configure `JAVA_HOME` and `ANDROID_HOME` for those installations.
@@ -115,18 +117,18 @@ Use the web caregiver portal for photo upload. The tablet supports account setup
 | `SNAPDLY_PILOT` | Set to `1` to enable the pilot accounts, sync, reports, and consent rules. |
 | `SNAPDLY_SYNTHETIC` | Set to `1` for a synthetic fixture with preview mail. It disables production relay settings. |
 | `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` | Exact private HTTPS origin for installed synthetic tests through a reverse proxy. The backend must bind to loopback. |
-| `PORT`, `HOST`, `BEACH_DAY_ORIGIN` | Local bind and browser origin. Use HTTPS for a hosted service and set the exact public origin. |
-| `BEACH_DAY_DB`, `SNAPDLY_REMOVAL_LEDGER` | App database and separate restore ledger. Put the ledger on a durable restricted volume excluded from app snapshots. Reuse the ledger when testing an older database. |
+| `PORT`, `HOST`, `SNAPDLY_ORIGIN` | Local bind and browser origin. Use HTTPS for a hosted service and set the exact public origin. |
+| `SNAPDLY_DB`, `SNAPDLY_REMOVAL_LEDGER` | App database and separate restore ledger. Put the ledger on a durable restricted volume excluded from app snapshots. Reuse the ledger when testing an older database. |
 | `SNAPDLY_BACKUP_DIR`, `SNAPDLY_BACKUP_KEY` | Restricted backup destination and 32-byte encryption key encoded as 64 hexadecimal characters. Supply the key from secure configuration. |
 | `MAIL_PREVIEW_DIR` | Local file-only mail for preview runs. |
 | `SNAPDLY_MAIL_ORIGIN`, `SNAPDLY_MAIL_TOKEN` | Authenticated numeric-loopback mail adapter for hosted pilot delivery. The adapter must persist idempotency by delivery ID across process restarts. |
-| `BEACH_DAY_AVATARS` | `off` for the default character, `sample` for synthetic assets, or `local` for an approved Snapdly-controlled service. |
+| `SNAPDLY_AVATARS` | `off` for the default character, `sample` for synthetic assets, or `local` for an approved snapdly-controlled service. |
 | `SNAPDLY_INFERENCE_ORIGIN`, `SNAPDLY_INFERENCE_TOKEN` | Numeric-loopback origin and authentication token for the controlled inference service. Configure the service before enabling live illustration or model interpretation. |
 | `SNAPDLY_SYNTHETIC_MAIL_RELAY` | Enables the authenticated preview relay for a synthetic pilot with reserved test addresses. |
 | `SNAPDLY_API_ORIGIN` | HTTPS endpoint compiled into the tablet bundles. |
 | `SNAPDLY_DEMO_EMAIL` | Optional unique address under a reserved `.test` domain for the synthetic command. |
 
-The mail adapter uses `GET /v1/mail/:deliveryId` to reconcile acceptance and `PUT /v1/mail/:deliveryId` to submit a delivery. The inference adapter sends structured observations to `POST /v1/brief` and offers validated lesson options to `POST /v1/recommendation`. The local photo adapter posts a normalized JPEG to `POST /v1/avatar` and expects a PNG. Snapdly still needs to provision and validate these services, their network boundaries, storage encryption, scheduled backup rotation, and operational ownership. The pilot uses the signed-form method until production email-plus eligibility and follow-up delivery are approved.
+The mail adapter uses `GET /v1/mail/:deliveryId` to reconcile acceptance and `PUT /v1/mail/:deliveryId` to submit a delivery. The inference adapter sends structured observations to `POST /v1/brief` and offers validated lesson options to `POST /v1/recommendation`. The local photo adapter posts a normalized JPEG to `POST /v1/avatar` and expects a PNG. snapdly still needs to provision and validate these services, their network boundaries, storage encryption, scheduled backup rotation, and operational ownership. The pilot uses the signed-form method until production email-plus eligibility and follow-up delivery are approved.
 
 Create and prune encrypted backups through the backup CLI. Restore into a new path with the original deletion ledger available. The restore command applies the ledger before the restored database can serve requests.
 

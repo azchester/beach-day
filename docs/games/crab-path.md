@@ -1,6 +1,6 @@
 # Crab Path
 
-**Snapdly private pilot · Age four · Update the existing round progression**  
+**snapdly private pilot · Age four · Update the existing round progression**\
 **Spatial navigation enrichment.** The child chooses a connected route to a visible destination and adjusts when an obstacle blocks it.
 
 ## Child experience

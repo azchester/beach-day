@@ -29,7 +29,7 @@ final class SnapdlyDrawingExport: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerD
     @objc func save(_ call: CAPPluginCall) {
         let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
         guard let name = call.getString("name"),
-              name.range(of: #"\ABeach-Day-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png\z"#,
+              name.range(of: #"\Asnapdly-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png\z"#,
                          options: .regularExpression) != nil,
               let png = call.getString("png"), let data = Data(base64Encoded: png),
               data.starts(with: signature) else {
@@ -91,7 +91,7 @@ final class SnapdlyQueueCipher: CAPPlugin, CAPBridgedPlugin {
 
     private let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "com.snapdly.beachday.play-queue",
+        kSecAttrService as String: "com.snapdly.app.play-queue",
         kSecAttrAccount as String: "aes-gcm-v1"
     ]
 
@@ -166,7 +166,7 @@ final class SnapdlyQueueCipher: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private let cookieName = "beach_day_session"
+    private let cookieName = "snapdly_session"
 
     private var backend: URL? {
         guard let origin = getConfig().getString("backendOrigin"),
@@ -177,7 +177,7 @@ final class SnapdlyQueueCipher: CAPPlugin, CAPBridgedPlugin {
     private func sessionQuery(_ url: URL) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.snapdly.beachday.session",
+            kSecAttrService as String: "com.snapdly.app.session",
             kSecAttrAccount as String: url.absoluteString
         ]
     }

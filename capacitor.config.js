@@ -1,8 +1,8 @@
 "use strict";
 
 module.exports = {
-  appId: "com.snapdly.beachday",
-  appName: "Snapdly",
+  appId: "com.snapdly.app",
+  appName: "snapdly",
   webDir: "mobile/www",
   loggingBehavior: "none",
   server: {

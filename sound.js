@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  var preferenceKey = "beach-day.sound.muted";
+  var preferenceKey = "snapdly.sound.muted";
   var muted = false;
   var context = null;
   var master = null;
@@ -13,7 +13,9 @@
   var cooldowns = { tap: 90, pick: 100, step: 90, retry: 300, hint: 300, celebrate: 700 };
 
   try {
-    muted = window.localStorage.getItem(preferenceKey) === "true";
+    var savedPreference = window.localStorage.getItem(preferenceKey) ??
+      window.localStorage.getItem("beach-day.sound.muted");
+    muted = savedPreference === "true";
   } catch (error) {
     // The button still works when this browser cannot save preferences.
   }

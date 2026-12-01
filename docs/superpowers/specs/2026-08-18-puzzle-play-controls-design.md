@@ -1,7 +1,7 @@
 # Beach Puzzle play controls — Design
 
 Date: 2026-08-18  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 ## Purpose
@@ -100,7 +100,7 @@ The thumbnail stays visible for the whole play, including after tidy and after t
 No change to `puzzle.js` or `test/puzzle.test.js`. Pixel positions stay in `app.js`.
 
 ```
-ai-sync/beach-day/
+snapdly/
   app.js          # remove pan; clamp; tidy layout; preview overlay
   index.html      # Tidy button, preview thumb, overlay + X
   styles.css      # static field, tidy, preview, overlay
