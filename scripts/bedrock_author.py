@@ -92,9 +92,30 @@ def aws_clients():
     except ImportError:
         raise AuthoringError("Install scripts/requirements-bedrock.txt to use the Bedrock CLI.") from None
 
-    session = boto3.Session(region_name=REGION)
     config = Config(signature_version="v4", ignore_configured_endpoint_urls=True,
                     connect_timeout=5, read_timeout=120, retries={"total_max_attempts": 1})
+    role_arn = os.environ.get("SNAPDLY_BEDROCK_ROLE_ARN")
+    if role_arn is not None and not re.fullmatch(
+        r"arn:aws:iam::[0-9]{12}:role/(?:[A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]{1,64}", role_arn
+    ):
+        raise AuthoringError("Set SNAPDLY_BEDROCK_ROLE_ARN to the IAM role ARN from the curriculum stack.")
+    session = boto3.Session(region_name=REGION)
+    if role_arn is not None:
+        try:
+            sts = session.client("sts", config=config)
+            credentials = sts.assume_role(
+                RoleArn=role_arn, RoleSessionName="snapdly-curriculum", DurationSeconds=900,
+            )["Credentials"]
+            if not all(credentials.get(key) for key in ("AccessKeyId", "SecretAccessKey", "SessionToken")):
+                raise ValueError("Incomplete session credentials")
+            session = boto3.Session(
+                region_name=REGION,
+                aws_access_key_id=credentials["AccessKeyId"],
+                aws_secret_access_key=credentials["SecretAccessKey"],
+                aws_session_token=credentials["SessionToken"],
+            )
+        except Exception:
+            raise AuthoringError("Could not assume the curriculum role. Check the AWS session and role trust.") from None
     return session.client("bedrock", config=config), session.client("bedrock-runtime", config=config)
 
 

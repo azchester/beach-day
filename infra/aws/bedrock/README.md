@@ -2,6 +2,22 @@
 
 Use the workstation CLI to draft general lesson text for educator review. It sends one text prompt to Amazon Nova Micro (`amazon.nova-micro-v1:0`) in Northern Virginia (`us-east-1`) and prints the draft to stdout. Use curriculum materials intended for authoring. Child photos, play history and individual reports belong in the pilot's local inference workflow. [Nova Micro model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html) · [Local model setup](../README.md)
 
+## Start with a standalone Free account
+
+Keep the account standalone. AWS lists Bedrock on its Free plan. Creating an AWS Organization to enable IAM Identity Center changes the billing plan and affects Free Tier credits. This setup uses ordinary IAM. [AWS Free Tier](https://aws.amazon.com/free/) · [AWS Free Tier terms](https://aws.amazon.com/free/terms/)
+
+First, use the owner's console session to open CloudShell in US East (N. Virginia). These read-only commands check the plan and access to this specific model without invoking it.
+
+```sh
+aws freetier get-account-plan-state --region us-east-1 --query accountPlanType --output text
+aws bedrock get-foundation-model-availability --region us-east-1 --model-id amazon.nova-micro-v1:0 \
+  --query '{authorization:authorizationStatus,region:regionAvailability,entitlement:entitlementAvailability}'
+```
+
+For a Free-plan rollout, confirm `FREE`, `AUTHORIZED` and both availability fields `AVAILABLE`. If the service is unavailable or gated by a plan upgrade, leave the rollout pending. Actual inference can consume credits. [Plan lookup](https://docs.aws.amazon.com/cli/latest/reference/freetier/get-account-plan-state.html) · [Model availability](https://docs.aws.amazon.com/cli/latest/reference/bedrock/get-foundation-model-availability.html)
+
+If root is your only login, enable root MFA. In **IAM → Users**, create a named console user for the author, assign an MFA device, and allow CloudShell use if the author will run the CLI there. Record the IAM user ARN. The author will use the curriculum role for Bedrock. The named user can operate entirely through MFA-backed console sessions without access keys. [IAM users](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_users_create.html) · [CloudShell permissions](https://docs.aws.amazon.com/cloudshell/latest/userguide/sec-auth-with-identities.html)
+
 ## Provision the authoring project
 
 Use AWS CloudShell in US East (N. Virginia), or AWS CLI 2.42.0 or newer with a signed-in deployment profile. On a workstation, select that profile with `AWS_PROFILE`. CloudShell uses your console identity. The deployment identity needs permission to create a Bedrock project, read its regional invocation logging configuration and deploy a CloudFormation stack containing an IAM role with an inline policy. Run the examples from the repository root.
@@ -12,7 +28,7 @@ aws sts get-caller-identity --query '{Account:Account,Arn:Arn}'
 aws --region us-east-1 bedrock get-model-invocation-logging-configuration
 ```
 
-Confirm the returned account is the intended deployment account. Set `TRUSTED_ROLE_ARN` to the existing IAM role your curriculum authors use to sign in. If `get-caller-identity` shows an STS assumed-role session for the intended author, use `aws iam get-role --role-name ROLE_NAME --query Role.Arn --output text` to resolve its IAM ARN, including its path. The source role needs access to assume the new workstation role.
+Confirm the returned account is the intended deployment account. Set `TRUSTED_PRINCIPAL_ARN` to the named IAM user or role your curriculum author uses to sign in. The trust policy requires an MFA-authenticated session for an IAM user. If `get-caller-identity` shows an STS assumed-role session for the intended author, use `aws iam get-role --role-name ROLE_NAME --query Role.Arn --output text` to resolve its IAM ARN, including its path.
 
 The CLI requires regional invocation logging to be unconfigured (an empty JSON object from the logging command). If another workload uses it in this account and region, provision curriculum in a separate account. Bedrock can deliver prompts and outputs to customer-owned log destinations independently of the project's retention mode. [Bedrock invocation logging](https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html)
 
@@ -26,12 +42,14 @@ export SNAPDLY_BEDROCK_PROJECT_ID
 aws --region us-east-1 cloudformation deploy \
   --stack-name snapdly-curriculum-role --template-file infra/aws/bedrock/curriculum-role.yaml \
   --capabilities CAPABILITY_IAM \
-  --parameter-overrides "ProjectId=${SNAPDLY_BEDROCK_PROJECT_ID:?}" "TrustedRoleArn=${TRUSTED_ROLE_ARN:?}"
+  --parameter-overrides "ProjectId=${SNAPDLY_BEDROCK_PROJECT_ID:?}" "TrustedPrincipalArn=${TRUSTED_PRINCIPAL_ARN:?}"
 aws --region us-east-1 cloudformation describe-stacks \
   --stack-name snapdly-curriculum-role --query 'Stacks[0].Outputs[?OutputKey==`RoleArn`].OutputValue' --output text
 ```
 
-Use the returned role ARN in the workstation's AWS configuration. For example, if `snapdly-author-sso` is the author's existing sign-in profile, add this profile to `~/.aws/config` and log in with `aws sso login --profile snapdly-author-sso`.
+For a console-only IAM user, sign in with MFA and open CloudShell as that user. Set `SNAPDLY_BEDROCK_ROLE_ARN` to the returned role ARN. The CLI will assume the role using CloudShell's temporary credentials.
+
+On an existing SSO workstation, the SDK can assume the role using an AWS profile. For example, if `snapdly-author-sso` is the author's existing sign-in profile, add this profile to `~/.aws/config`, log in with `aws sso login --profile snapdly-author-sso` and set `AWS_PROFILE=snapdly-curriculum`. Leave `SNAPDLY_BEDROCK_ROLE_ARN` unset when the profile already assumes the role.
 
 ```ini
 [profile snapdly-curriculum]
@@ -50,7 +68,6 @@ Use Python 3.10 or newer on the author's workstation. Set `SNAPDLY_BEDROCK_PROJE
 python3 -m venv ~/.venvs/snapdly-curriculum
 . ~/.venvs/snapdly-curriculum/bin/activate
 python -m pip install -r scripts/requirements-bedrock.txt
-export AWS_PROFILE=snapdly-curriculum
 python scripts/bedrock_author.py check
 printf '%s\n' 'Draft a three-step preschool lesson about sorting seashells by shape.' | python scripts/bedrock_author.py curriculum
 ```

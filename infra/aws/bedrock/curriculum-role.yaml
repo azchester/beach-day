@@ -7,10 +7,15 @@ Parameters:
     Description: ID returned by bedrock create-project in us-east-1.
     AllowedPattern: 'proj_[A-Za-z0-9_-]+'
     MaxLength: 64
-  TrustedRoleArn:
+  TrustedPrincipalArn:
     Type: String
-    Description: Exact IAM role ARN used by the curriculum author to assume this role.
-    AllowedPattern: 'arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+'
+    Description: Exact ARN of the existing IAM role or MFA-authenticated IAM user that can assume this role.
+    AllowedPattern: 'arn:aws:iam::[0-9]{12}:(role|user)/([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]+'
+
+Conditions:
+  TrustsIamUser: !Equals
+    - !Select [0, !Split ['/', !Select [5, !Split [':', !Ref TrustedPrincipalArn]]]]
+    - user
 
 Resources:
   CurriculumRole:
@@ -21,8 +26,13 @@ Resources:
         Statement:
           - Effect: Allow
             Principal:
-              AWS: !Ref TrustedRoleArn
+              AWS: !Ref TrustedPrincipalArn
             Action: sts:AssumeRole
+            Condition: !If
+              - TrustsIamUser
+              - Bool:
+                  aws:MultiFactorAuthPresent: 'true'
+              - !Ref AWS::NoValue
       Policies:
         - PolicyName: CurriculumBedrockAccess
           PolicyDocument:

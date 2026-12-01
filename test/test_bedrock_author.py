@@ -4,7 +4,7 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import bedrock_author as author
@@ -13,6 +13,63 @@ import bedrock_author as author
 PROJECT_ID = "proj_abcdefghijklmnopqrst"
 PROMPT = "Design an activity for the synthetic blue classroom."
 DRAFT = "Count three shells on the beach."
+
+
+class BedrockRoleTests(unittest.TestCase):
+    role_arn = "arn:aws:iam::123456789012:role/curriculum/SnapdlyAuthor"
+
+    def setUp(self):
+        self.source, self.assumed = Mock(), Mock()
+        self.sdk = Mock()
+        self.sdk.Session.side_effect = [self.source, self.assumed]
+        self.config_module = Mock()
+        self.enterContext(patch.dict(sys.modules, {"boto3": self.sdk, "botocore.config": self.config_module}))
+        self.enterContext(patch.dict(os.environ, {"SNAPDLY_BEDROCK_ROLE_ARN": self.role_arn}))
+
+    def test_scopes_both_bedrock_clients_to_the_temporary_role(self):
+        self.source.client.return_value.assume_role.return_value = {
+            "Credentials": {"AccessKeyId": "test-id", "SecretAccessKey": "test-secret", "SessionToken": "test-token"}
+        }
+        self.assumed.client.side_effect = ["control", "runtime"]
+        with patch.dict(os.environ, {"AWS_ENDPOINT_URL_STS": "https://override.invalid"}):
+            self.assertEqual(author.aws_clients(), ("control", "runtime"))
+        config = self.config_module.Config.return_value
+        self.assertTrue(self.config_module.Config.call_args.kwargs["ignore_configured_endpoint_urls"])
+        self.source.client.assert_called_once_with("sts", config=config)
+        self.source.client.return_value.assume_role.assert_called_once_with(
+            RoleArn=self.role_arn, RoleSessionName="snapdly-curriculum", DurationSeconds=900,
+        )
+        self.assertEqual(self.sdk.Session.call_args_list, [
+            call(region_name=author.REGION),
+            call(region_name=author.REGION, aws_access_key_id="test-id",
+                 aws_secret_access_key="test-secret", aws_session_token="test-token"),
+        ])
+        self.assertEqual(self.assumed.client.call_args_list, [
+            call("bedrock", config=config), call("bedrock-runtime", config=config),
+        ])
+
+    def test_rejects_invalid_role_before_getting_credentials(self):
+        for value in ("", "arn:aws:iam::123456789012:user/author", "arn:aws:iam::123456789012:role/*"):
+            with self.subTest(role=value), patch.dict(os.environ, {"SNAPDLY_BEDROCK_ROLE_ARN": value}):
+                with self.assertRaises(author.AuthoringError):
+                    author.aws_clients()
+                self.sdk.Session.assert_not_called()
+
+    def test_sts_failure_is_redacted_and_never_falls_back(self):
+        self.source.client.return_value.assume_role.side_effect = RuntimeError("sensitive-upstream-detail")
+        with self.assertRaises(author.AuthoringError) as error:
+            author.aws_clients()
+        self.assertNotIn("sensitive-upstream-detail", str(error.exception))
+        self.sdk.Session.assert_called_once_with(region_name=author.REGION)
+        self.assumed.client.assert_not_called()
+        self.assertEqual(self.source.client.call_args.args, ("sts",))
+
+    def test_absent_role_uses_current_profile_directly(self):
+        del os.environ["SNAPDLY_BEDROCK_ROLE_ARN"]
+        self.source.client.side_effect = ["control", "runtime"]
+        self.assertEqual(author.aws_clients(), ("control", "runtime"))
+        self.sdk.Session.assert_called_once_with(region_name=author.REGION)
+        self.assertEqual([item.args[0] for item in self.source.client.call_args_list], ["bedrock", "bedrock-runtime"])
 
 
 class BedrockAuthorTests(unittest.TestCase):
