@@ -3,11 +3,33 @@
   const Model = window.BeachPicnic;
   const { SET, SERVE } = Model;
   const activityName = { [SET]: "Set a Place", [SERVE]: "Serve the Guests" };
+  const activityArt = { [SET]: "set-place", [SERVE]: "serve-guests" };
   const pictures = {
     crab: "assets/crab.png",
-    shell: "assets/shell-scallop-peach.png",
-    castle: "assets/sandcastle-bucket-orange.png",
-    starfish: "assets/puzzles/12-starfish.jpg"
+    shell: "assets/picnic/guest-shell.png",
+    castle: "assets/picnic/guest-castle.png",
+    starfish: "assets/picnic/guest-starfish.png"
+  };
+  const itemDetails = {
+    plate: [
+      { d: "M -17 5 C -8 23 14 22 19 2 C 13 12 -6 15 -17 5 Z", fill: "#e59e49" },
+      { d: "M 13 0 C 12 18 -14 17 -13 -1 C -13 -17 14 -19 13 0 Z", fill: "#fff0a2", stroke: "#a2633b" },
+      { d: "M -10 -3 Q -9 -9 -3 -10", stroke: "#fff8d2" }
+    ],
+    cup: [
+      { d: "M 5 -12 L 12 -14 11 -9 17 -9 17 2 8 6 7 15 1 15 Z", fill: "#218391" },
+      { d: "M 11 -6 L 16 -6 16 0 10 3 Z", fill: "#fff0cc", stroke: "#2a2438" },
+      { d: "M -12 -15 Q 0 -10 12 -15 M -8 -7 L -5 10", stroke: "#b7f0df" }
+    ],
+    fork: [
+      { d: "M -2 -6 Q 0 -8 2 -6 L 2 27 Q 0 29 -2 27 Z", fill: "#f9c34e", stroke: "#2a2438" },
+      { d: "M -5 -12 Q 0 -10 4 -12 M 0 2 L 0 18", stroke: "#fff5cf" }
+    ],
+    napkin: [
+      { d: "M 5 -19 H 12 V 19 H -12 V 14 H 5 Z", fill: "#ce6056" },
+      { d: "M -9 -15 H 8 V 15 H -9 Z", stroke: "#ffca9b", "stroke-dasharray": "2.4 2" },
+      { d: "M -10 9 L 6 -8 M -4 14 L 8 2", stroke: "#fca391" }
+    ]
   };
   const svgNs = "http://www.w3.org/2000/svg";
   const defaultAvatar = "assets/kid.png";
@@ -36,15 +58,9 @@
 
   function pictureButton(activity, action) {
     const card = button("", action, "picnic-card");
-    const drawing = svg("svg", { viewBox: "-40 -26 80 52", "aria-hidden": "true" });
-    drawing.append(svg("rect", { x: -39, y: -25, width: 78, height: 50, rx: 8, fill: "#fff0be" }));
-    const layout = activity === SET ? [["plate", 0, 0], ["cup", 29, -10], ["fork", -27, 0]] :
-      [["plate", -24, 1], ["plate", 0, 1], ["plate", 24, 1]];
-    for (const [item, x, y] of layout) {
-      const shape = itemShape(item, x, y);
-      shape.setAttribute("transform", `translate(${x} ${y}) scale(${activity === SET ? 0.75 : 0.48})`);
-      drawing.append(shape);
-    }
+    const drawing = el("img");
+    drawing.src = `assets/picnic/${activityArt[activity]}.png`;
+    drawing.alt = "";
     card.append(drawing, el("span", activityName[activity]));
     return card;
   }
@@ -53,12 +69,30 @@
     const shape = svg("g", { transform: `translate(${x} ${y})`, class: style || "" });
     shape.append(svg("polygon", {
       points: Model.SILHOUETTES[item].map(point => point.join(",")).join(" "),
-      fill: Model.PALETTE[item], stroke: "#27475a", "stroke-width": 1.5, "stroke-linejoin": "round"
+      fill: Model.PALETTE[item], stroke: "#2a2438", "stroke-width": 1.8, "stroke-linejoin": "round"
     }));
-    if (item === "plate") shape.append(svg("circle", { r: 13, fill: "none", stroke: "#9b6535", "stroke-width": 1.25 }));
-    if (item === "napkin") shape.append(svg("path", { d: "M -9 13 L 9 13 M 7 -15 L 7 15", stroke: "#517762", fill: "none" }));
-    if (item === "cup") shape.append(svg("path", { d: "M -11 -12 H 10 M -6 10 H 5", stroke: "#466c8d", fill: "none" }));
+    for (const detail of itemDetails[item]) {
+      shape.append(svg("path", { fill: "none", "stroke-linecap": "round", "stroke-width": 1.25, ...detail }));
+    }
     return shape;
+  }
+
+  function boardPatterns() {
+    const defs = svg("defs");
+    const gingham = svg("pattern", { id: "picnic-gingham", width: 16, height: 16, patternUnits: "userSpaceOnUse" });
+    gingham.append(
+      svg("path", { d: "M 0 0 H 16 V 16 H 0 Z", fill: "#ffe5b9" }),
+      svg("path", { d: "M 0 0 H 8 V 16 H 0 Z M 8 0 H 16 V 8 H 8 Z", fill: "#ef8a72" }),
+      svg("path", { d: "M 0 0 H 8 V 8 H 0 Z", fill: "#ca594e" })
+    );
+    const wicker = svg("pattern", { id: "picnic-wicker", width: 24, height: 16, patternUnits: "userSpaceOnUse" });
+    wicker.append(
+      svg("path", { d: "M 0 0 H 24 V 16 H 0 Z", fill: "#e8a754" }),
+      svg("path", { d: "M 0 0 H 24 M 0 8 H 24 M 9 1 Q 12 4 10 8 M 21 9 Q 24 12 22 16", fill: "none", stroke: "#bf7f3d" }),
+      svg("path", { d: "M 2 3 Q 7 2 9 3 M 13 11 Q 18 10 20 11", fill: "none", stroke: "#f8c97f" })
+    );
+    defs.append(gingham, wicker);
+    return defs;
   }
 
   function visibleTime(game) {
@@ -300,7 +334,12 @@
     const { board } = game;
     const content = document.createDocumentFragment();
     const basketStyle = game.board.seats.length > 2 ? { columns: 1, vertical: 56, offset: 6 } : { columns: 2, vertical: 54, offset: 19 };
-    content.append(svg("rect", { x: -132, y: 22, width: 124, height: game.board.seats.length > 2 ? 249 : 130, rx: 20, class: "picnic-basket" }));
+    const basketHeight = board.seats.length > 2 ? 249 : 130;
+    content.append(
+      boardPatterns(),
+      svg("rect", { x: -132, y: 22, width: 124, height: basketHeight, rx: 20, class: "picnic-basket" }),
+      svg("rect", { x: -124, y: 30, width: 108, height: basketHeight - 16, rx: 14, class: "picnic-basket-lining" })
+    );
     board.order.forEach((item, index) => {
       const x = basketStyle.columns === 1 ? -70 : -102 + (index % 2) * 56;
       const y = 38 + basketStyle.offset + Math.floor(index / basketStyle.columns) * basketStyle.vertical;
@@ -319,11 +358,14 @@
       const className = seat.arrival && !board.revealed ? "picnic-arrival" :
         game.openingGuide && seat.reference ? "picnic-opening-guide" : "";
       const mat = svg("g", { class: className, "data-seat": seat.id });
-      mat.append(svg("rect", { x: seat.x, y: seat.y, width: Model.MAT.width, height: Model.MAT.height, rx: 14, class: "picnic-mat" }));
+      mat.append(
+        svg("rect", { x: seat.x, y: seat.y, width: Model.MAT.width, height: Model.MAT.height, rx: 12, class: "picnic-mat" }),
+        svg("rect", { x: seat.x + 7, y: seat.y + 7, width: Model.MAT.width - 14, height: Model.MAT.height - 14, rx: 6, class: "picnic-mat-lining" })
+      );
       if (seat.character) {
         const isHost = seat.character === "host";
         const href = isHost ? game.avatar || defaultAvatar : pictures[seat.character];
-        const image = svg("image", { href, x: seat.x + 65, y: seat.y - 33, width: 50, height: 48 });
+        const image = svg("image", { href, x: seat.x + 62, y: seat.y - 32, width: 56, height: 49 });
         if (isHost) {
           image.dataset.profileAvatar = "true";
           image.addEventListener("error", () => {

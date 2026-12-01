@@ -207,7 +207,7 @@
     const info = { action: "listen", soundId: entry.rule ? `letter-${entry.id}` : `word-${entry.id}` };
     if (document.querySelector("[data-sound-toggle]")?.getAttribute("aria-pressed") === "false") {
       game.status.textContent = "Sound is off. Turn on Sound to listen.";
-      control.textContent = "◌";
+      control.dataset.soundState = "muted";
       record(game, { ...info, outcome: "muted" });
       return;
     }
@@ -220,7 +220,7 @@
     try {
       await audio.play();
       if (current !== game || game.board !== board || game.audio !== audio) return;
-      control.textContent = "▶";
+      delete control.dataset.soundState;
       control.setAttribute("data-playing", "true");
       if (game.status.dataset.audio === "failed") {
         game.status.textContent = "";
@@ -230,7 +230,7 @@
       record(game, { ...info, outcome: "played" });
     } catch {
       if (current !== game || game.board !== board || game.audio !== audio) return;
-      control.textContent = "↻";
+      control.dataset.soundState = "retry";
       game.status.textContent = "Could not play the clip. Try the speaker again.";
       game.status.dataset.audio = "failed";
       record(game, { ...info, outcome: "failed" });
@@ -246,8 +246,12 @@
   }
 
   function speaker(game, entry) {
-    const node = button("▶", () => hear(game, entry, node), "hunt-speaker");
+    const node = button("", () => hear(game, entry, node), "hunt-speaker");
     node.setAttribute("aria-label", `Listen to ${entry.name || entry.id}`);
+    const icon = make("span", "", "sound-mark");
+    icon.setAttribute("aria-hidden", "true");
+    icon.append(...["speaker-box", "speaker-cone", "sound-waves", "sound-slash"].map(name => make("span", "", name)));
+    node.append(icon);
     return node;
   }
 
