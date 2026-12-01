@@ -107,6 +107,7 @@
   var picnicScreen = document.getElementById("picnic-screen");
   var soundHuntScreen = document.getElementById("sound-hunt-screen");
   var puzzleSession = null;
+  var puzzleArtwork = PuzzleArt.create(Puzzle.pictures, refreshPuzzleArtwork);
   var puzzleAttempt = null;
   var puzzleCue = null;
   var puzzleHintEventId = null;
@@ -180,7 +181,7 @@
   function openPuzzlePeek() {
     if (!puzzleSession || puzzleSession.complete || !puzzlePeek || !puzzlePeekImg) return;
     cancelPuzzleDrag();
-    puzzlePeekImg.src = Puzzle.pictureSrc(puzzleSession);
+    puzzlePeekImg.src = puzzleArtwork.source(puzzleSession.pictureIndex);
     if (puzzleAttempt) puzzleAttempt.evidence.previews++;
     BeachPilot.event(puzzleAttempt, { action: "preview" });
     puzzlePeek.showModal();
@@ -239,6 +240,7 @@
     setKidSrc(KID_IDLE);
     window.PicnicUI?.setAvatar?.(KID_IDLE);
     window.SoundHuntUI?.setAvatar?.(KID_IDLE);
+    void puzzleArtwork.setAvatar(source);
     if (previous?.startsWith("blob:") && previous !== source) URL.revokeObjectURL(previous);
   }
 
@@ -1539,7 +1541,8 @@
       button.type = "button";
       button.className = "puzzle-option";
       var img = document.createElement("img");
-      img.src = picture.src;
+      img.dataset.puzzlePicture = String(index);
+      img.src = puzzleArtwork.source(index);
       img.alt = picture.name;
       img.draggable = false;
       img.loading = "lazy";
@@ -1551,6 +1554,17 @@
       });
       puzzleOptions.appendChild(button);
     });
+  }
+
+  function refreshPuzzleArtwork(index) {
+    const nodes = index === undefined ? puzzleOptions.querySelectorAll("[data-puzzle-picture]") :
+      puzzleOptions.querySelectorAll('[data-puzzle-picture="' + index + '"]');
+    for (const node of nodes) node.src = puzzleArtwork.source(Number(node.dataset.puzzlePicture));
+    if (!puzzleSession || (index !== undefined && index !== puzzleSession.pictureIndex)) return;
+    const src = puzzleArtwork.source(puzzleSession.pictureIndex);
+    puzzlePreviewImg.src = puzzlePeekImg.src = src;
+    // Keep the active gesture, positions and groups intact when an approved illustration changes.
+    for (const image of puzzleField.querySelectorAll(".jig image")) image.setAttribute("href", src);
   }
 
   function fieldSize(field) {
@@ -1639,6 +1653,7 @@
     puzzleScreen.querySelector("[data-change-difficulty]").hidden = Boolean(pilot);
     puzzleAttempt = BeachPilot.begin("puzzle", {
       contentId: Puzzle.pictureSrc(puzzleSession).split("/").pop().split(".")[0],
+      contentVersion: 2,
       evidence: {
         entry, ...(precedingAttemptId ? { previousAttemptId: precedingAttemptId } : {}),
         pieces: puzzleSession.rows * puzzleSession.cols, hints: 0, largestGroup: 1,
@@ -1692,7 +1707,7 @@
 
   function renderPuzzle() {
     puzzleField.innerHTML = "";
-    var src = Puzzle.pictureSrc(puzzleSession);
+    var src = puzzleArtwork.source(puzzleSession.pictureIndex);
     if (puzzlePreviewImg) puzzlePreviewImg.src = src;
     if (puzzlePeekImg && peekOpen()) puzzlePeekImg.src = src;
     var cell = puzzleCell;
@@ -2507,6 +2522,7 @@
   if (puzzlePeekDim) puzzlePeekDim.addEventListener("click", closePuzzlePeek);
   choosePuzzle.addEventListener("click", function () { puzzlePicker.showModal(); });
   buildPuzzleOptions();
+  void puzzleArtwork.setAvatar(personalizedKid);
   new ResizeObserver(resizePuzzle).observe(puzzleField);
 
   window.addEventListener("resize", function () {
@@ -2515,6 +2531,7 @@
 
   paintKids();
   if (profile) {
+    if (pilot) window.SnapdlyThemes?.enterMenu();
     if (pilot) document.getElementById("choose-profile").href = "/?tablet=1";
     show(document.getElementById("choose-profile"));
     window.addEventListener("pageshow", function (event) {

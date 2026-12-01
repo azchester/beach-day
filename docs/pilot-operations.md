@@ -48,6 +48,8 @@ Approve core and optional photo consent separately using the operator CLI and sy
 
 ## Use local models on the approved inference host
 
+The [AWS deployment guide](../infra/aws/README.md) includes a private model host, image preparation and synthetic retention checks, plus off-host storage for the existing encrypted backup worker.
+
 Start Ollama on numeric loopback with cloud inference disabled. Install and review a local model tag before allowing inference traffic. Record its model digest, runtime version, available memory and license. Run with outbound network access denied once weights are present. [Ollama local settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) · [Generation API](https://docs.ollama.com/api/generate)
 
 ```sh
@@ -102,6 +104,20 @@ Start the inventory with the Capacitor core/native bridge, the Android and iOS d
 The default consent method is signed-form review. After the deployed data flows qualify for email-plus, set `SNAPDLY_CONSENT_METHOD=email-plus` and `SNAPDLY_EMAIL_PLUS_DELAY_HOURS` to the approved delay in hours. Consent stays pending until the mail provider accepts its delayed follow-up. Retries reuse the same delivery UUID. The consent record retains the authorized use, notice version, submission time, delivery UUID and confirmation time. Returning to signed-form mode holds pending email confirmations and lets the caregiver submit a signed form instead.
 
 Route provider bounces with their delivery UUID to the consent operator. After verifying the bounce, run `consent-bounce DELIVERY_UUID CASE_UUID` through the staff wrapper. The removal authority persists the restriction across restores. The portal marks only the affected permission as needing correction and accepts a new signed form. Verify the caregiver’s contact address and review the replacement form before restoring access.
+
+### Open the staff dashboard
+
+The dashboard supports exact household lookup and device sign-out (`support`), caregiver invitations (`invites`), signed-form review (`consent`) and privacy requests (`privacy`). Grant each named operator only their assigned roles in the existing root-owned operator policy. The staff process uses the same audited commands as the CLI. The family web server and tablet bundle do not publish dashboard assets.
+
+For a local synthetic household, use the same pilot configuration as the running app and start a private staff terminal:
+
+```sh
+node --env-file-if-exists=.env server/operator.js dashboard
+```
+
+For a configured pilot host, launch the restricted sudo wrapper below with the fixed `dashboard` subcommand from a named staff SSH terminal. Forward local port 8773 to the same loopback port on the host (for example `ssh -L 8773:127.0.0.1:8773 STAFF@HOST`). Open `http://127.0.0.1:8773/` and paste the one-time code printed to that terminal. Set `SNAPDLY_STAFF_PORT` in the service configuration for a concurrent operator, using the same local and remote forwarding port. The code expires in five minutes. The browser session ends on sign-out, after 15 minutes idle, after one hour, or when the staff process exits. Restart the process for a new code. Keep codes and downloaded case files out of logs and tickets.
+
+Use the opaque case UUID from the support system for an invitation, device action or consent decision. Look up the exact caregiver email to view verification, time zone and active devices. To sign out a lost tablet, verify the caregiver and select the matching device. For consent, download the specific pending form, review it and record the decision for that child and scope. For privacy requests, verify the requester and scope before exporting or fulfilling. Use the existing private delivery and case-confirmation process for the downloaded files.
 
 Use `server/operator.js consent-queue`, `export-form`, `approve`, `privacy-queue`, `export-data` and `fulfill` for the restricted consent and request workflows. Record verification, request scope, the receipt, the due date within the approved retention policy, resolution and caregiver confirmation. Assign named release, inference, mail and privacy owners before external rollout so every workflow has staffed coverage.
 
@@ -161,7 +177,7 @@ Before launch, approve the recovery point objective and alert thresholds. An hou
 
 ### Authenticate and audit staff operations
 
-Give each operator a named SSH identity with individual keys and role membership. Use a root-owned fixed-path sudo wrapper that changes to the deployed app directory, loads a root-controlled environment and executes the fixed Node binary and `server/operator.js`. Limit the wrapper to `invite`, `consent-queue`, `consent-bounce`, `export-form`, `approve`, `needs-correction`, `privacy-queue`, `export-data` and `fulfill`. Run it as the dedicated app service UID so SQLite and WAL ownership stay consistent. In sudoers use environment reset and disallow arbitrary environment changes, shells, alternate binaries, and unrelated commands for that identity. Keep sudo operator metadata logging. Exclude command input and output from session recording for this wrapper because they can contain invitation links and case exports.
+Give each operator a named SSH identity with individual keys and role membership. Use a root-owned fixed-path sudo wrapper that changes to the deployed app directory, loads a root-controlled environment and executes the fixed Node binary and `server/operator.js`. Limit the wrapper to `dashboard`, `invite`, `consent-queue`, `consent-bounce`, `export-form`, `approve`, `needs-correction`, `privacy-queue`, `export-data` and `fulfill`. Run it as the dedicated app service UID so SQLite and WAL ownership stay consistent. In sudoers use environment reset and disallow arbitrary environment changes, shells, alternate binaries, and unrelated commands for that identity. Keep sudo operator metadata logging. Exclude command input and output from session recording for this wrapper because they can contain invitation links and case exports.
 
 For example, install this wrapper as a root-owned executable with root-owned parent directories. Store the named operator environment separately from the app environment so it can include the removal write credential. Use restrictive file permissions and a sudoers entry that lets the named staff group run only this wrapper as `snapdly`.
 
@@ -169,6 +185,7 @@ For example, install this wrapper as a root-owned executable with root-owned par
 #!/bin/sh
 set -eu
 case "${1:-}" in
+  dashboard) [ "$#" -eq 1 ] || exit 64 ;;
   invite|consent-queue|consent-bounce|export-form|approve|needs-correction|privacy-queue|export-data|fulfill) ;;
   *) exit 64 ;;
 esac
@@ -176,7 +193,7 @@ cd /opt/snapdly/current
 exec /usr/bin/node --env-file=/etc/snapdly/operator.env /opt/snapdly/current/server/operator.js "$@"
 ```
 
-Point `SNAPDLY_OPERATOR_POLICY` to a root-owned policy file. Its `serviceUser` is the app service login and each `staff` key is a named OS user with their numeric `uid` and assigned `roles` array. Roles are `invites`, `consent` and `privacy`. The adapter matches both sudo-supplied identity fields against this policy. Run maintenance and backups under separate supervised commands. Verify real UID and role enforcement on the selected host with staff accounts representing each role.
+Point `SNAPDLY_OPERATOR_POLICY` to a root-owned policy file. Its `serviceUser` is the app service login and each `staff` key is a named OS user with their numeric `uid` and assigned `roles` array. Roles are `support`, `invites`, `consent` and `privacy`. The adapter matches both sudo-supplied identity fields against this policy. Run maintenance and backups under separate supervised commands. Verify real UID and role enforcement on the selected host with staff accounts representing each role.
 
 The following examples assume the wrapper is installed as `/usr/local/sbin/snapdly-operator`. Keep the invitation destination and URL in approved private channels and use a random case UUID for each decision. Use shell redirection as the named operator to put exports in an approved private location.
 
@@ -194,9 +211,9 @@ Keep `SNAPDLY_OPERATOR_AUDIT` in a separate restricted SQLite database outside a
 
 Current consent state governs use of each scope independently. Pending forms are held for review and expire after 30 days. Approval or correction clears the form from current storage. Photo withdrawal clears consent and avatar artifacts while preserving play and reports. Verified core withdrawal and child removal delete that child's live data, saved reports and queued report mail. Account deletion removes the entire household. Generic mail already handed off to the provider can arrive after removal. Its former report link loses access when replay applies. Delete transient case exports after fulfillment under the approved process. Older encrypted backups containing evidence expire under the backup lifecycle. Choose a retention period for the minimal audit decision evidence, case linkage and any legally required evidence before the pilot reopens. Existing pre-migration consent approvals have legacy notice and decision timing, with staff attribution unavailable.
 
-### Stage household identity before building an admin dashboard
+### Household identity and future access changes
 
 1. Introduce user identities with their own IDs, verified contact and credentials. Backfill one identity per existing caregiver and retain an internal mapping to perform an idempotent backfill and verify counts.
 2. Add household memberships with a unique user and household pair. Map the existing caregiver to the initial household owner. Migrate session identity in stages and verify each household read still requires an active membership. Design removal and ownership transfer before enabling additional caregivers.
 3. Model staff identities and staff role grants separately from household memberships. Carry the authenticated staff identity into audit records and require explicit scoped authorization for exports, approvals and fulfillment. Reconcile staff roles and service identities during rollout.
-4. Model household entitlements as a separate association with capability, status and effective dates. Seed current eligible pilot households with pilot access. Change entitlement evaluation independently of identity and consent. Review authorization and data migrations before any admin dashboard or billing implementation.
+4. Model household entitlements as a separate association with capability, status and effective dates. Seed current eligible pilot households with pilot access. Change entitlement evaluation independently of identity and consent. Review authorization and data migrations before exposing additional caregivers or paid entitlements.

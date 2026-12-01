@@ -25,7 +25,8 @@
       headers["User-Agent"] = navigator.userAgent;
     }
     const method = options.method || "GET";
-    const binary = method === "GET" && /^\/api\/(player\/avatar|avatars\/[^/]+\/(saved|preview))\//.test(url.pathname);
+    const binary = method === "GET" && (/^\/api\/(player\/avatar|avatars\/[^/]+\/(saved|preview))\//.test(url.pathname)
+      || /^\/api\/parent\/reports\/[a-f\d-]{36}\/pdf$/.test(url.pathname));
     if (options.body instanceof Blob) throw new Error("Use the caregiver website to upload photos.");
     const request = client.request({
       url: new URL(url.pathname + url.search, backend).href,

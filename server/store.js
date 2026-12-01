@@ -255,6 +255,10 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
     checkpoint() {
       if (db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get().busy) throw new Error("Stop app writers before checkpointing the migration.");
     },
+    activeDevice(householdId, deviceId, childId) {
+      const row = db.prepare("SELECT child_id FROM sessions WHERE household_id = ? AND device_id = ? AND expires_at > ?").get(householdId, deviceId, now());
+      return Boolean(row && (childId === undefined || row.child_id === childId));
+    },
     pilot, issueInvite, inviteAvailable, redeemInvite, householdByEmail,
     startSession, sessionFor, switchSession, endSession, children, child, childExists, addChild,
     renameChild, preferences, saveDifficulty, avatarVersion, avatarImage, saveAvatar, deleteAvatar,

@@ -1,5 +1,6 @@
 "use strict";
 
+const { sendReportPdf } = require("./report-pdf");
 const { isUuid } = require("./pilot-evidence");
 const { validDate, validZone } = require("./pilot-store");
 
@@ -11,7 +12,7 @@ function deviceMetadata(req, body) {
   return { kind, platform };
 }
 
-function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
+function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
   passwordHash, credentialPassword, emailAddress, reconcileRemovals, interpretBrief, recommendGame }) {
   const pilot = store.pilot;
   function reply(res, status, data) {
@@ -40,6 +41,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
         const activeChild = playable(session.child_id) ? session.child_id : null;
         const version = activeChild && pilot.consent(activeChild, "photo") === "confirmed" && store.avatarVersion(activeChild);
         return reply(res, 200, {
+          familyPicnic: activeChild && session.device_kind === "tablet" && familyPicnicOffer ? familyPicnicOffer(session) : null,
           deviceId: session.device_id, childId: activeChild, pilot: true, allowSoundFixtures: pilot.allowSoundFixtures,
           children: store.children(session.household_id).map(pilot.describeChild).map(({ id, nickname, icon, eligible }) => (
             { id, nickname: eligible ? nickname : "", icon, eligible }
@@ -52,6 +54,12 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       }
       if (path === "/api/parent/devices") return reply(res, 200, { devices: pilot.devices(session) });
       if (path === "/api/parent/privacy") return reply(res, 200, { requests: pilot.privacyRequests(session.household_id) });
+      const map = path.match(/^\/api\/parent\/curriculum\/([a-f\d-]{36})$/);
+      if (map) {
+        const curriculum = pilot.curriculum(session.household_id, map[1]);
+        if (!curriculum) throw new HttpError(404, "No curriculum map for this child.");
+        return reply(res, 200, curriculum);
+      }
       if (path === "/api/parent/reports") {
         if (childId && !isUuid(childId)) throw new HttpError(400, "Choose a valid child profile.");
         return reply(res, 200, { reports: pilot.reports(session.household_id, childId) });
@@ -67,10 +75,14 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
         if (!report) throw new HttpError(404, "No active report for this child.");
         return reply(res, 200, interpretBrief ? interpretBrief(report) : report);
       }
-      const saved = path.match(/^\/api\/parent\/reports\/([a-f\d-]{36})$/);
+      const saved = path.match(/^\/api\/parent\/reports\/([a-f\d-]{36})(\/pdf)?$/);
       if (saved) {
         const report = pilot.savedReport(session.household_id, saved[1], true);
         if (!report) throw new HttpError(404, "Report not found.");
+        if (saved[2]) {
+          if (sendReportPdf(res, report)) return true;
+          throw new HttpError(422, "Use Print report to save a PDF with the fonts on your device.");
+        }
         return reply(res, 200, report);
       }
       throw new HttpError(404, "Page not found.");

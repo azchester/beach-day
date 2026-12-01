@@ -26,6 +26,9 @@ function withBoardCounts(activity, evidence, description) {
 }
 
 function boardSummary(activity, evidence) {
+  if (activity === "picnic-set" && evidence.guidance === "family") {
+    return `During family co-play, the child placed ${evidence.accepted} of ${evidence.opportunities} items from their basket.`;
+  }
   if (activity === "path" && evidence.role) {
     if (evidence.checkOutcome === "passed") return "Reached the bucket on the harder route without a hint.";
     if (evidence.checkOutcome === "incomplete") return "Started the harder route and left before reaching the bucket.";

@@ -8,7 +8,7 @@ const { isUuid } = require("./pilot-evidence");
 const { operatorIdentity, openAudit } = require("./operator-audit");
 
 const staffRoles = new Map([
-  ["invite", "invites"],
+  ["invite", "invites"], ["household", "support"], ["sign-out-device", "support"],
   ["consent-queue", "consent"], ["export-form", "consent"], ["approve", "consent"], ["needs-correction", "consent"], ["consent-bounce", "consent"],
   ["privacy-queue", "privacy"], ["export-data", "privacy"], ["fulfill", "privacy"]
 ]);
@@ -19,7 +19,7 @@ async function operatorAction({ store, identity, audit, origin, output = process
   const pilot = store.pilot;
   const [subject, scope, reference] = args;
   const consentScope = role === "consent" && ["core", "photo"].includes(scope) ? scope : null;
-  const auditReference = role === "privacy" ? subject : role === "consent" && action !== "consent-bounce" ? reference : scope;
+  const auditReference = role === "support" ? args.at(-1) : role === "privacy" ? subject : role === "consent" && action !== "consent-bounce" ? reference : scope;
   const id = audit.begin({
     actor: identity.actor, action, scope: consentScope || (role === "invites" ? "household" : role),
     reference: isUuid(auditReference) ? auditReference : null
@@ -36,7 +36,21 @@ async function operatorAction({ store, identity, audit, origin, output = process
       const actualScope = pilot.privacyScope(subject);
       if (actualScope) audit.setScope(id, actualScope);
     }
-    if (action === "invite") {
+    if (role === "support") {
+      if (!isUuid(args.at(-1))) throw new Error("Provide an opaque support case UUID.");
+      if (action === "household") {
+        const household = store.householdByEmail(String(subject).trim().toLowerCase());
+        response = JSON.stringify(household ? { id: household.id, email: household.email,
+          ...pilot.account(household.id), devices: pilot.devices({ household_id: household.id })
+        } : null) + "\n";
+      } else {
+        if (!isUuid(subject) || !isUuid(scope) || !pilot.devices({ household_id: subject }).some(device => device.id === scope)) {
+          throw new Error("No active device matches this household.");
+        }
+        pilot.revokeDevice(subject, scope, false);
+        response = "Device signed out.\n";
+      }
+    } else if (action === "invite") {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(subject || "") || !isUuid(scope)) throw new Error("Provide a caregiver email and an opaque case UUID.");
       response = `${origin}/#invite=${store.issueInvite(subject)}\n`;
     } else if (action === "consent-bounce") {
@@ -81,10 +95,11 @@ async function operatorAction({ store, identity, audit, origin, output = process
 }
 
 function openOperator(config) {
-  const identity = operatorIdentity({
+  const resolveIdentity = () => operatorIdentity({
     synthetic: config.pilot.synthetic,
     policy: process.env.SNAPDLY_OPERATOR_POLICY
   });
+  const identity = resolveIdentity();
   const auditLocation = process.env.SNAPDLY_OPERATOR_AUDIT;
   if (!auditLocation && !config.pilot.synthetic) throw new Error("Set SNAPDLY_OPERATOR_AUDIT to the restricted audit database.");
   const auditPath = resolve(auditLocation || `${config.database}.audit`);
@@ -98,7 +113,14 @@ function openOperator(config) {
     throw error;
   }
   return {
-    run: (action, args, output) => operatorAction({ store, identity, audit, origin: config.origin, output }, action, args),
+    identity: () => {
+      const current = resolveIdentity();
+      if (current.actor !== identity.actor) throw new Error("Staff identity changed.");
+      return current;
+    },
+    run(action, args, output) {
+      return operatorAction({ store, identity: this.identity(), audit, origin: config.origin, output }, action, args);
+    },
     close() { audit.close(); store.close(); }
   };
 }
@@ -124,6 +146,11 @@ async function main() {
     } finally {
       store.close();
     }
+    return;
+  }
+  if (action === "dashboard") {
+    const { startDashboard } = require("./staff/dashboard");
+    await startDashboard(config, openOperator);
     return;
   }
   const operator = openOperator(config);

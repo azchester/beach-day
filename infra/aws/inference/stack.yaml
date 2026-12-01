@@ -1,0 +1,97 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private CPU inference host for the Snapdly pilot. Deploy a prepared, reviewed image in an existing VPC.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PrivateSubnetId:
+    Type: AWS::EC2::Subnet::Id
+  ApplicationSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  ModelImageId:
+    Type: AWS::EC2::Image::Id
+    Description: Owned Amazon Linux 2023 x86_64 AMI prepared with the pinned Ollama release and reviewed model.
+  ForwardingPublicKey:
+    Type: String
+    AllowedPattern: '^ssh-ed25519 [A-Za-z0-9+/]{68}$'
+    Description: Dedicated public SSH key from the application host, without a comment.
+  InstanceType:
+    Type: String
+    Default: m7i.large
+    AllowedValues: [m7i.large, m7i.xlarge, m7i.2xlarge]
+Resources:
+  ModelGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: Allow the application host to forward the private Ollama loopback socket.
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          SourceSecurityGroupId: !Ref ApplicationSecurityGroupId
+      # An explicit rule prevents EC2 installing the default allow-all egress rule.
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 11434
+          ToPort: 11434
+          CidrIp: 127.0.0.1/32
+  ModelLaunch:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref ModelImageId
+        InstanceType: !Ref InstanceType
+        MetadataOptions:
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1
+        HibernationOptions:
+          Configured: false
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: false
+            SubnetId: !Ref PrivateSubnetId
+            Groups: [!Ref ModelGroup]
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            test -f /etc/snapdly/model.tag
+            test -x /opt/snapdly/ollama/bin/ollama
+            useradd -m -s /bin/bash model-forward
+            install -d -m 0700 -o model-forward -g model-forward /home/model-forward/.ssh
+            echo 'restrict,port-forwarding,permitopen="127.0.0.1:11434",command="/usr/sbin/nologin" ${ForwardingPublicKey}' > /home/model-forward/.ssh/authorized_keys
+            chown model-forward:model-forward /home/model-forward/.ssh/authorized_keys
+            chmod 0600 /home/model-forward/.ssh/authorized_keys
+            cat >/etc/ssh/sshd_config.d/00-snapdly.conf <<'CONFIG'
+            AllowUsers model-forward
+            PasswordAuthentication no
+            AllowTcpForwarding local
+            AllowStreamLocalForwarding no
+            PermitOpen 127.0.0.1:11434
+            PermitTunnel no
+            CONFIG
+            sshd -t
+            systemctl reload sshd
+            ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 > /dev/console
+            install -m 0444 /dev/null /etc/snapdly/model-ready
+            systemctl enable --now snapdly-model.service
+  ModelHost:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ModelLaunch
+        Version: !GetAtt ModelLaunch.LatestVersionNumber
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-model'
+Outputs:
+  PrivateAddress:
+    Value: !GetAtt ModelHost.PrivateIp
+  InstanceId:
+    Value: !Ref ModelHost

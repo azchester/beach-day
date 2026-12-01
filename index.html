@@ -9,7 +9,9 @@
     <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
     <meta name="theme-color" content="#ffd23f">
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="themes.css" />
     <link rel="stylesheet" href="picnic.css" />
+    <link rel="stylesheet" href="family-picnic.css" />
     <link rel="stylesheet" href="sound-hunt.css" />
   </head>
   <body>
@@ -18,6 +20,7 @@
         <span class="sound-mark" aria-hidden="true"><span class="speaker-box"></span><span class="speaker-cone"></span><span class="sound-waves"></span><span class="sound-slash"></span></span>
       </button>
       <section id="menu-screen" class="screen title-screen menu-screen">
+        <button type="button" id="menu-themes" class="theme-menu-link" data-choose-theme hidden>◈ Themes</button>
         <a id="choose-profile" class="back-btn menu-profiles hidden" href="/" hidden>
           <span class="btn-icon" aria-hidden="true"><img src="assets/icon-beach-hut.png" alt="" /></span>
           Profiles
@@ -25,6 +28,7 @@
         <img class="sun" src="assets/sun.png" alt="" aria-hidden="true" />
         <h1>snapdly</h1>
         <p class="tag">Which game shall we play?</p>
+        <button id="family-picnic-open" type="button" hidden>Join family picnic</button>
         <p id="pilot-status" role="status" hidden></p>
         <div class="menu-kid is-hero" data-kid aria-hidden="true"></div>
         <div class="exhibits" role="listbox" aria-label="games" id="exhibits">
@@ -351,6 +355,7 @@
     <script src="crab-pilot.js"></script>
     <script src="tidy-pilot.js"></script>
     <script src="puzzle.js"></script>
+    <script src="puzzle-art.js"></script>
     <script src="puzzle-layout.js"></script>
     <script src="menu.js"></script>
     <script src="paint-layouts.js"></script>
@@ -361,12 +366,15 @@
     <script src="sound.js"></script>
     <script src="pilot.js"></script>
     <script src="picnic.js"></script>
+    <dialog id="family-picnic-play" class="coop-surface" aria-label="Family picnic"></dialog>
     <script src="picnic-ui.js"></script>
+    <script src="family-picnic.js"></script>
     <script src="sound-hunt-approvals.js"></script>
     <script src="sound-hunt-content.js"></script>
     <script src="sound-hunt.js"></script>
     <script src="sound-hunt-ui.js"></script>
     <script type="application/json" id="player-settings">null</script>
+    <script src="themes.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

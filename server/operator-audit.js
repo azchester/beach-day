@@ -5,7 +5,7 @@ const { readFileSync, statSync } = require("node:fs");
 const { userInfo } = require("node:os");
 const { DatabaseSync } = require("node:sqlite");
 
-const allRoles = ["invites", "consent", "privacy"];
+const allRoles = ["invites", "consent", "privacy", "support"];
 
 function operatorIdentity({ synthetic, policy }, env = process.env, user = userInfo()) {
   if (synthetic) return { actor: `synthetic:${user.username}`, roles: allRoles };

@@ -50,6 +50,7 @@ For the deeper activity checks, run these against fresh households. The optional
 npm run test:browser:paint -- "$PAINT_FIXTURE" "$SNAPDLY_DEMO_DIR/paint"
 SNAPDLY_TEST_BROWSER=webkit npm run test:browser:paint -- "$WEBKIT_FIXTURE" "$SNAPDLY_DEMO_DIR/paint-webkit"
 npm run test:browser:crayon -- "$CRAYON_FIXTURE" "$SNAPDLY_DEMO_DIR/crayon"
+npm run test:browser:curriculum -- "$CURRICULUM_FIXTURE"
 node test/browser-activity-runs.cjs "$PICNIC_FIXTURE" "$SNAPDLY_DEMO_DIR/picnic" picnic
 node test/browser-activity-runs.cjs "$SOUND_FIXTURE" "$SNAPDLY_DEMO_DIR/sound" sound
 node test/browser-activity-runs.cjs "$BOARDS_FIXTURE" "$SNAPDLY_DEMO_DIR/boards" boards
@@ -160,6 +161,12 @@ The tablet sends ordinary sync batches of up to 512 KiB. A larger individual boa
 3. Reconnect. Within 60 seconds of backend acceptance, Sunny’s brief shows the original play date, the correction and the hint. Open the new saved report in the archive or use the link in the local preview inbox.
 4. Disconnect and reconnect once more, then reload the caregiver archive and preview inbox. The same report and one email remain. To replay an actual lost acknowledgement with the exact original attempt, use the browser acceptance command above. It interrupts the first response after server acceptance and verifies the retried upload.
 
+In **Reports → Saved reports**, open a weekly or activity-completion report to download a PDF or print the archived version. The web view and both PDF paths use the same saved evidence, dates and caregiver suggestions. Device printing supports names in scripts outside the downloadable PDF’s embedded fonts. To check both reports on desktop and mobile web with Chromium and Poppler’s `pdftotext` installed, run:
+
+```sh
+SNAPDLY_CHECK_REPORT_BROWSER=1 node --test --test-name-pattern='Archived weekly and activity templates' test/pilot-backend.test.js
+```
+
 ## Acceptance matrix
 
 **Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise touch input and separate sessions. Run `npm test` for the current unit and API results.
@@ -183,3 +190,11 @@ The tablet sends ordinary sync batches of up to 512 KiB. A larger individual boa
 | Local inference, avatars and mail | Passed, synthetic integration | The authenticated services ran a real local text model and an image-model benchmark using fictional art. The [operations suite](../test/pilot-operations.test.js) checks payload validation, draft expiry, failed replacement and restart-safe delivery. Approved avatar weights, production host and provider, consent eligibility and store checks remain release gates. |
 
 Use the [store listing drafts and reviewer walkthrough](store-review.md) to prepare a signed candidate for review. Use only synthetic families until all release gates are verified and invitations are authorized.
+
+## Optional post-pilot family picnic
+
+Set `SNAPDLY_FAMILY_PICNIC=1` on a pilot server to enable caregiver-created co-play invitations. The feature defaults to off. Under **Children**, the verified caregiver selects **Family picnic** for an eligible child and creates a link for one trusted family member. The child opens **Join family picnic** in Games. The invited person joins from a second device using the link. Both players set the same table together. The child contributes the plate and cup and the guest contributes the fork and napkin.
+
+The guest receives temporary access to the room’s table state. Invitations can be redeemed once and the room expires 30 minutes after creation. Either player can end it. The caregiver can revoke it from Children, and creating a replacement closes the preceding room. Consent withdrawal, loss of the caregiver’s issuing device session or loss of the selected tablet’s session ends access. Room state stays in server memory and restarting the server closes existing rooms. Co-play needs a live connection. Only the child’s own placements are recorded as Picnic practice, separate from solo progression and completion reports.
+
+For a local acceptance run, start a fresh loopback synthetic pilot with the feature enabled, create a synthetic household, and run `node test/browser-family-picnic.cjs /path/to/household.json`. The browser test uses separate caregiver, child and guest sessions and checks report attribution and revocation. Invite expiry and sibling isolation are covered in the API unit suite.

@@ -12,7 +12,7 @@ const skill = {
 };
 
 function comparison(row) {
-  if (row.outcome !== "completed") return null;
+  if (row.outcome !== "completed" || row.contentId === "family-picnic") return null;
   const { activity, contentId, contentVersion, evidence: e } = row;
   let challenge;
   let measure = "first-try unassisted matches";

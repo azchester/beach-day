@@ -4,6 +4,7 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { openRemovalLedger, remoteRemovalLedger, validateSnapshot } = require("./removal-ledger");
 const { migratePilot } = require("./pilot-migration");
 const { seal, unseal } = require("./account-mail");
+const { curriculumMap } = require("./curriculum-map");
 const { ACTIVITY, DAY, isUuid, integer, validatedAttempt } = require("./pilot-evidence");
 const { boardRuns, activityCompletions, gameProgress, paintCredit, puzzleCredit } = require("./pilot-progress");
 
@@ -542,6 +543,15 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     }));
   }
 
+  function curriculum(householdId, childId) {
+    if (!sql("SELECT 1 FROM children WHERE id = ? AND household_id = ?").get(childId, householdId)
+      || consent(childId, "core") !== "confirmed") return null;
+    const reports = sql("SELECT activity FROM pilot_reports WHERE household_id = ? AND child_id = ? AND kind = 'activity'")
+      .all(householdId, childId);
+    noteAccess(childId, now());
+    return curriculumMap(childId, reads(childId), reports);
+  }
+
   function preferenceValue(activity, field, value) {
     if (field === "round" && (/^(?:sound|picnic)-/.test(activity))) return integer(value, 1, activity === "picnic-serve" ? 4 : 6) ? value : null;
     if (activity !== "path" || field !== "readiness" || !value || typeof value !== "object") return null;
@@ -1034,7 +1044,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     account, registerHousehold, bindInvite, inviteMatches, setZone, issueAccountLink, consumeAccountLink,
     device, touch, selectChild, devices, revokeDevice,
     consent, describeChild, submitConsent, submitEmailConsent, restrictBouncedConsent, approveConsent, pendingConsents, pendingConsentForm,
-    progress, sync, live, reports, savedReport, closeWeeks,
+    progress, sync, live, reports, savedReport, closeWeeks, curriculum,
     claimDelivery, deliveryIds, deliveryForSend, finishDelivery, discardLegacyDelivery, unreconciledDeliveries,
     createPrivacy, privacyRequests, pendingPrivacy, privacyExport, privacyScope, fulfillPrivacy, reconcile, prepareRestore, recoveryRequired, expire,
     onRemovals: observer => { removalObserver = observer; },

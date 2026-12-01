@@ -1,4 +1,6 @@
 "use strict";
+
+const { enterTabletTheme } = require("./tablet-theme.cjs");
 const { mkdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const assert = require("node:assert/strict");
@@ -23,6 +25,7 @@ async function main() {
     await tablet.getByLabel("Password", { exact: true }).fill(password);
     await tablet.getByRole("button", { name: "Sign in", exact: true }).click();
     await tablet.getByRole("button", { name: "Play with default as " + children[0].nickname, exact: true }).click();
+    await enterTabletTheme(tablet);
     await tablet.waitForURL("**/games");
     const game = id => tablet.locator(`[data-game="${id}"]`).tap();
     const snap = name => tablet.screenshot({ path: join(evidenceDir, `${name}.png`) });

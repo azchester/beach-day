@@ -1,0 +1,22 @@
+[Unit]
+Description=Expire and create encrypted Snapdly household backups
+RequiresMountsFor=/srv/snapdly-backups
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=snapdly
+Group=snapdly
+WorkingDirectory=/opt/snapdly/app
+EnvironmentFile=/etc/snapdly/pilot.env
+EnvironmentFile=/etc/snapdly/backup.env
+Environment=SNAPDLY_BACKUP_DIR=/srv/snapdly-backups
+ExecStartPre=/usr/bin/mountpoint -q /srv/snapdly-backups
+ExecStart=/usr/bin/node server/pilot-backup.js prune
+ExecStart=/usr/bin/node server/pilot-backup.js create
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+LimitCORE=0

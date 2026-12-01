@@ -17,6 +17,7 @@ const { localBriefInterpreter, localGameRecommender } = require("../server/pilot
 const { createDeliveryWorker, previewProvider } = require("../server/pilot-mail");
 const { localDate, weekStart } = require("../server/pilot-store");
 const { openStore } = require("../server/store");
+const { curriculumMap } = require("../server/curriculum-map");
 const { openRemovalLedger } = require("../server/removal-ledger");
 const { createRemovalService } = require("../services/removal-ledger");
 
@@ -83,8 +84,10 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, r
           body: binary ? data : data ? JSON.stringify(data) : undefined
         });
         if (response.headers.has("set-cookie")) cookie = response.headers.get("set-cookie").split(";")[0];
-        const result = response.headers.get("content-type")?.includes("json") ? await response.json() : await response.text();
-        return { status: response.status, result };
+        const type = response.headers.get("content-type");
+        const result = type === "application/pdf" ? Buffer.from(await response.arrayBuffer()) :
+          type?.includes("json") ? await response.json() : await response.text();
+        return { status: response.status, result, headers: response.headers };
       }
     };
   }
@@ -126,7 +129,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, r
     }
     return { caregiver, profiles, tablet, householdId: store.householdByEmail(email).id };
   }
-  return { dir, file, options, store, worker, family, inbox, client, witnessPath };
+  return { dir, file, baseUrl: `http://127.0.0.1:${server.address().port}`, options, store, worker, family, inbox, client, witnessPath };
 }
 
 test("Email-plus confirms only an accepted, delayed, child-scoped follow-up and restricts a late bounce", async t => {
@@ -267,6 +270,40 @@ test("Paint keeps original child, date, observations, saved report and mail afte
   assert.equal((await player.request("/api/player/state")).status, 401);
   assert.equal((await player.request("/api/player/sync", { attempts: [paint(quinn.id, terminal)] })).status, 401);
   assert.equal((await caregiver.request(`/api/parent/live/${quinn.id}`)).result.activities[0].visits, 1);
+});
+
+test("Curriculum map reflects accepted late play once for the selected child and keeps unapproved and sibling profiles isolated", async t => {
+  const { family } = await fixture(t);
+  const { caregiver, profiles: [child, sibling], tablet } = await family("curriculum-map@example.test");
+  const { caregiver: other } = await family("other-map@example.test", []);
+  const player = await tablet(child);
+  const map = id => caregiver.request("/api/parent/curriculum/" + id);
+  const paintNode = payload => payload.result.areas.flatMap(area => area.activities).find(node => node.id === "paint");
+  assert.equal((await other.request("/api/parent/curriculum/" + child.id)).status, 404);
+  assert.equal((await player.request("/api/parent/curriculum/" + child.id)).status, 403);
+  const { result: pending } = await caregiver.request("/api/children", { icon: "sun", nickname: "", ageConfirmed: true });
+  assert.equal((await map(pending.id)).status, 404);
+  const before = await map(child.id);
+  assert.equal(before.result.areas.length, 5);
+  assert.equal(paintNode(before).status, "available");
+  const older = paint(child.id, terminal - 3 * DAY);
+  for (let n = 0; n < 2; n++) await player.request("/api/player/sync", { attempts: [older] });
+  const synced = paintNode(await map(child.id));
+  assert.equal(synced.status, "completed");
+  assert.equal(synced.lastPlayed, localDate(older.endedAt, "America/New_York"));
+  assert.equal(synced.attempts, 1);
+  assert.equal(synced.completions, 1);
+  assert.equal(paintNode(await map(sibling.id)).status, "available");
+});
+
+test("Only explicitly approved future lessons appear on the map and cannot become a suggested playable activity", () => {
+  const planned = { area: "sensorial", title: "Future fixture", skill: "Future skill", objective: "A synthetic objective." };
+  const map = curriculumMap(uid(), [], [], [{ ...planned, id: "draft" }, { ...planned, id: "approved", approved: true }]);
+  const nodes = map.areas.flatMap(area => area.activities);
+  assert.equal(map.plannedCount, 1);
+  assert(!nodes.some(node => node.id === "draft"));
+  assert.equal(nodes.find(node => node.id === "approved").status, "planned");
+  assert.equal(nodes.find(node => node.id === map.suggested).status, "available");
 });
 
 test("Paint awards each threshold once, including with concurrent finishes and date-filtered reports", async t => {
@@ -512,6 +549,40 @@ test("Crayon attributes foreground time across midnight without repeating the vi
   ] } };
   invalid.runId = invalid.id;
   assert.deepEqual((await player.request("/api/player/sync", { attempts: [invalid] })).result.rejected, [invalid.id]);
+});
+
+test("Archived weekly and activity templates export the authorized frozen report", async t => {
+  let time = terminal;
+  const { baseUrl, family, store, dir, client } = await fixture(t, { now: () => time });
+  const { caregiver, profiles: [first, sibling], tablet, householdId } = await family("pdf@example.test", ["Renée", "Other sibling"]);
+  const other = await family("separate-pdf@example.test", []);
+  const player = await tablet(first);
+  await player.request("/api/player/sync", { attempts: [paint(first.id, time, { mismatch: true })] });
+  time += 10 * 60_000;
+  assert.equal(store.pilot.closeWeeks(origin), 2);
+  const reports = store.pilot.reports(householdId, first.id);
+  assert.deepEqual(reports.map(report => report.kind).sort(), ["activity", "weekly"]);
+  const emptyWeek = store.pilot.reports(householdId, sibling.id)[0];
+  for (const report of [...reports, emptyWeek]) {
+    const path = "/api/parent/reports/" + report.id + "/pdf";
+    assert.equal((await client().request(path)).status, 401);
+    assert.equal((await player.request(path)).status, 403);
+    assert.equal((await other.caregiver.request(path)).status, 404);
+    const downloaded = await caregiver.request(path);
+    assert.equal(downloaded.status, 200);
+    assert.equal(downloaded.headers.get("cache-control"), "private, no-store");
+    assert.match(downloaded.headers.get("content-disposition"), /^attachment; filename="snapdly-[a-z]+-[\d-]+\.pdf"$/);
+    assert.equal(downloaded.result.subarray(0, 5).toString(), "%PDF-");
+    assert.deepEqual((await caregiver.request(path)).result, downloaded.result);
+  }
+  // Later play and a profile rename cannot change the saved document.
+  const original = await caregiver.request("/api/parent/reports/" + reports[0].id + "/pdf");
+  await player.request("/api/player/sync", { attempts: [paint(first.id, time)] });
+  await caregiver.request("/api/parent/child", { childId: first.id, nickname: "Changed since publication" });
+  assert.deepEqual((await caregiver.request("/api/parent/reports/" + reports[0].id + "/pdf")).result, original.result);
+  if (process.env.SNAPDLY_CHECK_REPORT_BROWSER === "1") {
+    await require("./browser-report-templates.cjs")({ baseUrl, dir, cookie: caregiver.rawCookie(), reports, emptyWeek });
+  }
 });
 
 test("Weekly snapshot stays fixed after late Sunday upload, clock validation and zone correction", async t => {

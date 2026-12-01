@@ -167,7 +167,7 @@ function picnicBoardDetails(raw, events) {
     firstAssisted: placed.filter(event => event.response === 1 && event.assisted).length,
     corrections: placed.filter(event => event.corrected).length,
     cancellations: placements.filter(event => event.outcome === "canceled").length,
-    independentItems: [...new Set(placed.filter(event => event.response === 1 && !event.assisted).map(event => event.itemId))],
+    independentItems: raw.guidance === "family" ? [] : [...new Set(placed.filter(event => event.response === 1 && !event.assisted).map(event => event.itemId))],
     ...(arrivalStart ? { arrivalStartedBeforeHint: !events.slice(0, events.indexOf(arrivalStart)).some(event =>
       event.action === "hint" && event.outcome === "shown" && event.seatId === arrival.id) } : {})
   };

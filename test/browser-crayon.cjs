@@ -1,5 +1,7 @@
 "use strict";
 
+const { enterTabletTheme } = require("./tablet-theme.cjs");
+
 const assert = require("node:assert/strict");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
@@ -52,6 +54,7 @@ async function main() {
     assert.equal((await reports()).length, 0);
     await login(page, "/?tablet=1");
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
+    await enterTabletTheme(page);
     await page.getByRole("option", { name: /Crayon/ }).tap();
     // A gallery-only checkpoint can reach the caregiver while the visit is still open.
     await eventually(async () => {

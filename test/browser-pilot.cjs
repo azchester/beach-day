@@ -1,5 +1,7 @@
 "use strict";
 
+const { enterTabletTheme } = require("./tablet-theme.cjs");
+
 const assert = require("node:assert/strict");
 const { mkdir, readFile, readdir, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
@@ -72,6 +74,7 @@ async function main() {
   }
   async function playAs(child, labeled = "Play with default as ") {
     await tablet.getByRole("button", { name: labeled + child.nickname, exact: true }).click();
+    await enterTabletTheme(tablet);
     await tablet.waitForURL("**/games");
   }
   async function openPaint() {
@@ -230,6 +233,7 @@ async function main() {
     await tabletContext.setOffline(false);
     await tablet.getByRole("link", { name: "Profiles", exact: true }).tap();
     await tablet.getByRole("button", { name: "Play as " + shelly.nickname, exact: true }).click();
+    await enterTabletTheme(tablet);
     await tablet.waitForURL("**/games");
     await eventually(() => heldUploads > 0);
     await tabletContext.unroute("**/api/player/sync");

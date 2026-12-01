@@ -1,5 +1,7 @@
 "use strict";
 
+const { enterTabletTheme } = require("./tablet-theme.cjs");
+
 const assert = require("node:assert/strict");
 const { mkdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -42,6 +44,7 @@ async function signIn(browser, fixture, child, errors) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   if (child) {
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
+    await enterTabletTheme(page);
     await page.waitForURL("**/games");
   } else await page.getByRole("heading", { name: "Parent portal", exact: true }).waitFor();
   return { page, context };
@@ -785,4 +788,5 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { assemblePuzzle };

@@ -6,16 +6,23 @@
     <title>snapdly · Parent portal</title>
     <link rel="icon" type="image/png" href="/assets/favicon-32.png" />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/brand.css" />
+    <link rel="stylesheet" href="/themes.css" />
     <link rel="stylesheet" href="/family.css" />
+    <link rel="stylesheet" href="/report.css" />
   </head>
   <body class="family">
     <main class="family-main">
-      <h1>snapdly</h1>
+      <header class="family-masthead">
+        <h1><span class="brand"><span class="brand-mark" aria-hidden="true"></span>snapdly</span></h1>
+        <a class="discover-link" href="/discover">Explore snapdly <span aria-hidden="true">↗</span></a>
+      </header>
       <p id="family-status" class="family-status" role="status" hidden></p>
       <button id="retry-entry" type="button" class="btn family-secondary" hidden>Try again</button>
 
       <section id="account-panel" class="family-panel" aria-labelledby="account-title" hidden>
         <h2 id="account-title">Caregiver sign-in</h2>
+        <p id="account-intro" class="entry-intro">Sign in to manage your household and help your child get ready to play.</p>
         <p id="report-sign-in-note" class="family-note" hidden>Sign in with your caregiver account to open the saved report.</p>
         <form id="account-form" method="post" class="family-form">
           <label for="account-email">Email address</label>
@@ -27,6 +34,7 @@
           <button id="existing-account" type="button" class="family-link" hidden>Already have an account? Sign in</button>
         </form>
         <button id="open-recovery" type="button" class="family-link" hidden>Forgot your password?</button>
+        <a id="join-sign-in" href="/" class="family-link" hidden>Already have an account? Sign in</a>
         <details id="tablet-invitation" hidden>
           <summary>Use an invitation</summary>
           <form id="tablet-invite-form" class="family-form" method="post">
@@ -60,6 +68,7 @@
 
       <section id="picker-panel" class="family-panel" aria-labelledby="picker-title" hidden>
         <h2 id="picker-title">Who's playing?</h2>
+        <button type="button" class="family-theme" data-choose-theme><img src="/assets/puzzles/02-sandcastle.jpg" alt="">Beach Day · Choose theme</button>
         <div id="profile-picker" class="profile-grid"></div>
         <p id="empty-picker" class="family-note" hidden>Open the caregiver profile to add a player.</p>
         <button id="open-caregiver" type="button" class="btn family-secondary">Caregiver profile</button>
@@ -83,6 +92,7 @@
         </div>
         <nav id="portal-nav" class="portal-nav" aria-label="Parent portal" hidden>
           <button type="button" data-view="reports">Reports</button>
+          <button type="button" data-view="curriculum">Curriculum map</button>
           <button type="button" data-view="children">Children</button>
           <button type="button" data-view="devices">Devices</button>
           <button type="button" data-view="account">Account</button>
@@ -110,17 +120,48 @@
           </div>
           <section id="saved-report" aria-labelledby="saved-report-title" hidden>
             <a href="/" class="family-link" id="report-back">Back to reports</a>
-            <h3 id="saved-report-title" tabindex="-1">Saved report</h3>
-            <p id="saved-report-meta" class="family-note"></p>
             <p id="saved-report-status" class="family-status" role="status" hidden></p>
-            <div id="saved-evidence" class="report-evidence"></div>
+            <div id="saved-report-actions" class="report-actions" hidden>
+              <a id="download-report" class="family-link" download>Download PDF</a>
+              <button id="print-report" class="family-link" type="button">Print report</button>
+            </div>
+            <article id="saved-report-document" class="report-document" aria-labelledby="saved-report-title" hidden>
+              <header class="report-cover">
+                <span class="report-brand">snapdly · Beach Day</span>
+                <h3 id="saved-report-title" tabindex="-1">Saved report</h3>
+                <p id="saved-report-meta"></p>
+              </header>
+              <div id="saved-evidence" class="report-evidence"></div>
+            </article>
             <button id="archive-privacy" class="family-link" type="button" hidden>Privacy requests for this child</button>
           </section>
+        </section>
+
+        <section id="portal-curriculum" class="portal-view" aria-labelledby="curriculum-title" hidden>
+          <div class="curriculum-heading"><h3 id="curriculum-title">Curriculum map</h3>
+            <label for="curriculum-child">Child <select id="curriculum-child"></select></label>
+          </div>
+          <p id="curriculum-status" class="family-note" role="status"></p>
+          <div id="curriculum-content" hidden>
+            <div id="curriculum-suggestion" class="curriculum-suggestion"></div>
+            <div class="curriculum-layout">
+              <nav id="curriculum-areas" aria-label="Curriculum areas"></nav>
+              <section aria-labelledby="curriculum-area-title">
+                <h4 id="curriculum-area-title"></h4>
+                <ul id="curriculum-lessons" class="curriculum-lessons"></ul>
+              </section>
+            </div>
+            <details class="curriculum-future">
+              <summary>Upcoming content</summary>
+              <p id="curriculum-future-note"></p>
+            </details>
+          </div>
         </section>
 
         <section id="portal-children" class="portal-view" aria-labelledby="children-title">
           <h3 id="children-title" hidden>Children and setup</h3>
           <div id="setup-notice" hidden>
+            <button type="button" class="family-theme" id="caregiver-theme" data-choose-theme hidden><img src="/assets/puzzles/02-sandcastle.jpg" alt="">Beach Day · Choose theme</button>
             <p id="setup-next"></p>
             <a class="family-link" href="/privacy">Privacy notice and consent</a>
             <button id="verify-resend" type="button" class="family-link" hidden>Resend verification email</button>
@@ -244,6 +285,16 @@
         </form>
       </dialog>
 
+      <dialog id="family-picnic-manage" class="family-panel avatar-dialog" aria-labelledby="family-picnic-title">
+        <h2 id="family-picnic-title">Family picnic</h2>
+        <p id="family-picnic-info" role="status"></p>
+        <input id="family-picnic-link" aria-label="Family picnic invitation link" readonly hidden>
+        <div class="family-actions">
+          <button type="button" class="btn" id="family-picnic-invite">Create invitation</button>
+          <button type="button" class="btn family-secondary" id="family-picnic-end">End picnic and revoke link</button>
+          <form method="dialog"><button class="family-link">Close</button></form>
+        </div>
+      </dialog>
       <dialog id="portal-confirm" class="family-panel avatar-dialog" aria-labelledby="portal-confirm-title">
         <form id="portal-confirm-form" class="family-form">
           <h2 id="portal-confirm-title" tabindex="-1"></h2>
@@ -307,9 +358,12 @@
         <a href="/account-deletion">Account deletion</a>
       </footer>
     </main>
+    <script src="/report-template.js"></script>
+    <script src="/curriculum-ui.js"></script>
     <script src="/portal.js"></script>
     <script src="/pilot.js"></script>
     <script src="/crayon-downloads.js"></script>
+    <script src="/themes.js"></script>
     <script src="/family.js"></script>
   </body>
 </html>

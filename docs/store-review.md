@@ -35,3 +35,25 @@ The [synthetic household instructions](pilot-build.md#run-a-synthetic-household)
 6. Use the disposable household to exercise deletion. From the tablet menu choose **Profiles**, then **Caregiver profile**, unlock it, and select **Request account deletion**. On the website, open **Account**, choose **Household account** and **Request removal**, and select **Review request**. The confirmation names the scope. Submitting starts a request for operator verification.
 
 For store screenshots, use the candidate on each supported tablet platform with fictional profiles. Capture the game menu, a child playing Beach Picnic or Sound Hunt, and a Paint or Crayon page. Provide the web learning brief separately in the review notes so reviewers know where to find the caregiver view.
+
+## snapdly visual identity
+
+Use the lowercase **snapdly** wordmark in Fredoka with the rounded plum, lilac and yellow mark. The neutral identity belongs to the public website, sign-in, caregiver portal and theme selection. Beach Day supplies its own character, illustrations, colors and sounds inside play. The shared [brand stylesheet](../brand.css) defines the palette and wordmark.
+
+| Role | Value | Use |
+| --- | --- | --- |
+| Ink | `#292443` | Main text and high-contrast controls |
+| Plum | `#5e3cab` | Primary caregiver actions and emphasis |
+| Paper | `#fcf9f1` | Neutral app and site surfaces |
+| Lilac | `#ece6fa` | Activity-tour and selection surfaces |
+| Sun | `#ffd161` | Mark detail and illustration accents |
+
+Use Fredoka for brand headings and Nunito for body text, forms and instructions. The caregiver report templates have their own reading and print styles. Keep text readable over solid surfaces.
+
+| Surface | Voice and example |
+| --- | --- |
+| Tablet app | Use short, concrete choices that a caregiver can read aloud. Pair the child’s choice with recognizable artwork. Use “Choose a theme” and “Beach Day.” |
+| Caregiver portal | Describe an observed action and give a clear next step. Use “Choose a child” and “Open the verification link sent to your caregiver email.” |
+| Public site | Describe what children can actually try in warm, everyday language. Use “Set a place for a guest” and “Explore the games.” |
+
+The public tour at `/discover` uses captures from an invited synthetic household playing the seven activities. Caregivers with an invitation can paste its link at `/join`. Existing caregivers sign in at `/`, and the browser tablet entry is `/?tablet=1`. Keep public screenshots free of caregiver details, profile identifiers and reports.
