@@ -1,0 +1,86 @@
+name: Development checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web and caregiver pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Test the tablet and caregiver portal together
+        env:
+          SNAPDLY_PILOT: '1'
+          SNAPDLY_SYNTHETIC: '1'
+          HOST: 127.0.0.1
+          PORT: '8767'
+          BEACH_DAY_ORIGIN: http://127.0.0.1:8767
+        run: |
+          fixture_dir="$(mktemp -d)"
+          export BEACH_DAY_DB="$fixture_dir/households.sqlite"
+          export MAIL_PREVIEW_DIR="$fixture_dir/mail"
+          npm run pilot:migrate
+          node server/index.js &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$BEACH_DAY_ORIGIN/api/session" >/dev/null
+          npm run pilot:synthetic -- "$fixture_dir/household.json"
+          npm run test:browser -- "$fixture_dir/household.json" "$fixture_dir/evidence"
+
+  android:
+    name: Android debug build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm run tablet:sync -- android
+      - run: ./gradlew :app:assembleDebug
+        working-directory: android
+
+  ipad:
+    name: iPad simulator build
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run tablet:sync -- ios
+      - run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" CODE_SIGNING_ALLOWED=NO build

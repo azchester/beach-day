@@ -13,7 +13,7 @@ const hashToken = token => createHash("sha256").update(token).digest("hex");
 const newToken = () => randomBytes(32).toString("base64url");
 const validToken = token => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
 
-function openStore(filename, now = Date.now) {
+function openStore(filename, now = Date.now, pilotOptions = null) {
   if (filename !== ":memory:") mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(filename);
   db.exec(`
@@ -78,14 +78,23 @@ function openStore(filename, now = Date.now) {
     }
   }
 
-  function issueInvite() {
+  const pilot = pilotOptions && require("./pilot-store").openPilot({
+    db, transaction, now,
+    ledgerPath: pilotOptions.ledgerPath || (filename === ":memory:" ? filename : `${filename}.removals`),
+    synthetic: pilotOptions.synthetic
+  });
+
+  function issueInvite(email) {
     const token = newToken();
-    db.prepare("INSERT INTO invites VALUES (?, ?, NULL)").run(hashToken(token), now() + INVITE_LIFETIME);
+    transaction(() => {
+      db.prepare("INSERT INTO invites VALUES (?, ?, NULL)").run(hashToken(token), now() + INVITE_LIFETIME);
+      if (pilot) pilot.bindInvite(hashToken(token), email);
+    });
     return token;
   }
 
-  function inviteAvailable(token) {
-    return validToken(token) && Boolean(db.prepare(
+  function inviteAvailable(token, email) {
+    return validToken(token) && (!pilot || pilot.inviteMatches(hashToken(token), email)) && Boolean(db.prepare(
       "SELECT 1 FROM invites WHERE token_hash = ? AND redeemed_at IS NULL AND expires_at > ?"
     ).get(hashToken(token), now()));
   }
@@ -94,9 +103,9 @@ function openStore(filename, now = Date.now) {
     return db.prepare("SELECT * FROM households WHERE email = ?").get(email);
   }
 
-  function redeemInvite(token, email, passwordHash) {
+  function redeemInvite(token, email, passwordHash, invitedEmail) {
     return transaction(() => {
-      if (!inviteAvailable(token)) return null;
+      if (!inviteAvailable(token, invitedEmail)) return null;
       if (householdByEmail(email)) return null;
       const id = randomUUID();
       db.prepare("INSERT INTO households VALUES (?, ?, ?)").run(id, email, passwordHash);
@@ -105,25 +114,32 @@ function openStore(filename, now = Date.now) {
     });
   }
 
-  function startSession(householdId, parentUntil, oldToken) {
+  function startSession(householdId, parentUntil, oldToken, metadata = null) {
     const token = newToken();
     transaction(() => {
       endSession(oldToken);
       db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now());
-      db.prepare("INSERT INTO sessions VALUES (?, ?, NULL, ?, ?)").run(
+      db.prepare("INSERT INTO sessions (token_hash, household_id, child_id, parent_until, expires_at) VALUES (?, ?, NULL, ?, ?)").run(
         hashToken(token), householdId, parentUntil, now() + SESSION_LIFETIME
       );
+      if (pilot && metadata) {
+        const id = pilot.device(householdId, metadata.kind, metadata.platform);
+        db.prepare("UPDATE sessions SET device_id = ? WHERE token_hash = ?").run(id, hashToken(token));
+      }
     });
     return token;
   }
 
   function sessionFor(token) {
     if (!validToken(token)) return null;
-    return db.prepare(`
-      SELECT sessions.*, households.email
+    const deviceQuery = pilot ? ", (SELECT kind FROM pilot_devices WHERE id = sessions.device_id) AS device_kind" : "";
+    const session = db.prepare(`
+      SELECT sessions.*, households.email ${deviceQuery}
       FROM sessions JOIN households ON households.id = sessions.household_id
       WHERE token_hash = ? AND expires_at > ?
     `).get(hashToken(token), now());
+    if (pilot && session?.device_id) pilot.touch(session.device_id);
+    return pilot && !session?.device_id ? null : session;
   }
 
   function switchSession(session, childId, parentUntil) {
@@ -136,7 +152,11 @@ function openStore(filename, now = Date.now) {
   }
 
   function endSession(token) {
-    if (validToken(token)) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+    if (!validToken(token)) return;
+    if (pilot) {
+      db.prepare("DELETE FROM pilot_devices WHERE id = (SELECT device_id FROM sessions WHERE token_hash = ?)").run(hashToken(token));
+    }
+    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
   }
 
   function children(householdId) {
@@ -151,10 +171,18 @@ function openStore(filename, now = Date.now) {
     return db.prepare("SELECT id, nickname, icon FROM children WHERE household_id = ? AND id = ?").get(householdId, childId);
   }
 
+  function childExists(childId) {
+    return Boolean(db.prepare("SELECT 1 FROM children WHERE id = ?").get(childId));
+  }
+
   function addChild(householdId, nickname, icon) {
     const id = randomUUID();
     db.prepare("INSERT INTO children VALUES (?, ?, ?, ?)").run(id, householdId, nickname, icon);
     return { id, nickname, icon };
+  }
+
+  function renameChild(householdId, childId, nickname) {
+    db.prepare("UPDATE children SET nickname = ? WHERE household_id = ? AND id = ?").run(nickname, householdId, childId);
   }
 
   function preferences(childId) {
@@ -210,9 +238,9 @@ function openStore(filename, now = Date.now) {
   }
 
   return {
-    close: () => db.close(), issueInvite, inviteAvailable, redeemInvite, householdByEmail,
-    startSession, sessionFor, switchSession, endSession, children, child, addChild,
-    preferences, saveDifficulty, avatarVersion, avatarImage, saveAvatar, deleteAvatar,
+    close: () => { pilot?.close(); db.close(); }, pilot, issueInvite, inviteAvailable, redeemInvite, householdByEmail,
+    startSession, sessionFor, switchSession, endSession, children, child, childExists, addChild,
+    renameChild, preferences, saveDifficulty, avatarVersion, avatarImage, saveAvatar, deleteAvatar,
     beginDeletionRequest, finishDeletionRequest
   };
 }

@@ -9,6 +9,11 @@ const { settings } = require("./settings");
 const { openStore, CHILD_ICONS, SESSION_LIFETIME } = require("./store");
 const { deletionMailer } = require("./mail");
 const { AvatarError, MAX_PHOTO_BYTES, PHOTO_TYPES, normalizePhoto, avatarRenderer, createAvatarDrafts } = require("./avatars");
+const { validZone } = require("./pilot-store");
+const { UUID } = require("./pilot-evidence");
+const { makePilotApi, deviceMetadata } = require("./pilot-http");
+const { previewProvider, localMailProvider, createDeliveryWorker } = require("./pilot-mail");
+const { localBriefInterpreter, localGameRecommender } = require("./pilot-inference");
 
 const root = resolve(__dirname, "..");
 const cookieName = "beach_day_session";
@@ -20,11 +25,15 @@ const gameIds = ["tidy", "puzzle", "path"];
 const levels = ["easy", "medium", "hard"];
 const staticFiles = new Set([
   "styles.css", "family.css", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
-  "puzzle-layout.js", "menu.js", "paint-layouts.js", "paint.js", "crayon.js", "kid.js", "sound.js", "favicon.ico"
+  "puzzle-layout.js", "menu.js", "paint-layouts.js", "paint.js", "crayon.js", "kid.js", "sound.js", "favicon.ico",
+  "pilot.js", "paint-progress.js", "portal.js", "picnic.js", "picnic-ui.js", "picnic.css", "sound-hunt.js",
+  "sound-hunt-ui.js", "sound-hunt-content.js", "sound-hunt.css", "pilot-games.js", "crayon-downloads.js",
+  "crab-boards.js", "crab-pilot.js", "tidy-pilot.js"
 ]);
 const contentTypes = {
   html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8",
-  png: "image/png", jpg: "image/jpeg", svg: "image/svg+xml", ico: "image/x-icon"
+  png: "image/png", jpg: "image/jpeg", svg: "image/svg+xml", ico: "image/x-icon",
+  m4a: "audio/mp4", wav: "audio/wav", mp3: "audio/mpeg", woff2: "font/woff2"
 };
 
 class HttpError extends Error {
@@ -76,12 +85,12 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function jsonBody(req) {
+async function jsonBody(req, limit = 4096) {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "")) {
     throw new HttpError(415, "Use a JSON request.");
   }
   let body;
-  const bytes = await readBody(req, 4096);
+  const bytes = await readBody(req, limit);
   try { body = JSON.parse(bytes.toString("utf8")); } catch {
     throw new HttpError(400, "Request is not valid JSON.");
   }
@@ -124,9 +133,18 @@ function sendPng(res, image) {
   res.end(Buffer.from(image));
 }
 
-function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar, now = Date.now }) {
+function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar,
+  now = Date.now, pilotProvider, interpretBrief, recommendGame, runPilotJobs = true }) {
   const secure = origin.startsWith("https:");
-  const avatars = renderAvatar ? createAvatarDrafts({ render: renderAvatar, now }) : null;
+  const pilot = store.pilot;
+  const avatars = renderAvatar ? createAvatarDrafts({
+    render: renderAvatar, now, draftLifetime: pilot ? 24 * 60 * 60 * 1000 : undefined,
+    canUse: pilot && (childId => {
+      reconcileRemovals();
+      return store.childExists(childId) && pilot.consent(childId, "photo") === "confirmed" && pilot.consent(childId, "core") === "confirmed";
+    })
+  }) : null;
+  const worker = pilot && pilotProvider && createDeliveryWorker(pilot, pilotProvider);
   const attempts = new Map();
   let nextCleanup = 0;
 
@@ -155,6 +173,30 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     return session;
   }
 
+  function verifiedParent(session) {
+    parentRequired(session);
+    if (pilot && !pilot.account(session.household_id).emailVerified) throw new HttpError(403, "Verify your caregiver email to continue.");
+    return session;
+  }
+
+  const pilotApi = pilot && makePilotApi({
+    store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
+    passwordHash, credentialPassword, emailAddress, reconcileRemovals, interpretBrief, recommendGame
+  });
+
+  function reconcileRemovals() {
+    for (const row of pilot?.reconcile() || []) {
+      if (row.child_id) avatars?.discard(row.child_id);
+      else avatars?.discardWhere(childId => !store.childExists(childId));
+    }
+  }
+
+  function photoAllowed(session, childId) {
+    if (pilot && (pilot.consent(childId, "photo") !== "confirmed" || pilot.consent(childId, "core") !== "confirmed")) {
+      throw new HttpError(403, "Confirm both core and photo consent before creating an avatar.");
+    }
+  }
+
   function avatarStatus(childId) {
     const version = store.avatarVersion(childId);
     const draft = avatars?.get(childId);
@@ -164,14 +206,14 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       savedVersion: version,
       savedUrl: version ? `${base}/saved/${version}` : null,
       draftId: draft?.id || null,
-      status: draft?.status || "empty",
+      status: draft?.status || (pilot && avatars?.isExpired(childId) ? "expired" : "empty"),
       previewId: draft?.previewId || null,
       previewUrl: draft?.previewId ? `${base}/preview/${draft.previewId}` : null
     };
   }
 
   async function handleAvatar(req, res, [, childId, action, version], token) {
-    const session = parentRequired(store.sessionFor(token));
+    const session = verifiedParent(store.sessionFor(token));
     if (!store.child(session.household_id, childId)) throw new HttpError(404, "Child profile not found.");
     if (req.method === "GET") {
       if (!action) return json(res, 200, avatarStatus(childId));
@@ -182,6 +224,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from Beach Day.");
 
     if (action === "photo") {
+      photoAllowed(session, childId);
       if (!avatars) throw new HttpError(503, "Avatar generation is unavailable.");
       if (!PHOTO_TYPES.has(req.headers["content-type"])) throw new HttpError(415, "Choose a JPEG, PNG, or WebP photo.");
       if (Number(req.headers["content-length"]) > MAX_PHOTO_BYTES) throw new HttpError(413, "Choose a photo under 10 MB.");
@@ -191,7 +234,9 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       try {
         source = await normalizePhoto(await readBody(req, MAX_PHOTO_BYTES));
         parentRequired(store.sessionFor(token));
+        reconcileRemovals();
         if (!store.child(session.household_id, childId)) throw new HttpError(404, "Child profile not found.");
+        photoAllowed(session, childId);
         avatars.start(childId, id, source);
       } catch (error) {
         source?.fill(0);
@@ -203,14 +248,17 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
 
     const body = await jsonBody(req);
     parentRequired(store.sessionFor(token));
+    reconcileRemovals();
     if (!store.child(session.household_id, childId)) throw new HttpError(404, "Child profile not found.");
     switch (action) {
       case "regenerate":
+        photoAllowed(session, childId);
         if (!avatars) throw new HttpError(503, "Avatar generation is unavailable.");
         throttle(`avatars:${session.household_id}`, 12);
         avatars.regenerate(childId, body.draftId);
         return json(res, 202, avatarStatus(childId));
       case "approve": {
+        photoAllowed(session, childId);
         const preview = avatars?.preview(childId, body.previewId);
         if (!preview) throw new HttpError(409, "Choose the current preview before saving.");
         store.saveAvatar(childId, body.previewId, preview);
@@ -234,18 +282,34 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
 
   async function handleApi(req, res, pathname) {
     const token = sessionToken(req);
+    if (pilotApi && await pilotApi(req, res, pathname, token)) return;
     const avatarRoute = pathname.match(/^\/api\/avatars\/([a-f0-9-]{36})(?:\/(photo|regenerate|approve|discard|delete|preview|saved)(?:\/([a-f0-9-]{36}))?)?$/);
     if (avatarRoute) return await handleAvatar(req, res, avatarRoute, token);
     const playerAvatar = pathname.match(/^\/api\/player\/avatar\/([a-f0-9-]{36})$/);
     if (req.method === "GET" && playerAvatar) {
       const session = sessionRequired(store.sessionFor(token));
+      if (pilot && (pilot.consent(session.child_id, "core") !== "confirmed" || pilot.consent(session.child_id, "photo") !== "confirmed")) {
+        throw new HttpError(404, "Avatar image not found.");
+      }
       return sendPng(res, session.child_id && store.avatarImage(session.child_id, playerAvatar[1]));
     }
     if (req.method === "GET" && pathname === "/api/session") {
       const session = store.sessionFor(token);
-      if (!session) return json(res, 200, { signedIn: false });
+      if (!session) {
+        if (token) writeSession(res, null, secure);
+        return json(res, 200, pilot ? { signedIn: false, pilot: true } : { signedIn: false });
+      }
       const parent = session.parent_until > now();
       const children = store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
+      if (pilot) return json(res, 200, {
+        signedIn: true, pilot: true, parent, avatarMode: parent ? avatarMode : "off",
+        childId: session.child_id, deviceId: session.device_id, kind: session.device_kind,
+        ...pilot.account(session.household_id),
+        children: children.map(pilot.describeChild).map(child => parent ? child : {
+          id: child.id, nickname: child.eligible ? child.nickname : "", icon: child.icon,
+          eligible: child.eligible, hasAvatar: child.hasAvatar, coreConsent: child.coreConsent, photoConsent: child.photoConsent
+        })
+      });
       return json(res, 200, { signedIn: true, parent, avatarMode: parent ? avatarMode : "off", children });
     }
 
@@ -260,10 +324,15 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         throttle(`register:${ip}`, 12);
         const email = emailAddress(body.email);
         const password = credentialPassword(body.password, true);
-        if (!store.inviteAvailable(body.invite)) throw new HttpError(400, "This invitation is invalid, expired, or already used.");
-        const householdId = store.redeemInvite(body.invite, email, await passwordHash(password));
+        if (!store.inviteAvailable(body.invite, pilot ? email : undefined)) throw new HttpError(400, "This invitation is invalid, expired, or already used.");
+        if (pilot && body.timeZone && !validZone(body.timeZone)) throw new HttpError(400, "Choose a valid time zone.");
+        const householdId = store.redeemInvite(body.invite, email, await passwordHash(password), pilot ? email : undefined);
         if (!householdId) throw new HttpError(409, "This invite could not be used. If you already have an account, sign in.");
-        writeSession(res, store.startSession(householdId, now() + unlockLifetime, token), secure);
+        if (pilot) {
+          pilot.registerHousehold(householdId, body.timeZone || "UTC");
+          pilot.issueAccountLink(householdId, email, "verify", origin);
+        }
+        writeSession(res, store.startSession(householdId, now() + unlockLifetime, token, deviceMetadata(req, body)), secure);
         return json(res, 201, { ok: true });
       }
       case "/api/login": {
@@ -275,7 +344,8 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         const household = store.householdByEmail(email);
         if (!await passwordMatches(password, household?.password_hash)) throw new HttpError(401, "Email or password is incorrect.");
         attempts.delete(key);
-        writeSession(res, store.startSession(household.id, 0, token), secure);
+        if (pilot) pilot.registerHousehold(household.id, "UTC");
+        writeSession(res, store.startSession(household.id, pilot ? now() + unlockLifetime : 0, token, deviceMetadata(req, body)), secure);
         return json(res, 200, { ok: true });
       }
       case "/api/logout": {
@@ -304,16 +374,21 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         return json(res, 200, { ok: true });
       }
       case "/api/children": {
-        parentRequired(session);
+        verifiedParent(session);
         if (typeof body.nickname !== "string" || [...body.nickname.trim()].length > 32 || !CHILD_ICONS.includes(body.icon)) {
           throw new HttpError(400, "Choose a picture and enter a nickname of up to 32 characters.");
         }
+        if (pilot && body.ageConfirmed !== true) throw new HttpError(400, "Confirm the child is four at enrollment.");
         return json(res, 201, store.addChild(session.household_id, body.nickname.trim(), body.icon));
       }
       case "/api/player/select": {
         sessionRequired(session);
         const child = typeof body.childId === "string" && store.child(session.household_id, body.childId);
         if (!child) throw new HttpError(404, "Child profile not found.");
+        if (pilot) {
+          if (pilot.consent(child.id, "core") !== "confirmed") throw new HttpError(403, "Core consent is awaiting confirmation.");
+          pilot.selectChild(session.device_id, child.id);
+        }
         const newToken = store.switchSession(session, child.id, 0);
         if (!newToken) throw new HttpError(401, "Sign in to continue.");
         writeSession(res, newToken, secure);
@@ -322,11 +397,13 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       case "/api/player/difficulty": {
         sessionRequired(session);
         if (!session.child_id || session.child_id !== body.childId) throw new HttpError(409, "Choose your child profile again.");
+        if (pilot && pilot.consent(session.child_id, "core") !== "confirmed") throw new HttpError(403, "Core consent is awaiting confirmation.");
         if (!gameIds.includes(body.game) || !levels.includes(body.level)) throw new HttpError(400, "Choose a valid difficulty.");
         store.saveDifficulty(session.child_id, body.game, body.level);
         return json(res, 200, { ok: true });
       }
       case "/api/deletion-requests": {
+        if (pilot) throw new HttpError(404, "Open Account to submit a privacy request.");
         parentRequired(session);
         if (body.scope !== "child" && body.scope !== "household") throw new HttpError(400, "Choose what you want to remove.");
         let childId = null;
@@ -359,29 +436,34 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", [
-      "default-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:",
+      "default-src 'self'", "style-src 'self' 'unsafe-inline'",
+      "font-src 'self'", "img-src 'self' data:",
       "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"
     ].join("; "));
     try {
       const pathname = new URL(req.url, origin).pathname;
+      reconcileRemovals();
       if (pathname.startsWith("/api/")) return await handleApi(req, res, pathname);
       if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(404, "Page not found.");
-      if (pathname === "/") return await sendFile(res, "family.html", req.method);
+      if (pathname === "/" || (pilot && ["/privacy", "/account-deletion"].includes(pathname))
+        || (pilot && pathname.startsWith("/reports/") && UUID.test(pathname.slice(9)))) {
+        return await sendFile(res, "family.html", req.method);
+      }
       if (pathname === "/games" || pathname === "/index.html") {
         const session = store.sessionFor(sessionToken(req));
         const player = session?.child_id && store.child(session.household_id, session.child_id);
-        if (!player) {
-          res.writeHead(302, { Location: "/" });
+        if (!player || (pilot && pilot.consent(player.id, "core") !== "confirmed")) {
+          res.writeHead(302, { Location: pilot ? "/?tablet=1" : "/" });
           return res.end();
         }
         const version = store.avatarVersion(player.id);
         const gameState = { childId: player.id, difficulty: store.preferences(player.id) };
-        if (version) gameState.avatar = `/api/player/avatar/${version}`;
+        if (pilot) gameState.pilot = true;
+        if (version && (!pilot || pilot.consent(player.id, "photo") === "confirmed")) gameState.avatar = `/api/player/avatar/${version}`;
         return await sendFile(res, "index.html", req.method, gameState);
       }
       const file = pathname.slice(1);
-      if (staticFiles.has(file) || /^assets\/[a-zA-Z0-9/_-]+\.(?:png|jpg|svg|ico)$/.test(file)) {
+      if (staticFiles.has(file) || /^assets\/[a-zA-Z0-9/_-]+\.(?:png|jpg|svg|ico|wav|m4a|mp3|woff2)$/.test(file)) {
         res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
         return await sendFile(res, file, req.method);
       }
@@ -392,21 +474,50 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       return json(res, 500, { error: "Something went wrong. Try again." });
     }
   });
-  server.once("close", () => avatars?.close());
+  let pilotTimer;
+  if (pilot && runPilotJobs) {
+    let nextMaintenance = 0;
+    let active = false;
+    pilotTimer = setInterval(async () => {
+      if (active) return;
+      active = true;
+      try {
+        reconcileRemovals();
+        if (now() >= nextMaintenance) {
+          pilot.closeWeeks(origin);
+          pilot.expire(origin);
+          nextMaintenance = now() + 30_000;
+        }
+        await worker?.drain();
+      } catch (error) {
+        console.error("Snapdly pilot worker failed", error.code || error.name);
+      } finally {
+        active = false;
+      }
+    }, 1_000);
+    pilotTimer.unref();
+  }
+  server.once("close", () => { clearInterval(pilotTimer); avatars?.close(); });
   return server;
 }
 
 if (require.main === module) {
   process.umask(0o077);
   const config = settings();
-  const store = openStore(config.database);
+  const store = openStore(config.database, Date.now, config.pilot);
   const server = makeServer({
     store,
     origin: config.origin,
     sendDeletionRequest: deletionMailer(config.mail),
     mailPreview: Boolean(config.mail.previewDir),
     avatarMode: config.avatar.mode,
-    renderAvatar: avatarRenderer(config.avatar)
+    renderAvatar: avatarRenderer(config.avatar),
+    interpretBrief: localBriefInterpreter(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
+    recommendGame: localGameRecommender(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
+    pilotProvider: config.pilot && (
+      config.mail.previewDir ? previewProvider(config.mail.previewDir)
+        : config.mail.localOrigin && localMailProvider(config.mail.localOrigin, config.mail.localToken)
+    )
   });
   server.listen(config.port, config.host, () => console.log(`Beach Day is ready at ${config.origin}`));
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => store.close()));

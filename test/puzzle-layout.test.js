@@ -82,6 +82,12 @@ test("snapSeat accepts an unclamped point whose aligned seat is off the field", 
   assert.strictEqual(PuzzleLayout.snapSeat({ x: 0, y: 0 }, neighbor, 0, -1, cell).ok, false);
 });
 
+test("snapSeat includes exactly one-third of the cell width", function () {
+  var neighbor = { x: 210, y: 35 };
+  assert.strictEqual(PuzzleLayout.snapSeat({ x: 330, y: 35 }, neighbor, 1, 0, 90).ok, true);
+  assert.strictEqual(PuzzleLayout.snapSeat({ x: 331, y: 35 }, neighbor, 1, 0, 90).ok, false);
+});
+
 test("clampGroup after an outward snap keeps cell spacing and returns the clump", function () {
   var next = PuzzleLayout.clampGroup(
     pos({ 0: { x: -90, y: 8 }, 1: { x: 0, y: 8 } }),

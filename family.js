@@ -2,7 +2,11 @@
   "use strict";
 
   const byId = id => document.getElementById(id);
-  const panels = ["account", "picker", "unlock", "caregiver"];
+  const panels = ["account", "recovery", "verify", "picker", "unlock", "caregiver", "policy", "public-remove"];
+  const query = new URLSearchParams(location.search);
+  let verificationToken = query.get("verify");
+  let resetToken = query.get("reset");
+  let recovering = Boolean(resetToken || query.get("recover") === "1");
   const pictures = {
     crab: ["Crab", "crab.png"],
     shell: ["Shell", "shell-scallop-peach.png"],
@@ -20,8 +24,59 @@
   let avatarRequest = 0;
   let avatarPoll;
   let avatarBusy = false;
+  let sessionCheck;
+  let sessionEpoch = 0;
+  let downloadsRequest = 0;
+  const signedInMarker = "snapdly-tablet-authorized";
   const avatarDialog = byId("avatar-dialog");
   const avatarStatus = byId("avatar-status");
+  const portal = window.BeachDayPortal?.createPortal({ api, run, refresh, message, childName, action });
+  const nativeBackend = window.SnapdlyNative && document.querySelector('meta[name="snapdly-backend"]')?.content;
+  if (nativeBackend) {
+    document.querySelectorAll('a[href="/privacy"], a[href="/account-deletion"]').forEach(link => {
+      link.href = new URL(link.getAttribute("href"), nativeBackend);
+      link.target = "_blank";
+      link.rel = "noopener";
+    });
+  }
+
+  function isTablet() {
+    return window.SnapdlyNative === true || query.get("tablet") === "1" || state.kind === "tablet";
+  }
+
+  function markedTablet() {
+    try { return localStorage.getItem(signedInMarker) === "1"; } catch { return false; }
+  }
+
+  function markTablet(value) {
+    try {
+      if (value) localStorage.setItem(signedInMarker, "1");
+      else localStorage.removeItem(signedInMarker);
+    } catch { /* The current session still identifies a signed-in tablet. */ }
+  }
+
+  function closeDownloads() {
+    ++downloadsRequest;
+    byId("tablet-downloads").open = false;
+    byId("tablet-downloads").hidden = true;
+    byId("tablet-download-list").replaceChildren();
+    message("", byId("tablet-download-status"));
+  }
+
+  async function checkSession() {
+    if (!state.pilot || !state.signedIn || document.hidden || sessionCheck || busy) return;
+    const epoch = sessionEpoch;
+    sessionCheck = api("session")
+      .then(next => {
+        if (epoch !== sessionEpoch || busy) return;
+        const changed = JSON.stringify(next.children) !== JSON.stringify(state.children);
+        if (!next.signedIn || next.parent !== state.parent ||
+            next.emailVerified !== state.emailVerified || changed) return refresh(next);
+      })
+      .catch(() => { /* Resume checking once the connection returns. */ })
+      .finally(() => { sessionCheck = null; });
+    await sessionCheck;
+  }
 
   function message(text, target = byId("family-status")) {
     target.textContent = text;
@@ -54,6 +109,12 @@
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   }
 
+  function clearAccountLink() {
+    const url = new URL(location.href);
+    for (const parameter of ["verify", "reset", "recover"]) url.searchParams.delete(parameter);
+    history.replaceState(null, "", url);
+  }
+
   function action(label, className, onClick) {
     const button = document.createElement("button");
     button.type = "button";
@@ -66,7 +127,7 @@
   function picture(icon) {
     const img = document.createElement("img");
     img.alt = "";
-    img.src = `assets/${pictures[icon][1]}`;
+    img.src = `/assets/${pictures[icon][1]}`;
     return img;
   }
 
@@ -82,7 +143,7 @@
     try {
       await work();
     } catch (error) {
-      if (error.status === 403 && !byId("caregiver-panel").hidden) {
+      if ([401, 403].includes(error.status) && !byId("caregiver-panel").hidden) {
         try {
           await refresh();
           if (state.signedIn && !state.parent) showPanel("unlock");
@@ -105,7 +166,8 @@
   function renderPicker() {
     const picker = byId("profile-picker");
     picker.replaceChildren();
-    for (const child of state.children) {
+    const children = state.children.filter(child => !state.pilot || child.eligible);
+    for (const child of children) {
       const label = document.createElement("span");
       label.textContent = childName(child);
       const button = action("", "profile-card", event => play(child, event.currentTarget));
@@ -113,12 +175,19 @@
       button.setAttribute("aria-label", `Play as ${childName(child)}`);
       picker.append(button);
     }
-    byId("empty-picker").hidden = state.children.length !== 0;
+    byId("empty-picker").hidden = children.length !== 0;
+    byId("empty-picker").textContent = state.pilot
+      ? "Open the caregiver profile to finish setup or check consent status."
+      : "Open the caregiver profile to add a player.";
     showPanel("picker");
   }
 
   function requestRemoval(child) {
     if (busy) return;
+    if (state.pilot && portal) {
+      portal.requestPrivacy(child?.id || "", "remove");
+      return;
+    }
     message("");
     removal = child ? { scope: "child", childId: child.id } : { scope: "household" };
     byId("remove-title").textContent = child ? `Request removal for ${childName(child)}?` : "Request household account deletion?";
@@ -145,23 +214,31 @@
     const ready = status?.status === "ready";
     const mode = status?.mode;
     const saved = status?.savedUrl;
+    const photoAllowed = !state.pilot || ["approved", "confirmed"].includes(avatarChild?.photoConsent);
     byId("avatar-mode-note").hidden = !status;
-    byId("avatar-mode-note").textContent = mode === "sample"
+    byId("avatar-mode-note").textContent = !photoAllowed
+      ? "Confirmed photo consent is required to upload a photo. Your child can play with the default character."
+      : mode === "sample"
       ? "Local sample mode uses example illustrations. Use a sample picture to try the flow."
-      : mode === "openai"
-        ? "Choose a photo of this child that you’re allowed to share with the illustration service. Beach Day removes the photo when you save the avatar."
+      : mode && mode !== "off"
+        ? "Choose a photo of this child. Beach Day removes the source when you save the avatar."
         : "New illustrations are unavailable. You can review or delete a saved avatar.";
     byId("saved-avatar").hidden = !saved;
     showImage("saved-avatar-image", saved);
     byId("avatar-photo-label").textContent = saved ? "Choose a replacement photo" : "Choose a photo";
-    byId("avatar-photo-form").hidden = !mode || mode === "off" || pending;
+    byId("avatar-photo-form").hidden = !photoAllowed || !mode || mode === "off" || pending;
     byId("avatar-preview").hidden = !ready;
     showImage("avatar-preview-image", status?.previewUrl);
     byId("avatar-actions").hidden = !status?.draftId;
     byId("approve-avatar").hidden = !ready;
     byId("approve-avatar").textContent = saved ? "Approve replacement" : "Approve and save";
     byId("regenerate-avatar").hidden = pending;
-    message(pending ? "Drawing the avatar…" : status?.status === "failed" ? "The illustration couldn’t be made. Try again or choose a new photo." : "", avatarStatus);
+    const avatarMessages = {
+      pending: "Drawing the avatar…",
+      failed: "The illustration couldn’t be made. Try again or choose a new photo.",
+      expired: "This draft expired. Choose a new photo to start again."
+    };
+    message(avatarMessages[status?.status] || "", avatarStatus);
     clearTimeout(avatarPoll);
     if (pending) avatarPoll = setTimeout(refreshAvatar, 900);
   }
@@ -200,7 +277,7 @@
   function closeAvatar() {
     clearTimeout(avatarPoll);
     ++avatarRequest;
-    if (avatarChild && avatarState?.draftId) {
+    if (!state.pilot && avatarChild && avatarState?.draftId) {
       api(avatarPath("discard"), { draftId: avatarState.draftId }).catch(() => {});
     }
     avatarChild = null;
@@ -244,24 +321,81 @@
 
   function renderCaregiver() {
     const list = byId("child-list");
+    const pilot = state.pilot;
+    const tablet = isTablet();
+    const verified = !pilot || state.emailVerified;
+    byId("tablet-downloads").hidden = !pilot || !tablet || !verified || !state.children.some(child => child.eligible) || !window.CrayonDownloads;
+    byId("caregiver-title").textContent = pilot ? "Parent portal" : "Caregiver profile";
+    byId("children-title").hidden = !pilot;
+    byId("setup-notice").hidden = !pilot;
+    byId("verify-resend").hidden = verified;
+    byId("child-form").hidden = !verified;
+    byId("child-nickname-label").hidden = Boolean(pilot);
+    byId("child-nickname").hidden = Boolean(pilot);
+    byId("child-age-label").hidden = !pilot;
+    byId("child-age-label").querySelector("input").required = Boolean(pilot);
+    byId("add-child").textContent = pilot ? "Start child setup" : "Add child";
+    if (pilot) {
+      byId("setup-next").textContent = !verified
+        ? "Open the verification link sent to your caregiver email to continue."
+        : state.children.some(child => child.eligible)
+          ? tablet ? "Choose an approved child to begin playing." : "On the tablet, sign in to Snapdly with this caregiver account and choose an approved child."
+          : "Start setup for a child, then submit core consent. Play becomes available after consent is confirmed.";
+    }
     list.replaceChildren();
     for (const child of state.children) {
+      const eligible = !pilot || child.eligible;
       const row = document.createElement("li");
+      const info = document.createElement("div");
       const name = document.createElement("strong");
       name.textContent = childName(child);
-      const playLabel = child.hasAvatar ? "Play" : "Play with default";
-      const playButton = action(playLabel, "btn family-secondary", event => play(child, event.currentTarget));
-      playButton.setAttribute("aria-label", `${playLabel} as ${childName(child)}`);
-      row.append(picture(child.icon), name, playButton);
-      if (child.hasAvatar || state.avatarMode !== "off") {
+      info.append(name);
+      const controls = document.createElement("div");
+      controls.className = "child-actions";
+      row.append(picture(child.icon), info, controls);
+      if (eligible && (!pilot || tablet)) {
+        const playLabel = child.hasAvatar ? "Play" : "Play with default";
+        const playButton = action(playLabel, "btn family-secondary", event => play(child, event.currentTarget));
+        playButton.setAttribute("aria-label", `${playLabel} as ${childName(child)}`);
+        controls.append(playButton);
+      }
+      if (pilot && portal) {
+        const consent = document.createElement("p");
+        consent.className = "family-note";
+        consent.textContent = portal.consentSummary(child);
+        info.append(consent);
+        if (eligible) {
+          const character = document.createElement("p");
+          character.className = "family-note";
+          character.textContent = child.hasAvatar ? "Approved avatar" : "Default character";
+          info.append(character);
+          const edit = action("Edit nickname", "family-link", () => openNickname(child));
+          edit.setAttribute("aria-label", "Edit nickname for " + childName(child));
+          controls.append(edit);
+        }
+        if (verified) {
+          for (const [scope, status, initial] of [
+            ["core", child.coreConsent, "Submit core consent"],
+            ["photo", child.photoConsent, "Optional photo consent"]
+          ]) {
+            if (["confirmed", "approved"].includes(status)) continue;
+            const label = status === "pending" ? "Update signed " + scope + " form" : initial;
+            const button = action(label, "family-link", () => portal.openConsent(child, scope));
+            button.setAttribute("aria-label", label + " for " + childName(child));
+            controls.append(button);
+          }
+        }
+      }
+      const photoAllowed = !pilot || ["confirmed", "approved"].includes(child.photoConsent);
+      if (eligible && (child.hasAvatar || (photoAllowed && state.avatarMode !== "off"))) {
         const avatarLabel = child.hasAvatar ? "Manage avatar" : "Create avatar";
         const avatarButton = action(avatarLabel, "family-link", () => openAvatar(child));
         avatarButton.setAttribute("aria-label", `${avatarLabel} for ${childName(child)}`);
-        row.append(avatarButton);
+        controls.append(avatarButton);
       }
       const removeButton = action("Request profile deletion", "family-link", () => requestRemoval(child));
       removeButton.setAttribute("aria-label", `Request profile deletion for ${childName(child)}`);
-      row.append(removeButton);
+      if (verified) controls.append(removeButton);
       list.append(row);
     }
     const unused = Object.keys(pictures).find(icon => !state.children.some(child => child.icon === icon));
@@ -269,21 +403,93 @@
     showPanel("caregiver");
   }
 
-  async function refresh() {
-    state = await api("session");
+  async function refresh(checkedState) {
+    if (location.pathname === "/privacy" || location.pathname === "/account-deletion") {
+      showPanel(location.pathname === "/privacy" ? "policy" : "public-remove");
+      return;
+    }
+    const epoch = ++sessionEpoch;
+    const next = checkedState?.signedIn !== undefined ? checkedState : await api("session");
+    if (epoch !== sessionEpoch) return;
+    const clear = !next.signedIn && (markedTablet() || (isTablet() && state.signedIn && state.pilot));
+    if (JSON.stringify(next.children) !== JSON.stringify(state.children)) closeDownloads();
+    state = next;
+    document.querySelector(".portal-footer").hidden = !state.pilot;
+    if (!state.signedIn || !state.parent) {
+      closeDownloads();
+      if (avatarDialog.open) closeAvatar();
+      if (nicknameDialog.open) nicknameDialog.close();
+      byId("nickname-form").reset();
+      byId("child-list").replaceChildren();
+    }
+    if (clear) {
+      try {
+        await window.CrayonDownloads?.clear();
+        markTablet(false);
+      } catch {
+        message("The session ended. Restart Snapdly to finish clearing local play data.");
+      }
+    }
+    if (isTablet() && state.signedIn && state.pilot) {
+      markTablet(true);
+      try {
+        await window.CrayonDownloads?.reconcile?.(state.deviceId, state.children);
+      } catch {
+        message("This tablet couldn’t refresh its saved drawings. Reopen Snapdly to try again.");
+      }
+    }
+    if (epoch !== sessionEpoch) return;
+    portal?.update(state, isTablet());
+    if (verificationToken) {
+      showPanel("verify");
+      return;
+    }
+    if (recovering) {
+      showRecover();
+      return;
+    }
     if (invite || !state.signedIn) {
       byId("account-title").textContent = invite ? "Set up your household" : "Caregiver sign-in";
       byId("account-submit").textContent = invite ? "Create caregiver account" : "Sign in";
       byId("invite-note").hidden = !invite;
       byId("existing-account").hidden = !invite;
+      byId("report-sign-in-note").hidden = !window.BeachDayPortal?.reportPath();
+      byId("open-recovery").hidden = !state.pilot || Boolean(invite);
       byId("account-password").autocomplete = invite ? "new-password" : "current-password";
       byId("account-password").minLength = invite ? 12 : 0;
       showPanel("account");
     } else if (state.parent) {
       renderCaregiver();
+    } else if (window.BeachDayPortal?.reportPath() || (state.pilot && !isTablet())) {
+      showUnlock();
     } else {
       renderPicker();
     }
+  }
+
+  function showUnlock() {
+    byId("close-unlock").hidden = Boolean(window.BeachDayPortal?.reportPath() || (state.pilot && !isTablet()));
+    byId("unlock-sign-out").hidden = !byId("close-unlock").hidden;
+    showPanel("unlock");
+    byId("unlock-password").focus();
+  }
+
+  function showRecover() {
+    recovering = true;
+    byId("recovery-title").textContent = resetToken ? "Choose a new password" : "Recover access";
+    byId("recovery-form").hidden = Boolean(resetToken);
+    byId("reset-form").hidden = !resetToken;
+    showPanel("recovery");
+  }
+
+  let nicknameChild = null;
+  const nicknameDialog = byId("nickname-dialog");
+  function openNickname(child) {
+    nicknameChild = child.id;
+    byId("nickname-title").textContent = "Edit nickname for " + childName(child);
+    byId("nickname-entry").value = child.nickname;
+    message("", byId("nickname-status"));
+    nicknameDialog.showModal();
   }
 
   for (const [icon, [name]] of Object.entries(pictures)) {
@@ -303,7 +509,9 @@
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
     run(event.submitter, async () => {
-      await api(invite ? "register" : "login", invite ? { ...fields, invite } : fields);
+      const kind = isTablet() ? "tablet" : "web";
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      await api(invite ? "register" : "login", invite ? { ...fields, invite, kind, timeZone } : { ...fields, kind });
       clearInvite();
       form.reset();
       await refresh();
@@ -317,8 +525,7 @@
 
   byId("open-caregiver").addEventListener("click", () => {
     message("");
-    showPanel("unlock");
-    byId("unlock-password").focus();
+    showUnlock();
   });
   byId("close-unlock").addEventListener("click", () => {
     byId("unlock-form").reset();
@@ -341,10 +548,11 @@
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
     run(event.submitter, async () => {
+      if (state.pilot) fields.ageConfirmed = fields.ageConfirmed === "yes";
       const child = await api("children", fields);
       form.reset();
       await refresh();
-      message(`${childName(child)} is ready to play.`);
+      message(state.pilot ? "Setup started. Submit core consent for this profile." : `${childName(child)} is ready to play.`);
     });
   });
 
@@ -356,6 +564,90 @@
     await api("logout", {});
     await refresh();
   }));
+  byId("unlock-sign-out").addEventListener("click", event => run(event.currentTarget, async () => {
+    await api("logout", {});
+    byId("unlock-form").reset();
+    await refresh();
+  }));
+  byId("setup-refresh").addEventListener("click", event => run(event.currentTarget, refresh));
+  byId("verify-resend").addEventListener("click", event => run(event.currentTarget, async () => {
+    await api("account/verification", {});
+    message("Verification email requested. Check your inbox.");
+  }));
+  byId("verify-email").addEventListener("click", event => run(event.currentTarget, async () => {
+    await api("account/verify", { token: verificationToken });
+    verificationToken = null;
+    clearAccountLink();
+    await refresh();
+    message("Caregiver email verified.");
+  }));
+  byId("open-recovery").addEventListener("click", () => {
+    message("");
+    byId("recovery-email").value = byId("account-email").value;
+    showRecover();
+    byId("recovery-email").focus();
+  });
+  byId("close-recovery").addEventListener("click", event => run(event.currentTarget, async () => {
+    recovering = false;
+    resetToken = null;
+    clearAccountLink();
+    await refresh();
+  }));
+  byId("recovery-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const { email } = Object.fromEntries(new FormData(form));
+    run(event.submitter, async () => {
+      await api("account/recovery", { email });
+      form.reset();
+      message("If this email belongs to a verified caregiver, a password reset link will be sent.");
+    });
+  });
+  byId("reset-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const { password } = Object.fromEntries(new FormData(form));
+    run(event.submitter, async () => {
+      await api("account/reset", { token: resetToken, password });
+      recovering = false;
+      resetToken = null;
+      clearAccountLink();
+      form.reset();
+      await refresh();
+      message("Password changed. Sign in with your new password.");
+    });
+  });
+  byId("nickname-cancel").addEventListener("click", () => nicknameDialog.close());
+  byId("nickname-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const { nickname } = Object.fromEntries(new FormData(event.currentTarget));
+    run(event.submitter, async () => {
+      try {
+        await api("parent/child", { childId: nicknameChild, nickname });
+        nicknameDialog.close();
+        await refresh();
+        message("Nickname saved.");
+      } catch (error) {
+        message(error.message, byId("nickname-status"));
+      }
+    });
+  });
+  byId("tablet-downloads").addEventListener("toggle", async event => {
+    if (!event.currentTarget.open || !state.parent || !state.pilot || !isTablet()) return;
+    const request = ++downloadsRequest;
+    const list = byId("tablet-download-list");
+    const status = byId("tablet-download-status");
+    message("Loading drawings…", status);
+    try {
+      const { deviceId, children } = state.deviceId ? state : await api("player/state");
+      if (request !== downloadsRequest || !state.parent || !byId("tablet-downloads").open) return;
+      await window.CrayonDownloads.open(list, { deviceId, children });
+      if (request !== downloadsRequest) list.replaceChildren();
+      else message("", status);
+    } catch {
+      if (request === downloadsRequest) message("Drawings couldn’t be opened. Check the connection or reopen Downloads.", status);
+    }
+  });
 
   byId("close-avatar").addEventListener("click", closeAvatar);
   avatarDialog.addEventListener("cancel", event => {
@@ -414,5 +706,8 @@
     load();
   });
   window.addEventListener("pageshow", event => { if (event.persisted) load(); });
+  window.addEventListener("online", checkSession);
+  document.addEventListener("visibilitychange", checkSession);
+  window.setInterval(checkSession, 15_000);
   load();
 })();

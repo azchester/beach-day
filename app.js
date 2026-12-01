@@ -12,9 +12,7 @@
   var celebrateTimer = null;
   var profile = JSON.parse(document.getElementById("player-settings").textContent);
   var DEFAULT_KID = "assets/kid.png";
-  var personalizedKid = profile && profile.avatar;
-  var KID_IDLE = personalizedKid || DEFAULT_KID;
-  var KID_CELEBRATE = personalizedKid ? [personalizedKid] : [
+  var DEFAULT_CELEBRATION = [
     "assets/kid.png",
     "assets/kid-cele-1.png",
     "assets/kid-cele-2.png",
@@ -22,6 +20,12 @@
     "assets/kid-cele-2.png",
     "assets/kid-cele-3.png"
   ];
+  var personalizedKid = profile?.avatar || null;
+  var currentAvatarPath = profile?.avatarPath || personalizedKid;
+  var pendingAvatarPath = null;
+  var avatarRevision = 0;
+  var KID_IDLE = personalizedKid || DEFAULT_KID;
+  var KID_CELEBRATE = personalizedKid ? [personalizedKid] : DEFAULT_CELEBRATION;
   var KID_THINK = personalizedKid || "assets/kid-think.png";
   var KID_LOOK = personalizedKid || "assets/kid-look.png";
   var kidState = "still";
@@ -62,6 +66,20 @@
   var paintLabels = document.getElementById("paint-labels");
   var paintPots = document.getElementById("paint-pots");
   var paintSession = null;
+  var paintAttempt = null;
+  var paintLabelsByPot = null;
+  var paintCue = null;
+  var paintRetry = document.getElementById("paint-retry");
+  var pilot = profile && profile.pilot;
+  var tidyRules = pilot ? TidyPilot : TidePool;
+  var pathRules = pilot ? CrabPilot : CrabPath;
+  var pathAttempt = null, pathRun = null;
+  var tidyAttempt = null, tidyRun = null;
+  var pilotStatus = document.getElementById("pilot-status");
+  var pilotReady = BeachPilot.init(profile).catch(function () {
+    BeachPilot.status("This tablet could not open its local play storage.");
+  });
+  var checkingGame = false;
   var crayonScreen = document.getElementById("crayon-screen");
   var crayonBlobs = document.getElementById("crayon-blobs");
   var crayonLines = document.getElementById("crayon-lines");
@@ -76,7 +94,19 @@
   var crayonErasing = false;
   var crayonStrokes = [];
   var crayonPointer = null;
+  var crayonVisit = null;
+  var crayonReceipt = null;
+  var crayonFrozen = null;
+  var crayonShell = document.getElementById("crayon-shell");
+  var crayonShellDetail = document.getElementById("crayon-shell-detail");
+  var crayonRetrySave = document.getElementById("crayon-retry-save");
+  var picnicScreen = document.getElementById("picnic-screen");
+  var soundHuntScreen = document.getElementById("sound-hunt-screen");
   var puzzleSession = null;
+  var puzzleAttempt = null;
+  var puzzleCue = null;
+  var puzzleHintEventId = null;
+  var puzzleContinue = document.getElementById("puzzle-continue");
   var puzzlePos = {};
   var puzzleCell = 72;
   var puzzleTab = 16;
@@ -131,6 +161,7 @@
     hide(playAgainBtn);
     playAgainLabel.textContent = "Play again";
     hide(moreGamesBtn);
+    hide(puzzleContinue);
     stopCelebrate();
     maybeStartKidIdle();
   }
@@ -142,7 +173,10 @@
 
   function openPuzzlePeek() {
     if (!puzzleSession || !puzzlePeek || !puzzlePeekImg) return;
+    cancelPuzzleDrag();
     puzzlePeekImg.src = Puzzle.pictureSrc(puzzleSession);
+    if (puzzleAttempt) puzzleAttempt.evidence.previews++;
+    BeachPilot.event(puzzleAttempt, { action: "preview" });
     show(puzzlePeek);
     stopKidIdle();
   }
@@ -159,10 +193,8 @@
       img.draggable = false;
       img.addEventListener("error", function () {
         if (personalizedKid && img.getAttribute("src") === personalizedKid) {
-          personalizedKid = null;
-          KID_IDLE = KID_THINK = KID_LOOK = DEFAULT_KID;
-          KID_CELEBRATE = [DEFAULT_KID];
-          setKidSrc(DEFAULT_KID);
+          currentAvatarPath = null;
+          setPlayerAvatar(null);
           return;
         }
         if (img.getAttribute("src") === KID_IDLE) return;
@@ -190,6 +222,56 @@
       if (img.getAttribute("src") !== src) img.src = src;
     });
   }
+
+  function setPlayerAvatar(source) {
+    var previous = personalizedKid;
+    personalizedKid = source;
+    KID_IDLE = source || DEFAULT_KID;
+    KID_THINK = source || "assets/kid-think.png";
+    KID_LOOK = source || "assets/kid-look.png";
+    KID_CELEBRATE = source ? [source] : DEFAULT_CELEBRATION;
+    setKidSrc(KID_IDLE);
+    window.PicnicUI?.setAvatar?.(KID_IDLE);
+    window.SoundHuntUI?.setAvatar?.(KID_IDLE);
+    if (previous?.startsWith("blob:") && previous !== source) URL.revokeObjectURL(previous);
+  }
+
+  document.addEventListener("pilot-player-state", async function (event) {
+    var path = event.detail.avatar || null;
+    if (!path) {
+      avatarRevision++;
+      currentAvatarPath = pendingAvatarPath = null;
+      if (personalizedKid) setPlayerAvatar(null);
+      return;
+    }
+    if (path === currentAvatarPath) {
+      if (pendingAvatarPath && pendingAvatarPath !== path) {
+        avatarRevision++;
+        pendingAvatarPath = null;
+      }
+      return;
+    }
+    if (path === pendingAvatarPath) return;
+    if (!window.SnapdlyNative) {
+      currentAvatarPath = path;
+      setPlayerAvatar(path);
+      return;
+    }
+    var revision = ++avatarRevision;
+    pendingAvatarPath = path;
+    try {
+      var response = await fetch(path, { cache: "no-store" });
+      if (!response.ok) return;
+      var image = await response.blob();
+      if (revision !== avatarRevision) return;
+      currentAvatarPath = path;
+      setPlayerAvatar(URL.createObjectURL(image));
+    } catch {
+      // Keep the current authorized image while a new version loads.
+    } finally {
+      if (revision === avatarRevision) pendingAvatarPath = null;
+    }
+  });
 
   function stopCelebrate() {
     if (celebrateTimer) {
@@ -253,29 +335,79 @@
       el.classList.remove("kid-hint-target");
     });
     kidHint = null;
+    paintCue = null;
   }
 
   function currentKidHint() {
     if (activeGame === "tidy" && !session.complete) {
       var id = selectedId || session.sandIds[0];
-      var item = TidePool.itemById(session, id);
-      var pool = session.pools.find(function (pool) {
-        return TidePool.accepts(item, pool.id, session);
-      });
+      var poolId;
+      if (pilot) {
+        var cue = tidyRules.hint(session, selectedId);
+        if (!cue) return null;
+        session = cue.session;
+        id = cue.itemId;
+        poolId = cue.poolId;
+        if (tidyAttempt) Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
+      } else {
+        var item = tidyRules.itemById(session, id);
+        poolId = session.pools.find(function (pool) {
+          return tidyRules.accepts(item, pool.id, session);
+        })?.id;
+      }
+      if (!poolId) return null;
       return {
         text: selectedId ? "Try this pool!" : "Match this one to its pool!",
         targets: [
           sandEl.querySelector('[data-id="' + id + '"]'),
-          poolsEl.querySelector('[data-pool="' + pool.id + '"]')
-        ]
+          poolsEl.querySelector('[data-pool="' + poolId + '"]')
+        ],
+        tidy: { itemId: String(id), targetId: String(poolId) }
       };
     }
     if (activeGame === "path") {
-      var move = CrabPath.hintMove(pathSession);
+      if (pilot) {
+        var requested = pathRules.requestHint(pathSession);
+        var guidedChanged = requested.session.guided !== pathSession.guided;
+        pathSession = requested.session;
+        recordPathEvent("hint", {
+          targetId: String(requested.target ?? ""), outcome: requested.shown ? "shown" : "repeat",
+          origin: requested.origin, guidanceCount: requested.guidanceCount, shown: requested.shown
+        });
+        if (!requested.shown && !pathSession.guided) return null;
+        if (guidedChanged) renderPath();
+      }
+      var move = pathRules.hintMove(pathSession);
       if (move) return {
         text: "Hop here!",
         targets: [pathBoard.querySelector('[data-x="' + move.x + '"][data-y="' + move.y + '"]')]
       };
+    }
+    if (activeGame === "paint" && paintSession && !paintSession.complete) {
+      var pot = paintSession.selectedColor || Paint.palette(paintSession.pictureIndex).findIndex(function (_, i) {
+        return Paint.hasUnfilledColor(paintSession, i + 1);
+      }) + 1;
+      var region = paintSession.cells.find(function (cell) {
+        return cell.color === pot && !paintSession.filled[cell.id];
+      });
+      if (region) return {
+        text: "Match these marks!",
+        paint: { potId: pot, regionId: region.id },
+        targets: paintTargets(pot, region.id)
+      };
+    }
+    if (activeGame === "crayon" && crayonSession && !crayonSession.complete) {
+      var potButton = crayonPots.querySelector('[aria-pressed="true"]') || crayonPots.firstElementChild;
+      return { text: "Draw here!", targets: [potButton, crayonCanvas].filter(Boolean) };
+    }
+    if (activeGame === "puzzle" && puzzleSession && !puzzleSession.complete) {
+      var size = puzzleSession.rows * puzzleSession.cols;
+      for (var a = 0; a < size; a++) {
+        var b = Puzzle.neighbors(puzzleSession, a).filter(function (id) {
+          return id > a && Puzzle.canSnap(puzzleSession, a, id);
+        }).sort(function (x, y) { return x - y; })[0];
+        if (b !== undefined) return { text: "Try these two pieces!", puzzle: [a, b], targets: puzzleTargets([a, b]) };
+      }
     }
     return null;
   }
@@ -296,7 +428,22 @@
     void bubble.offsetWidth;
     bubble.textContent = hint.text;
     hint.targets.forEach(function (el) { el.classList.add("kid-hint-target"); });
-    kidHint = { bubble: bubble, targets: hint.targets, timer: window.setTimeout(clearKidHint, 5500) };
+    kidHint = { bubble: bubble, targets: hint.targets, timer: hint.puzzle ? null : window.setTimeout(function () {
+      clearKidHint();
+      if (pilot && activeGame === "path") pathSession = pathRules.clearHint(pathSession);
+    }, 5500) };
+    if (hint.paint) {
+      paintCue = hint.paint;
+      BeachPilot.event(paintAttempt, { action: "hint", ...paintCue, shown: true });
+    }
+    if (hint.puzzle) {
+      puzzleCue = hint.puzzle;
+      if (puzzleAttempt) puzzleAttempt.evidence.hints++;
+      puzzleHintEventId = BeachPilot.event(puzzleAttempt, {
+        action: "hint", itemId: String(puzzleCue[0]), targetId: String(puzzleCue[1])
+      });
+    }
+    if (hint.tidy) BeachPilot.event(tidyAttempt, { action: "hint", ...hint.tidy });
     playKidPose("hint");
     BeachSound.play("hint");
   }
@@ -458,8 +605,15 @@
     btn.type = "button";
     btn.className = "piece" + (inPool ? " in-pool" : "");
     btn.dataset.id = item.id;
-    btn.setAttribute("aria-label", item.label);
-    btn.innerHTML = art(item.kind, item.variant, item.color);
+    btn.setAttribute("aria-label", item.label || [item.size, item.color, item.kind].join(" "));
+    if (item.art) {
+      var image = document.createElement("img");
+      image.className = "tidy-pilot-piece size-" + item.size;
+      image.src = item.art;
+      image.alt = "";
+      image.draggable = false;
+      btn.append(image);
+    } else btn.innerHTML = art(item.kind, item.variant, item.color);
     return btn;
   }
 
@@ -474,6 +628,20 @@
   }
 
   function goMenu() {
+    closePaint("left");
+    if (crayonVisit) void BeachPilot.finish(crayonVisit, "left");
+    crayonVisit = null;
+    crayonReceipt = null;
+    crayonFrozen = null;
+    if (crayonShellDetail.open) crayonShellDetail.close();
+    closePuzzleAttempt("left");
+    if (tidyAttempt?.outcome === "open") void BeachPilot.finish(tidyAttempt, "left");
+    if (pathAttempt?.outcome === "open") void BeachPilot.finish(pathAttempt, "left");
+    tidyAttempt = pathAttempt = null;
+    if (activeGame === "picnic") PicnicUI.close();
+    if (activeGame === "sound-hunt") SoundHuntUI.close();
+    hide(picnicScreen);
+    hide(soundHuntScreen);
     BeachSound.stopEffects();
     stopKidIdle();
     window.clearTimeout(hopTimer);
@@ -500,7 +668,7 @@
     activeGame = game;
     drag = null;
     hide(menuScreen);
-    [playScreen, pathScreen, puzzleScreen, paintScreen, crayonScreen].forEach(function (activity) {
+    [playScreen, pathScreen, puzzleScreen, paintScreen, crayonScreen, picnicScreen, soundHuntScreen].forEach(function (activity) {
       if (activity === screen) show(activity);
       else hide(activity);
     });
@@ -591,6 +759,7 @@
   function showPicturePicker(game) {
     if (picturePicker.open) return;
     picturePickerGame = game;
+    if (activeGame === "paint") BeachPilot.pause(paintAttempt);
     var current = game === "paint" ? paintSession : crayonSession;
     pictureChoices.querySelectorAll("[data-picture-index]").forEach(function (button) {
       var selected = activeGame === game && current.pictureIndex === Number(button.dataset.pictureIndex);
@@ -600,6 +769,14 @@
     picturePicker.showModal();
     picturePicker.scrollTop = 0;
   }
+
+  picturePicker.addEventListener("close", function () {
+    if (activeGame === "paint") BeachPilot.resume(paintAttempt);
+    if (picturePickerGame === "crayon" && activeGame !== "crayon" && crayonVisit) {
+      void BeachPilot.finish(crayonVisit, "left");
+      crayonVisit = null;
+    }
+  });
 
   pictureChoices.addEventListener("click", function (event) {
     var choice = event.target.closest("[data-picture-index]");
@@ -618,9 +795,65 @@
     return difficultyPicker.open || puzzlePicker.open || picturePicker.open;
   }
 
-  function openGame(game) {
-    if (pickerOpen()) return;
+  async function recommend(activity, candidate, recent) {
+    try {
+      const response = await fetch("/api/player/recommendation", {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500),
+        body: JSON.stringify({
+          activity, round: candidate.from, options: [candidate.kind],
+          evidence: {
+            cleanBoards: recent.filter(board => board.clean).length,
+            hints: recent.reduce((sum, board) => sum + (board.hints || 0), 0),
+            mistakes: recent.reduce((sum, board) => sum + (board.mistakes || board.errors.length), 0),
+            distinctTargets: new Set(recent.flatMap(board => board.targets || [])).size
+          }
+        })
+      });
+      if (response.ok) return (await response.json()).recommendation;
+    } catch { /* Continue with the normal lesson progression. */ }
+    return null;
+  }
+
+  async function openGame(game) {
+    if (pickerOpen() || checkingGame) return;
+    if (pilot) {
+      checkingGame = true;
+      await pilotReady;
+      var authorized = await BeachPilot.probe();
+      checkingGame = false;
+      if (!authorized) return;
+      BeachPilot.status("");
+    }
+    if (game === "picnic") {
+      showActivity("picnic", picnicScreen);
+      PicnicUI.open(picnicScreen, {
+        onExit: goMenu, avatar: KID_IDLE, pilot: pilot ? BeachPilot : null, childId: profile?.childId,
+        recommend: pilot ? recommend : null
+      });
+      return;
+    }
+    if (game === "sound-hunt") {
+      showActivity("sound-hunt", soundHuntScreen);
+      SoundHuntUI.open(soundHuntScreen, {
+        onExit: goMenu, avatar: KID_IDLE, pilot: pilot ? BeachPilot : null, childId: profile?.childId,
+        recommend: pilot ? recommend : null
+      });
+      return;
+    }
+    if (pilot && game === "puzzle") {
+      puzzlePicker.showModal();
+      return;
+    }
+    if (pilot && (game === "tidy" || game === "path")) {
+      leveledGames[game].screen.querySelector("[data-change-difficulty]").hidden = true;
+      leveledGames[game].start();
+      return;
+    }
     if (pictureGames[game]) {
+      if (game === "crayon" && pilot && !crayonVisit) {
+        crayonVisit = BeachPilot.begin("crayon", { contentId: "visit", evidence: { receipt: false } });
+        if (crayonVisit) crayonVisit.evidence.visitId = crayonVisit.id;
+      }
       showPicturePicker(game);
       return;
     }
@@ -745,27 +978,75 @@
     BeachSound.stopEffects();
     hideCheer();
     if (activeGame === "path") {
-      pathSession = CrabPath.playAgain(pathSession);
+      if (pilot) {
+        startPath();
+        return;
+      }
+      pathSession = pathRules.playAgain(pathSession);
       renderPath();
     } else {
       selectedId = null;
-      session = TidePool.playAgain(session);
+      if (pilot) {
+        session = tidyRules.createSession({
+          childId: profile.childId, ...BeachPilot.progress("tidy"), previousCollection: session.collectionIndex
+        });
+        tidyRun = crypto.randomUUID();
+        beginTidyBoard();
+      } else session = tidyRules.playAgain(session);
       renderTidy();
     }
+  });
+
+  puzzleContinue.addEventListener("click", function () {
+    if (activeGame !== "puzzle" || !pilot || !puzzleSession?.complete) return;
+    var nextLevel = pilotPuzzleLevel();
+    dealPuzzle(nextLevel, puzzleSession.pictureIndex, nextLevel === puzzleSession.difficulty ? "retry" : "continue");
   });
 
   function startTidy(difficulty, restartRound) {
     var roundIndex = restartRound ? session.roundIndex : 0;
     selectedId = null;
-    session = TidePool.createSessionAt(roundIndex, { difficulty: difficulty });
+    if (pilot) {
+      session = tidyRules.createSession({ childId: profile.childId, ...BeachPilot.progress("tidy") });
+      tidyRun = crypto.randomUUID();
+      beginTidyBoard();
+    } else session = tidyRules.createSessionAt(roundIndex, { difficulty: difficulty });
     showActivity("tidy", playScreen);
     renderTidy();
+  }
+
+  function beginTidyBoard() {
+    tidyAttempt = BeachPilot.begin("tidy", {
+      runId: tidyRun, contentId: "tidy-" + session.circuit + "-" + (session.roundIndex + 1),
+      evidence: tidyRules.evidence(session)
+    });
+    if (session.practiceHint) {
+      BeachPilot.event(tidyAttempt, {
+        action: "hint", itemId: session.practiceHint.itemId, targetId: session.practiceHint.poolId, outcome: "automatic"
+      });
+    }
+  }
+
+  function poolCriteria(pool) {
+    var criteria = pool.criteria;
+    var cues = [];
+    if (criteria.kind) {
+      var example = {
+        rock: art("rock", "pebble", "gray"),
+        shell: art("shell", "scallop", "peach"),
+        sandcastle: art("sandcastle", "mound", "sand")
+      }[criteria.kind];
+      cues.push('<span class="tidy-kind-sample">' + example + "</span>");
+    }
+    if (criteria.color) cues.push('<span class="tidy-pool-swatch is-' + criteria.color + '"></span>');
+    if (criteria.size) cues.push('<span class="tidy-pool-size is-' + criteria.size + '"></span>');
+    return cues.join("");
   }
 
   function renderSand() {
     sandEl.innerHTML = "";
     session.sandIds.forEach(function (id) {
-      var item = TidePool.itemById(session, id);
+      var item = tidyRules.itemById(session, id);
       var btn = pieceButton(item, false);
       if (item.id === selectedId) btn.classList.add("selected");
       sandEl.appendChild(btn);
@@ -775,7 +1056,8 @@
 
   function renderPools() {
     poolsEl.innerHTML = "";
-    var round = TidePool.currentRound(session);
+    var round = tidyRules.currentRound(session);
+    poolsEl.classList.toggle("tidy-many-pools", round.pools.length > 3);
     round.pools.forEach(function (pool) {
       var el = document.createElement("div");
       el.className = "pool";
@@ -783,15 +1065,15 @@
       el.setAttribute("role", "group");
       el.setAttribute("aria-label", pool.picture === "orange-shell" ? "orange shells" : pool.label);
       el.innerHTML =
-        '<div class="pool-art' + (pool.picture === "rock" ? " is-pair" : "") + '">' +
-        poolPicture(pool.picture) +
+        '<div class="pool-art' + (!pool.criteria && pool.picture === "rock" ? " is-pair" : "") + '">' +
+        (pool.criteria ? poolCriteria(pool) : poolPicture(pool.picture)) +
         "</div>" +
         '<div class="pool-catch" data-catch="' +
         pool.id +
         '"></div>';
       var catcher = el.querySelector(".pool-catch");
       session.placed[pool.id].forEach(function (id) {
-        var item = TidePool.itemById(session, id);
+        var item = tidyRules.itemById(session, id);
         catcher.appendChild(pieceButton(item, true));
       });
       poolsEl.appendChild(el);
@@ -800,9 +1082,14 @@
 
   function renderTidy() {
     clearKidHint();
-    roundProgress.textContent = (session.roundIndex + 1) + "/" + TidePool.ROUND_COUNT;
+    roundProgress.textContent = (session.roundIndex + 1) + "/" + tidyRules.ROUND_COUNT;
     renderSand();
     renderPools();
+    if (session.practiceHint && session.sandIds.includes(session.practiceHint.itemId)) {
+      var item = sandEl.querySelector('[data-id="' + session.practiceHint.itemId + '"]');
+      var pool = poolsEl.querySelector('[data-pool="' + session.practiceHint.poolId + '"]');
+      [item, pool].filter(Boolean).forEach(function (el) { el.classList.add("kid-hint-target"); });
+    }
   }
 
   function poolFromPoint(x, y) {
@@ -862,12 +1149,19 @@
 
     btn.addEventListener("pointerup", finishPointer);
     btn.addEventListener("pointercancel", finishPointer);
+    btn.addEventListener("lostpointercapture", finishPointer);
   }
 
   function tryDrop(itemId, poolEl) {
-    if (!poolEl) return false;
-    var result = TidePool.drop(session, itemId, poolEl.dataset.pool);
+    if (!poolEl || session.complete) return false;
+    var result = tidyRules.drop(session, itemId, poolEl.dataset.pool);
     session = result.session;
+    if (tidyAttempt) Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
+    BeachPilot.event(tidyAttempt, {
+      action: "placement", itemId: String(itemId), targetId: poolEl.dataset.pool,
+      outcome: result.ok ? "matched" : "mismatch",
+      response: result.response, assisted: result.assisted, corrected: result.corrected, matching: result.matching
+    }, session.complete);
     selectedId = result.ok ? null : itemId;
     renderTidy();
     var fresh = poolsEl.querySelector('[data-pool="' + poolEl.dataset.pool + '"]');
@@ -883,12 +1177,19 @@
     return true;
   }
 
+  function recordTidyCancellation(id) {
+    if (!tidyAttempt) return;
+    session = tidyRules.cancelPlacement(session);
+    Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
+    BeachPilot.event(tidyAttempt, { action: "canceled", itemId: String(id) });
+  }
+
   function finishPointer(event) {
     if (!drag || drag.pointerId !== event.pointerId) return;
     var btn = drag.btn;
     var id = drag.id;
     var moved = drag.moved;
-    var canceled = event.type === "pointercancel";
+    var canceled = event.type !== "pointerup";
     var poolEl = canceled ? null : poolFromPoint(event.clientX, event.clientY);
     drag = null;
     btn.classList.remove("dragging");
@@ -898,35 +1199,62 @@
     btn.style.height = "";
 
     if (canceled) {
+      recordTidyCancellation(id);
       renderTidy();
     } else if (!moved) {
       selectedId = selectedId === id ? null : id;
       renderTidy();
     } else if (!tryDrop(id, poolEl)) {
+      if (!poolEl) recordTidyCancellation(id);
       BeachSound.play("setDown");
       renderTidy();
     }
   }
 
   poolsEl.addEventListener("click", function (event) {
-    if (!selectedId) return;
+    if (drag || !selectedId) return;
     var poolEl = event.target.closest ? event.target.closest("[data-pool]") : null;
     tryDrop(selectedId, poolEl);
   });
 
-  function afterTidyRound() {
+  async function afterTidyRound() {
+    if (pilot) {
+      var attempt = tidyAttempt;
+      var saved = await BeachPilot.finish(attempt, "completed");
+      if (tidyAttempt !== attempt || activeGame !== "tidy") return;
+      if (!saved) return;
+      if (session.circuitComplete) {
+        var groupComplete = BeachPilot.progress("tidy").group > session.group;
+        cheerWords.textContent = groupComplete ? "All tidy!" : "Ready for another collection?";
+        playAgainLabel.textContent = groupComplete ? "Play again" : "Continue";
+        show(cheerEl);
+        celebrateKid();
+        show(playAgainBtn);
+        show(moreGamesBtn);
+        return;
+      }
+      celebrateKid();
+      cheerTimer = window.setTimeout(function () {
+        session = tidyRules.advance(session);
+        selectedId = null;
+        hideCheer();
+        beginTidyBoard();
+        renderTidy();
+      }, reduceMotion ? 650 : 1350);
+      return;
+    }
     selectedId = null;
     celebrateKid();
-    if (session.roundIndex >= TidePool.ROUND_COUNT - 1) {
+    if (session.roundIndex >= tidyRules.ROUND_COUNT - 1) {
       cheerWords.textContent = "All tidy!";
       show(cheerEl);
-      session = TidePool.advance(session);
+      session = tidyRules.advance(session);
       show(playAgainBtn);
       show(moreGamesBtn);
       return;
     }
     cheerTimer = window.setTimeout(function () {
-      session = TidePool.advance(session);
+      session = tidyRules.advance(session);
       hideCheer();
       renderTidy();
     }, reduceMotion ? 650 : 1350);
@@ -934,26 +1262,44 @@
 
   function startPath(difficulty, restartRound) {
     var levelIndex = restartRound ? pathSession.levelIndex : 0;
-    pathSession = CrabPath.createSessionAt(levelIndex, { difficulty: difficulty });
+    pathSession = pathRules.createSessionAt(levelIndex, { difficulty: difficulty, readiness: BeachPilot.progress("path").readiness });
+    if (pilot) {
+      pathRun = crypto.randomUUID();
+      beginPathBoard();
+    }
     showActivity("path", pathScreen);
     renderPath();
   }
 
+  function beginPathBoard() {
+    pathAttempt = BeachPilot.begin("path", {
+      runId: pathRun, contentId: "path-" + pathSession.opening.start + "-" + pathSession.opening.goal,
+      evidence: pathRules.evidence(pathSession)
+    });
+  }
+
+  function recordPathEvent(action, observation, terminal = false) {
+    if (!pathAttempt) return;
+    Object.assign(pathAttempt.evidence, pathRules.evidence(pathSession));
+    BeachPilot.event(pathAttempt, { action, ...observation }, terminal);
+  }
+
   function renderPath() {
     clearKidHint();
-    var level = CrabPath.currentLevel(pathSession);
-    var moves = CrabPath.legalMoves(pathSession);
+    var level = pathRules.currentLevel(pathSession);
+    var moves = pathRules.legalMoves(pathSession);
     var legal = {};
     moves.forEach(function (m) {
       legal[m.x + "," + m.y] = true;
     });
-    pathProgress.textContent = (pathSession.levelIndex + 1) + "/" + CrabPath.PATH_COUNT;
+    pathProgress.textContent = (pathSession.levelIndex + 1) + "/" + pathRules.PATH_COUNT;
     pathBoard.innerHTML = "";
     for (var y = 0; y < level.height; y++) {
       var row = document.createElement("div");
       row.className = "path-row";
       for (var x = 0; x < level.width; x++) {
-        var type = CrabPath.cellAt(pathSession, x, y);
+        var type = pathRules.cellAt(pathSession, x, y);
+        if (type === "bucket") type = "goal";
         var here = pathSession.crab.x === x && pathSession.crab.y === y;
         var btn = document.createElement("button");
         btn.type = "button";
@@ -980,7 +1326,20 @@
     if (!tile || !pathSession || pathSession.complete) return;
     var x = Number(tile.dataset.x);
     var y = Number(tile.dataset.y);
-    var result = CrabPath.step(pathSession, x, y);
+    var result = pathRules.step(pathSession, x, y);
+    if (pilot) {
+      var guidedChanged = pathSession.guided !== result.session.guided;
+      pathSession = result.session;
+      recordPathEvent("move", {
+        targetId: String(result.target ?? ""), outcome: result.outcome, origin: result.origin,
+        targetKind: result.targetKind, adjacent: result.adjacent, mode: result.mode,
+        guidanceCount: result.guidanceCount, revisit: result.revisit, followedCue: result.followedCue
+      }, pathSession.complete);
+      if (guidedChanged) {
+        renderPath();
+        tile = pathBoard.querySelector('[data-x="' + x + '"][data-y="' + y + '"]');
+      }
+    }
     if (!result.ok) {
       BeachSound.play("retry");
       pulse(tile, "wiggle");
@@ -996,19 +1355,31 @@
     else reactKid("nod", {});
   });
 
-  function afterPath() {
+  async function afterPath() {
+    if (pilot) {
+      var attempt = pathAttempt;
+      var saved = await BeachPilot.finish(attempt, "completed", {}, pathSession.levelIndex === 8 ? pathRun : undefined);
+      if (!saved || pathAttempt !== attempt || activeGame !== "path") return;
+      var finished = pathSession;
+      pathSession = pathRules.recordDetour(finished, attempt.id);
+      if (pathSession !== finished) void BeachPilot.preference("path", "readiness", pathSession.readiness);
+    }
     celebrateKid();
     pathScreen.querySelector(".path-kid").classList.add("is-cheering");
-    if (pathSession.levelIndex >= CrabPath.PATH_COUNT - 1) {
+    if (pathSession.levelIndex >= pathRules.PATH_COUNT - 1) {
       cheerWords.textContent = "You found the bucket!";
       show(cheerEl);
-      pathSession = CrabPath.advance(pathSession);
+      pathSession = pathRules.advance(pathSession);
       show(playAgainBtn);
       show(moreGamesBtn);
       return;
     }
     cheerTimer = window.setTimeout(function () {
-      pathSession = CrabPath.advance(pathSession);
+      pathSession = pathRules.advance(pathSession);
+      if (pilot) {
+        beginPathBoard();
+        if (pathSession.hardCheck) void BeachPilot.preference("path", "readiness", pathSession.readiness);
+      }
       hideCheer();
       renderPath();
     }, reduceMotion ? 650 : 1350);
@@ -1095,7 +1466,7 @@
       button.appendChild(img);
       button.addEventListener("click", function () {
         puzzlePicker.close();
-        dealPuzzle(activeDifficulty, index);
+        dealPuzzle(pilot ? pilotPuzzleLevel() : activeDifficulty, index);
         choosePuzzle.focus();
       });
       puzzleOptions.appendChild(button);
@@ -1112,7 +1483,7 @@
     var field = puzzleField.getBoundingClientRect();
     if (!field.width || !field.height || (field.width === puzzleSize.w && field.height === puzzleSize.h)) return;
 
-    if (drag && drag.kind === "jig") finishJig({ pointerId: drag.pointerId, type: "pointercancel" });
+    cancelPuzzleDrag();
     var resized = PuzzleLayout.resizePieces(
       puzzlePos, puzzleSize, fieldSize(field), puzzleSession.rows, puzzleDealCell
     );
@@ -1155,6 +1526,9 @@
 
   function tidyPuzzle() {
     if (!puzzleSession || puzzleSession.complete || peekOpen()) return;
+    cancelPuzzleDrag();
+    if (puzzleAttempt) puzzleAttempt.evidence.tidyUses++;
+    BeachPilot.event(puzzleAttempt, { action: "tidy" });
     BeachSound.play("sweep");
     var field = puzzleField.getBoundingClientRect();
     var kid = puzzleScreen.querySelector(".puzzle-kid");
@@ -1174,10 +1548,22 @@
     applyPuzzlePos();
   }
 
-  function dealPuzzle(difficulty, pictureIndex) {
+  function dealPuzzle(difficulty, pictureIndex, entry = "gallery") {
+    var precedingAttemptId = entry === "gallery" ? null : puzzleAttempt?.id;
+    closePuzzleAttempt("restarted");
     showActivity("puzzle", puzzleScreen);
     closePuzzlePeek();
     puzzleSession = Puzzle.createSession({ difficulty: difficulty, pictureIndex: pictureIndex });
+    puzzleCue = null;
+    puzzleScreen.querySelector("[data-change-difficulty]").hidden = Boolean(pilot);
+    puzzleAttempt = BeachPilot.begin("puzzle", {
+      contentId: Puzzle.pictureSrc(puzzleSession).split("/").pop().split(".")[0],
+      evidence: {
+        entry, ...(precedingAttemptId ? { previousAttemptId: precedingAttemptId } : {}),
+        pieces: puzzleSession.rows * puzzleSession.cols, hints: 0, largestGroup: 1,
+        joins: 0, assistedJoins: 0, previews: 0, tidyUses: 0
+      }
+    });
 
     // Keep a loose pile on the lower sand and leave room above to assemble the picture.
     var field = puzzleField.getBoundingClientRect();
@@ -1284,6 +1670,26 @@
       puzzleField.appendChild(btn);
       bindJigDrag(btn, id);
     }
+    if (puzzleCue && kidHint) {
+      kidHint.targets = puzzleTargets(puzzleCue);
+      kidHint.targets.forEach(function (element) { element.classList.add("kid-hint-target"); });
+    }
+  }
+
+  function pilotPuzzleLevel() {
+    return { 9: "easy", 16: "medium", 25: "hard" }[BeachPilot.progress("puzzle").pieces];
+  }
+
+  function puzzleTargets(pair) {
+    return pair.map(function (id) { return puzzleField.querySelector('[data-id="' + id + '"]'); }).filter(Boolean);
+  }
+
+  function closePuzzleAttempt(outcome) {
+    cancelPuzzleDrag();
+    if (puzzleAttempt?.outcome === "open") void BeachPilot.finish(puzzleAttempt, outcome);
+    puzzleAttempt = null;
+    puzzleCue = null;
+    puzzleHintEventId = null;
   }
 
   function groupIds(id) {
@@ -1310,6 +1716,7 @@
       drag = {
         kind: "jig",
         pointerId: event.pointerId,
+        button: btn,
         ids: ids,
         starts: starts,
         unclamped: unclamped,
@@ -1327,37 +1734,52 @@
       } catch (err) {}
     });
 
-    btn.addEventListener("pointermove", function (event) {
-      if (peekOpen()) return;
-      if (!drag || drag.kind !== "jig" || drag.pointerId !== event.pointerId) return;
-      var dx = event.clientX - drag.x;
-      var dy = event.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-      drag.moved = true;
-      drag.ids.forEach(function (pid) {
-        drag.unclamped[pid] = { x: drag.starts[pid].x + dx, y: drag.starts[pid].y + dy };
-        puzzlePos[pid] = { x: drag.unclamped[pid].x, y: drag.unclamped[pid].y };
-      });
-      var size = fieldSize();
-      puzzlePos = PuzzleLayout.clampGroup(puzzlePos, drag.ids, size.box, size.w, size.h);
-      applyPuzzlePos();
-    });
-
+    btn.addEventListener("pointermove", moveJig);
     btn.addEventListener("pointerup", finishJig);
     btn.addEventListener("pointercancel", finishJig);
+    btn.addEventListener("lostpointercapture", finishJig);
+  }
+
+  function cancelPuzzleDrag() {
+    if (drag?.kind === "jig") finishJig({ pointerId: drag.pointerId, type: "pointercancel" });
+  }
+
+  function moveJig(event) {
+    if (peekOpen() || drag?.kind !== "jig" || drag.pointerId !== event.pointerId) return;
+    var dx = event.clientX - drag.x;
+    var dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    drag.ids.forEach(function (id) {
+      drag.unclamped[id] = { x: drag.starts[id].x + dx, y: drag.starts[id].y + dy };
+      puzzlePos[id] = drag.unclamped[id];
+    });
+    var size = fieldSize();
+    puzzlePos = PuzzleLayout.clampGroup(puzzlePos, drag.ids, size.box, size.w, size.h);
+    applyPuzzlePos();
   }
 
   function finishJig(event) {
     if (!drag || drag.kind !== "jig" || drag.pointerId !== event.pointerId) return;
+    var canceled = event.type !== "pointerup";
+    if (!canceled) moveJig(event);
     var ids = drag.ids;
     var unclamped = drag.unclamped;
     var moved = drag.moved;
+    var starts = drag.starts;
+    var button = drag.button;
     drag = null;
+    if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
     ids.forEach(function (pid) {
       var el = puzzleField.querySelector('[data-id="' + pid + '"]');
       if (el) el.classList.remove("dragging");
+      if (canceled) puzzlePos[pid] = starts[pid];
     });
-    if (!moved || event.type === "pointercancel") return;
+    if (canceled) {
+      if (moved) applyPuzzlePos();
+      return;
+    }
+    if (!moved) return;
     var snapped = trySnapGroup(ids, unclamped);
     if (snapped) {
       reactKid("nod", { won: puzzleSession.complete });
@@ -1375,47 +1797,59 @@
     return puzzlePos[id];
   }
 
+  function closestPuzzleSeat(ids, raw, limit) {
+    var best = null;
+    ids.slice().sort(function (a, b) { return a - b; }).forEach(function (moving) {
+      Puzzle.neighbors(puzzleSession, moving).slice().sort(function (a, b) { return a - b; }).forEach(function (fixed) {
+        if (!Puzzle.canSnap(puzzleSession, moving, fixed)) return;
+        var a = Puzzle.rowCol(puzzleSession, moving), b = Puzzle.rowCol(puzzleSession, fixed);
+        var from = unclampedPos(raw, moving);
+        var seat = PuzzleLayout.snapSeat(from, puzzlePos[fixed], a.col - b.col, a.row - b.row, puzzleCell);
+        var dist = Math.hypot(seat.x - from.x, seat.y - from.y);
+        if (dist <= limit && (!best || dist < best.dist)) best = { moving, fixed, dist, dx: seat.x - from.x, dy: seat.y - from.y };
+      });
+    });
+    return best;
+  }
+
   function trySnapGroup(ids, raw) {
-    var i;
-    var n;
-    var nid;
-    var neighbors;
-    for (i = 0; i < ids.length; i++) {
-      neighbors = Puzzle.neighbors(puzzleSession, ids[i]);
-      for (n = 0; n < neighbors.length; n++) {
-        nid = neighbors[n];
-        if (ids.indexOf(nid) !== -1) continue;
-        if (!Puzzle.canSnap(puzzleSession, ids[i], nid)) continue;
-        var rcA = Puzzle.rowCol(puzzleSession, ids[i]);
-        var rcB = Puzzle.rowCol(puzzleSession, nid);
-        var from = unclampedPos(raw, ids[i]);
-        // Use unclamped starts+dx/dy; a clamped draw pos would miss an off-field seat.
-        var seat = PuzzleLayout.snapSeat(
-          from,
-          puzzlePos[nid],
-          rcA.col - rcB.col,
-          rcA.row - rcB.row,
-          puzzleCell
-        );
-        if (!seat.ok) continue;
-        var result = Puzzle.snap(puzzleSession, ids[i], nid);
-        if (!result.ok) continue;
-        puzzleSession = result.session;
-        BeachSound.play("snap");
-        var dx = seat.x - from.x;
-        var dy = seat.y - from.y;
-        ids.forEach(function (pid) {
-          var p = unclampedPos(raw, pid);
-          puzzlePos[pid] = { x: p.x + dx, y: p.y + dy };
-        });
-        var size = fieldSize();
-        puzzlePos = PuzzleLayout.clampGroup(puzzlePos, groupIds(ids[0]), size.box, size.w, size.h);
-        renderPuzzle();
-        if (puzzleSession.complete) afterPuzzle();
-        return true;
+    var seat = closestPuzzleSeat(ids, raw, puzzleCell / 3);
+    if (!seat) return false;
+    var dropId = pilot ? crypto.randomUUID() : null;
+    var first = ids[0];
+    while (seat) {
+      ids.forEach(function (id) {
+        var point = unclampedPos(raw, id);
+        puzzlePos[id] = { x: point.x + seat.dx, y: point.y + seat.dy };
+      });
+      puzzleSession = Puzzle.snap(puzzleSession, seat.moving, seat.fixed).session;
+      ids = groupIds(first);
+      var cued = puzzleCue && groupIds(puzzleCue[0]).includes(puzzleCue[1]);
+      var hintEventId = cued ? puzzleHintEventId : null;
+      if (cued) {
+        puzzleCue = null;
+        puzzleHintEventId = null;
+        clearKidHint();
       }
+      if (puzzleAttempt) {
+        puzzleAttempt.evidence.largestGroup = Math.max(puzzleAttempt.evidence.largestGroup, ids.length);
+        puzzleAttempt.evidence.joins++;
+        if (cued) puzzleAttempt.evidence.assistedJoins++;
+      }
+      BeachPilot.event(puzzleAttempt, {
+        action: "join", itemId: String(seat.moving), targetId: String(seat.fixed),
+        outcome: cued ? "assisted" : "joined", dropId: dropId, groupSize: ids.length,
+        ...(hintEventId ? { hintEventId: hintEventId } : {})
+      }, puzzleSession.complete);
+      raw = null;
+      seat = closestPuzzleSeat(ids, raw, 1);
     }
-    return false;
+    BeachSound.play("snap");
+    var size = fieldSize();
+    puzzlePos = PuzzleLayout.clampGroup(puzzlePos, ids, size.box, size.w, size.h);
+    renderPuzzle();
+    if (puzzleSession.complete) void afterPuzzle();
+    return true;
   }
 
   function centerCompletedPuzzle() {
@@ -1427,7 +1861,14 @@
     applyPuzzlePos();
   }
 
-  function afterPuzzle() {
+  async function afterPuzzle() {
+    var attempt = puzzleAttempt;
+    var played = puzzleSession.rows * puzzleSession.cols;
+    if (pilot && !await BeachPilot.finish(attempt, "completed", {}, played === 25 ? attempt?.id : undefined)) {
+      BeachPilot.status("This tablet could not save the puzzle.");
+      return;
+    }
+    if (attempt !== puzzleAttempt || activeGame !== "puzzle") return;
     centerCompletedPuzzle();
     puzzleScreen.classList.add("is-won");
     cheerEl.classList.add("is-puzzle");
@@ -1436,12 +1877,49 @@
     celebrateKid();
     show(playAgainBtn);
     show(moreGamesBtn);
+    if (pilot && played < 25) {
+      puzzleContinue.textContent = BeachPilot.progress("puzzle").pieces > played ? "Continue" : "Try again";
+      show(puzzleContinue);
+      playAgainLabel.textContent = "Pick a picture";
+    }
   }
 
   function startPaint(pictureIndex) {
+    var previousAttemptId = paintSession?.complete && paintSession.pictureIndex === pictureIndex ? paintAttempt?.id : null;
+    closePaint("left");
     showActivity("paint", paintScreen);
     paintSession = Paint.createSession({ pictureIndex: pictureIndex });
+    var progress = BeachPilot.progress("paint");
+    var deal = PaintProgress.deal(profile?.childId || "prototype", progress.counts);
+    paintLabelsByPot = deal.labels;
+    paintAttempt = BeachPilot.begin("paint", {
+      contentId: Paint.pictureId(paintSession),
+      evidence: {
+        stage: deal.stage, stageCount: progress.counts?.[deal.stage] || 0,
+        labels: deal.labels.map(({ type, id }) => ({ type, id })),
+        ...(previousAttemptId ? { previousAttemptId } : {})
+      }
+    });
+    paintRetry.hidden = true;
     renderPaint();
+  }
+
+  function closePaint(outcome) {
+    if (paintAttempt?.outcome === "open") {
+      void BeachPilot.finish(paintAttempt, outcome);
+    } else if (paintAttempt && !paintRetry.hidden) {
+      void BeachPilot.discard(paintAttempt);
+    }
+    paintAttempt = null;
+    paintSession = null;
+    paintRetry.hidden = true;
+  }
+
+  function paintTargets(pot, region) {
+    return [
+      paintPots.querySelector('[data-color="' + pot + '"]'),
+      paintBlobs.querySelector('path[data-cell="' + region + '"]')
+    ].filter(Boolean);
   }
 
   function picturePreview(id, index) {
@@ -1496,20 +1974,11 @@
       if (paintSession.filled[cell.id]) {
         return;
       }
-      var label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      label.setAttribute("x", String(cell.lx != null ? cell.lx : 50));
-      label.setAttribute("y", String((cell.ly != null ? cell.ly : 50) + 0.35));
-      label.setAttribute("text-anchor", "middle");
-      label.setAttribute("dominant-baseline", "middle");
-      label.setAttribute("font-family", "Tahoma, Nunito, sans-serif");
-      label.setAttribute("font-size", fontSize);
-      label.setAttribute("font-weight", "700");
-      label.setAttribute("fill", "#1a1a1a");
+      var label = PaintProgress.draw(paintLabelsByPot[cell.color - 1], cell.lx ?? 50, cell.ly ?? 50, Number(fontSize));
       label.setAttribute("stroke", "#fff8ee");
       label.setAttribute("stroke-width", "0.85");
       label.setAttribute("paint-order", "stroke");
       label.setAttribute("data-cell", String(cell.id));
-      label.textContent = String(cell.color);
       if (paintLabels) paintLabels.appendChild(label);
       else paintBlobs.appendChild(label);
     });
@@ -1530,10 +1999,23 @@
       if (paintSession.selectedColor === n) btn.classList.add("is-on");
       btn.style.background = Paint.hex(name);
       btn.dataset.color = String(n);
-      btn.setAttribute("aria-label", btn.disabled ? name + " complete" : "color " + n);
-      btn.textContent = btn.disabled ? "✓" : String(n);
+      var mark = paintLabelsByPot[i];
+      btn.setAttribute("aria-label", btn.disabled ? mark.name + " complete" : "Paint " + mark.name);
+      btn.setAttribute("aria-pressed", String(paintSession.selectedColor === n));
+      if (btn.disabled) btn.textContent = "✓";
+      else {
+        var icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        icon.setAttribute("viewBox", "0 0 20 20");
+        icon.setAttribute("aria-hidden", "true");
+        icon.appendChild(PaintProgress.draw(mark, 10, 10, 16));
+        btn.appendChild(icon);
+      }
       paintPots.appendChild(btn);
     });
+    if (paintCue && kidHint) {
+      kidHint.targets = paintTargets(paintCue.potId, paintCue.regionId);
+      kidHint.targets.forEach(function (element) { element.classList.add("kid-hint-target"); });
+    }
   }
 
   paintPots.addEventListener("click", function (event) {
@@ -1541,31 +2023,86 @@
     if (!btn || btn.disabled || !paintSession) return;
     var result = Paint.selectColor(paintSession, Number(btn.dataset.color));
     if (!result.ok) return;
+    if (paintCue && Number(btn.dataset.color) !== paintCue.potId) clearKidHint();
+    BeachPilot.touch(paintAttempt);
     paintSession = result.session;
     BeachSound.play("color", Number(btn.dataset.color));
     renderPaint();
   });
 
-  function fillPaintRegion(event) {
+  function paintRegionForTap(event) {
     var node = event.target.closest ? event.target.closest("[data-cell]") : event.target;
-    if (!node || !node.getAttribute || !paintSession) return;
-    var id = Number(node.getAttribute("data-cell"));
-    if (id !== id) return;
+    if (!node || !node.hasAttribute?.("data-cell")) return null;
+    if (paintLabels.contains(node)) return Number(node.dataset.cell);
+    if (!paintBlobs.contains(node)) return null;
+
+    var screenPoint = new DOMPoint(event.clientX, event.clientY);
+    var pointOn = function (path) { return screenPoint.matrixTransform(path.getScreenCTM().inverse()); };
+    var targetPoint = pointOn(node);
+    if (node.isPointInStroke(targetPoint)) {
+      var sharedOutline = Array.from(paintBlobs.querySelectorAll("path[data-cell]")).some(function (path) {
+        return path !== node && path.isPointInStroke(pointOn(path));
+      });
+      if (sharedOutline) return null;
+    }
+    return node.isPointInFill(targetPoint) ? Number(node.dataset.cell) : null;
+  }
+
+  function fillPaintRegion(event) {
+    if (!paintSession?.selectedColor || paintSession.complete) return;
+    var id = paintRegionForTap(event);
+    if (!Number.isInteger(id) || paintSession.filled[id]) return;
     var result = Paint.fill(paintSession, id);
+    BeachPilot.event(paintAttempt, { action: "response", potId: paintSession.selectedColor, regionId: id }, result.session.complete);
     if (!result.ok) {
-      if (!paintSession.filled[id]) BeachSound.play("retry");
-      pulse(paintBlobs.querySelector('path[data-cell="' + id + '"]'), "wiggle");
+      BeachSound.play("retry");
+      var path = paintBlobs.querySelector('path[data-cell="' + id + '"]');
+      if (reduceMotion) {
+        path.classList.add("paint-mismatch");
+        window.setTimeout(function () { path.classList.remove("paint-mismatch"); }, 450);
+      } else pulse(path, "wiggle");
       return;
     }
+    if (paintCue?.regionId === id) clearKidHint();
     paintSession = result.session;
     BeachSound.play("paint");
     renderPaint();
-    if (paintSession.complete) afterPicture(paintScreen);
+    if (paintSession.complete) void finishPaint();
     else reactKid("nod", {});
   }
 
-  paintBlobs.addEventListener("click", fillPaintRegion);
-  paintLabels.addEventListener("click", fillPaintRegion);
+  document.getElementById("paint-page").addEventListener("click", fillPaintRegion);
+
+  async function finishPaint() {
+    var attempt = paintAttempt;
+    paintRetry.disabled = true;
+    var saved = !pilot || await BeachPilot.finish(attempt, "completed", {}, attempt?.id);
+    if (paintAttempt !== attempt) return;
+    paintRetry.disabled = false;
+    paintRetry.hidden = saved;
+    if (saved) afterPicture(paintScreen);
+  }
+
+  paintRetry.addEventListener("click", finishPaint);
+  document.addEventListener("pilot-status", function (event) {
+    pilotStatus.textContent = event.detail;
+    pilotStatus.hidden = !event.detail;
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      if (activeGame === "tidy" && drag) finishPointer({ pointerId: drag.pointerId, type: "pointercancel" });
+      BeachPilot.pause(paintAttempt);
+      cancelPuzzleDrag();
+      BeachPilot.pause(puzzleAttempt);
+      BeachPilot.pause(pathAttempt);
+      BeachPilot.pause(tidyAttempt);
+    } else {
+      if (!picturePicker.open) BeachPilot.resume(paintAttempt);
+      BeachPilot.resume(puzzleAttempt);
+      BeachPilot.resume(pathAttempt);
+      BeachPilot.resume(tidyAttempt);
+    }
+  });
 
   function afterPicture(screen) {
     screen.classList.add("is-won");
@@ -1693,6 +2230,13 @@
     showActivity("crayon", crayonScreen);
     crayonEndDraw();
     crayonSession = Crayon.createSession({ pictureIndex: pictureIndex });
+    crayonReceipt = null;
+    crayonFrozen = null;
+    crayonDone.textContent = "✓ Done";
+    crayonDone.disabled = false;
+    crayonDone.hidden = false;
+    crayonRetrySave.hidden = true;
+    crayonShell.hidden = Crayon.pictureId(crayonSession) !== "shell";
     renderCrayonPage();
     clearCrayonCanvas();
   }
@@ -1730,6 +2274,11 @@
     if (crayonPointer === null || (event && crayonPointer !== event.pointerId)) return;
     if (event) event.preventDefault();
     crayonPointer = null;
+    if (event?.type === "pointercancel" || event?.type === "lostpointercapture") {
+      crayonStrokes.pop();
+      redrawCrayon();
+      updateCrayonTools();
+    }
   }
 
   crayonEraser.addEventListener("click", function () {
@@ -1761,14 +2310,74 @@
     });
   }
 
-  if (crayonDone) {
-    crayonDone.addEventListener("click", function () {
-      if (!crayonSession || crayonSession.complete) return;
-      crayonEndDraw();
-      crayonSession = Crayon.done(crayonSession).session;
-      afterPicture(crayonScreen);
-    });
+  crayonShell.addEventListener("click", function () { crayonShellDetail.showModal(); });
+
+  function freezeCrayon() {
+    var canvas = document.createElement("canvas");
+    canvas.width = crayonCanvas.width;
+    canvas.height = crayonCanvas.height;
+    var ctx = canvas.getContext("2d");
+    ctx.drawImage(crayonCanvas, 0, 0);
+    var serialize = new XMLSerializer();
+    return { canvas: canvas, layers: [crayonBlobs, crayonLines].map(function (layer) {
+      var copy = layer.cloneNode(true);
+      copy.setAttribute("width", String(canvas.width));
+      copy.setAttribute("height", String(canvas.height));
+      return serialize.serializeToString(copy);
+    }) };
   }
+
+  async function saveCrayon(receipt, frozen) {
+    crayonRetrySave.hidden = true;
+    try {
+      var images = await Promise.all(frozen.layers.map(async function (layer) {
+        var image = new Image();
+        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(layer);
+        await image.decode();
+        return image;
+      }));
+      var canvas = document.createElement("canvas");
+      canvas.width = frozen.canvas.width;
+      canvas.height = frozen.canvas.height;
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff8ee";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(images[0], 0, 0);
+      ctx.drawImage(frozen.canvas, 0, 0);
+      ctx.drawImage(images[1], 0, 0);
+      if (!await BeachPilot.saveDrawing(receipt, canvas.toDataURL("image/png"))) throw new Error("Local save failed");
+    } catch {
+      if (crayonReceipt === receipt) crayonRetrySave.hidden = false;
+    }
+  }
+
+  crayonRetrySave.addEventListener("click", function () {
+    if (crayonReceipt && crayonFrozen) void saveCrayon(crayonReceipt, crayonFrozen);
+  });
+
+  crayonDone.addEventListener("click", async function () {
+    if (!crayonSession || crayonDone.disabled || (crayonSession.complete && !crayonReceipt)) return;
+    crayonEndDraw();
+    crayonDone.disabled = true;
+    if (!crayonSession.complete) {
+      crayonSession = Crayon.done(crayonSession).session;
+      if (pilot) {
+        crayonFrozen = freezeCrayon();
+        crayonReceipt = BeachPilot.begin("crayon", {
+          contentId: "page", evidence: { receipt: true, visitId: crayonVisit?.id }, durable: false
+        });
+      }
+    }
+    var receipt = crayonReceipt;
+    var frozen = crayonFrozen;
+    var saved = !pilot || await BeachPilot.finish(receipt, "completed", { activeMs: 0 }, receipt?.id);
+    if (saved && receipt) void saveCrayon(receipt, frozen);
+    if (crayonReceipt !== receipt || activeGame !== "crayon") return;
+    crayonDone.disabled = false;
+    crayonDone.hidden = saved;
+    if (saved) afterPicture(crayonScreen);
+    else crayonDone.textContent = "Retry finish";
+  });
 
   if (crayonCanvas) {
     crayonCanvas.addEventListener("pointerdown", crayonStartDraw);
@@ -1779,8 +2388,12 @@
   }
 
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) crayonEndDraw();
+    if (document.hidden) {
+      crayonEndDraw();
+      BeachPilot.pause(crayonVisit);
+    } else BeachPilot.resume(crayonVisit);
   });
+  window.setInterval(function () { BeachPilot.touch(crayonVisit, true); }, 10000);
 
   if (puzzleTidy) puzzleTidy.addEventListener("click", tidyPuzzle);
   if (puzzlePreview) puzzlePreview.addEventListener("click", openPuzzlePeek);
@@ -1796,6 +2409,7 @@
 
   paintKids();
   if (profile) {
+    if (pilot) document.getElementById("choose-profile").href = "/?tablet=1";
     show(document.getElementById("choose-profile"));
     window.addEventListener("pageshow", function (event) {
       if (event.persisted) window.location.reload();

@@ -1,0 +1,717 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { createHash, randomBytes, randomUUID } = require("node:crypto");
+const { once } = require("node:events");
+const { mkdtemp, readdir, readFile, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const { test } = require("node:test");
+const Paint = require("../paint");
+const PaintProgress = require("../paint-progress");
+const { makeServer } = require("../server/index");
+const { runId, DAY } = require("../server/pilot-evidence");
+const { createBackup, pruneBackups, restoreBackup } = require("../server/pilot-backup");
+const { localBriefInterpreter, localGameRecommender } = require("../server/pilot-inference");
+const { createDeliveryWorker, previewProvider } = require("../server/pilot-mail");
+const { localDate, weekStart } = require("../server/pilot-store");
+const { openStore } = require("../server/store");
+
+const origin = "http://snapdly.example.test";
+const password = "synthetic-beach-test";
+const terminal = Date.parse("2026-11-29T23:50:00-05:00");
+const uid = randomUUID;
+
+function paint(childId, endedAt, { complete = true, scene = 0, counts = {}, mismatch = false, hint = false } = {}) {
+  const id = uid();
+  const cells = Paint.layout(scene);
+  const events = [];
+  if (mismatch) events.push({ id: uid(), action: "response", regionId: 0, potId: (cells[0].color % 8) + 1 });
+  if (hint) events.push({ id: uid(), action: "hint", regionId: 1, potId: cells[1].color, shown: true });
+  for (const cell of complete ? cells : cells.slice(0, 2)) {
+    events.push({ id: uid(), action: "response", regionId: cell.id, potId: cell.color });
+  }
+  return {
+    id, runId: id, childId, activity: "paint", contentId: Paint.PICTURES[scene], contentVersion: 1,
+    startedAt: endedAt - 3000, endedAt, outcome: complete ? "completed" : "left", events,
+    evidence: { ...PaintProgress.deal(childId, counts), activeMs: 2300 }
+  };
+}
+
+async function fixture(t, { now = () => terminal, renderAvatar, recommendGame } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "snapdly-pilot-test-"));
+  const file = join(dir, "pilot.sqlite");
+  const options = { synthetic: true, ledgerPath: join(dir, "removal-ledger.sqlite") };
+  const store = openStore(file, now, options);
+  const worker = createDeliveryWorker(store.pilot, previewProvider(join(dir, "mail")));
+  const server = makeServer({ store, origin, now, pilotProvider: null, runPilotJobs: false,
+    avatarMode: renderAvatar ? "sample" : "off", renderAvatar, recommendGame });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  function client() {
+    let cookie = "";
+    return {
+      rawCookie() { return cookie; },
+      async request(path, data, cookieOverride) {
+        const binary = Buffer.isBuffer(data);
+        const headers = { Origin: origin, Cookie: cookieOverride ?? cookie };
+        if (data) headers["Content-Type"] = binary ? "image/png" : "application/json";
+        const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+          method: data ? "POST" : "GET", headers, redirect: "manual",
+          body: binary ? data : data ? JSON.stringify(data) : undefined
+        });
+        if (response.headers.has("set-cookie")) cookie = response.headers.get("set-cookie").split(";")[0];
+        const result = response.headers.get("content-type")?.includes("json") ? await response.json() : await response.text();
+        return { status: response.status, result };
+      }
+    };
+  }
+  async function inbox() {
+    return Promise.all((await readdir(join(dir, "mail"))).map(filename => readFile(join(dir, "mail", filename), "utf8")));
+  }
+  async function family(email, children = ["Milo", "Quinn"]) {
+    const caregiver = client();
+    const invite = store.issueInvite(email);
+    const credentials = { email, password };
+    assert.equal((await caregiver.request("/api/register", {
+      invite, ...credentials, kind: "web", timeZone: "America/New_York"
+    })).status, 201);
+    assert.equal((await caregiver.request("/api/children", { icon: "crab", nickname: "Denied", ageConfirmed: true })).status, 403);
+    await worker.drain();
+    const mail = (await inbox()).find(message => message.includes(`To: ${email}`) && message.includes("?verify="));
+    assert(mail);
+    const token = mail.match(/\?verify=([A-Za-z0-9_-]{43})/)[1];
+    assert.equal((await caregiver.request("/api/account/verify", { token })).status, 200);
+    assert.equal((await caregiver.request("/api/account/verify", { token })).status, 400);
+    const profiles = [];
+    for (const nickname of children) {
+      const { result: child, status } = await caregiver.request("/api/children", { icon: "shell", nickname, ageConfirmed: true });
+      assert.equal(status, 201);
+      assert.equal((await caregiver.request("/api/player/select", { childId: child.id })).status, 403);
+      const form = Buffer.from("%PDF-1.4 synthetic test form").toString("base64");
+      assert.equal((await caregiver.request("/api/parent/consent", { childId: child.id, scope: "core", form, attested: true })).status, 201);
+      assert(store.pilot.approveConsent(child.id, "core", "synthetic-fixture"));
+      profiles.push(child);
+    }
+    async function tablet(child) {
+      const player = client();
+      assert.equal((await player.request("/api/login", { ...credentials, kind: "tablet" })).status, 200);
+      assert.equal((await player.request("/api/player/select", { childId: child.id })).status, 200);
+      const { result } = await player.request("/api/player/state");
+      assert.equal(result.childId, child.id);
+      return player;
+    }
+    return { caregiver, profiles, tablet, householdId: store.householdByEmail(email).id };
+  }
+  return { dir, file, options, store, worker, family, inbox, client };
+}
+
+test("Paint keeps original child, date, observations, saved report and mail after lost acknowledgement and retry", async t => {
+  const { family, worker, inbox } = await fixture(t);
+  const { caregiver, profiles: [milo, quinn], tablet } = await family("paint@example.test");
+  const player = await tablet(milo);
+  const previousCookie = player.rawCookie();
+  const { result: before } = await player.request("/api/player/state");
+  const attempt = paint(milo.id, terminal - 70_000, { mismatch: true, hint: true });
+  assert.equal(before.avatar, null);
+  assert.equal((await player.request("/api/player/select", { childId: quinn.id })).status, 200);
+  assert.equal((await player.request("/api/player/state")).result.deviceId, before.deviceId);
+  assert.equal((await player.request("/api/player/state", null, previousCookie)).status, 401);
+  assert.equal((await player.request(`/api/parent/live/${milo.id}`)).status, 403);
+
+  // Discard the first successful response, as when the connection drops after acceptance.
+  const payload = { attempts: [attempt] };
+  await player.request("/api/player/sync", payload);
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [attempt.id]);
+
+  const { result: miloReport } = await caregiver.request(`/api/parent/live/${milo.id}`);
+  assert.equal(miloReport.interpretation, "unavailable");
+  assert.equal(miloReport.updatedAt, terminal);
+  const [activity] = miloReport.activities;
+  assert.equal(activity.visits, 1);
+  assert.equal(activity.completed, 1);
+  const [observation] = activity.observations;
+  assert.equal(observation.playDate, "2026-11-29");
+  assert.equal(observation.evidence.firstIndependent, 18);
+  assert.equal(observation.evidence.firstAssisted, 1);
+  assert.equal(observation.evidence.corrections, 1);
+  assert.equal(observation.evidence.mistakes, 1);
+  assert.equal((await caregiver.request(`/api/parent/live/${quinn.id}`)).result.activities.length, 0);
+  const { result: { reports: [saved] } } = await caregiver.request("/api/parent/reports");
+  const snapshot = (await caregiver.request(`/api/parent/reports/${saved.id}`)).result.snapshot;
+  await worker.drain();
+  const emails = (await inbox()).filter(message => message.includes(`/reports/${saved.id}`));
+  assert.equal(emails.length, 1);
+  assert(!emails[0].includes("Milo"));
+  assert(!emails[0].includes(milo.id));
+
+  const unrelated = await family("other-paint@example.test", []);
+  assert.equal((await unrelated.caregiver.request(`/api/parent/live/${milo.id}`)).status, 404);
+  assert.equal((await unrelated.caregiver.request(`/api/parent/reports/${saved.id}`)).status, 404);
+  const partial = paint(quinn.id, terminal - 42_000, { complete: false });
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [partial] })).result.accepted, [partial.id]);
+  assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 1);
+  assert.deepEqual((await caregiver.request(`/api/parent/reports/${saved.id}`)).result.snapshot, snapshot);
+
+  assert.equal((await caregiver.request("/api/parent/devices")).result.devices.length, 2);
+  assert.equal((await caregiver.request("/api/parent/devices/revoke", { deviceId: before.deviceId })).status, 200);
+  assert.equal((await player.request("/api/player/state")).status, 401);
+  assert.equal((await player.request("/api/player/sync", { attempts: [paint(quinn.id, terminal)] })).status, 401);
+  assert.equal((await caregiver.request(`/api/parent/live/${quinn.id}`)).result.activities[0].visits, 1);
+});
+
+test("Paint awards each threshold once, including with concurrent finishes and date-filtered reports", async t => {
+  const { family, store, worker, inbox } = await fixture(t);
+  const { caregiver, profiles, tablet } = await family("paint-thresholds@example.test");
+  for (const [order, child] of profiles.entries()) {
+    const a = await tablet(child), b = await tablet(child);
+    const upload = async (player, ...attempts) => {
+      const { result } = await player.request("/api/player/sync", { attempts });
+      assert.deepEqual(result.accepted, attempts.map(attempt => attempt.id));
+      return result.progress.paint;
+    };
+    const first = paint(child.id, terminal - 2 * DAY);
+    const second = paint(child.id, terminal - DAY, { counts: { one: 1 } });
+    await upload(a, first, second);
+    const offline = {
+      a: paint(child.id, terminal - 90_000, { counts: { one: 2 } }),
+      b: paint(child.id, terminal - 80_000, { counts: { one: 2 } })
+    };
+    const both = order ? [[b, offline.b], [a, offline.a]] : [[a, offline.a], [b, offline.b]];
+    const [creditedDevice, threshold] = both[0];
+    await upload(...both[0]); // Simulate losing this successful acknowledgement.
+    const afterAccept = (await creditedDevice.request("/api/player/state")).result.progress.paint;
+    assert.ok(afterAccept.acceptedAttemptIds.includes(threshold.id));
+    assert.deepEqual(afterAccept.counts, { one: 3, two: 0, random: 0 });
+    const afterBoth = await upload(...both[1]);
+    assert.deepEqual(afterBoth.counts, { one: 4, two: 0, random: 0 });
+    assert.equal(afterBoth.stage, "two");
+    assert.ok(!afterBoth.acceptedAttemptIds.includes(threshold.id), "only this installation's receipts are returned");
+    await upload(...both[0]);
+    await upload(...both[1]);
+
+    const list = async () => (await caregiver.request(`/api/parent/reports?childId=${child.id}`)).result.reports;
+    const saved = async id => {
+      for (const report of await list()) {
+        const { result } = await caregiver.request(`/api/parent/reports/${report.id}`);
+        if (result.snapshot.activities[0].observations[0].id === id) return result;
+      }
+    };
+    const archive = await saved(threshold.id);
+    assert.match(archive.snapshot.activities[0].observations[0].progression, /three one-type pictures/);
+    assert.equal((await saved(both[1][1].id)).snapshot.activities[0].observations[0].progression, undefined);
+    const live = async () => (await caregiver.request(
+      `/api/parent/live/${child.id}?from=2026-11-29&to=2026-11-29`
+    )).result.activities[0].observations;
+    assert.equal((await live()).filter(observation => observation.progression).length, 1);
+
+    const fourth = paint(child.id, terminal - 60_000, { counts: { one: 4, two: 0 } });
+    fourth.evidence.stageCount = 0;
+    fourth.evidence.previousAttemptId = offline.a.id;
+    const fifth = paint(child.id, terminal - 40_000, { counts: { one: 4, two: 1 }, mismatch: true });
+    const cell = Paint.layout(0)[0];
+    fifth.events.splice(1, 0, { id: uid(), action: "hint", regionId: cell.id, potId: cell.color, shown: true });
+    assert.equal((await upload(a, fourth)).stage, "two");
+    assert.equal((await upload(b, fifth)).stage, "random");
+    assert.equal((await upload(b, fifth)).stage, "random");
+    const finished = await saved(fifth.id);
+    const [observation] = finished.snapshot.activities[0].observations;
+    assert.match(observation.progression, /mix all four label types/);
+    assert.deepEqual(observation.evidence.credit.thresholdAttemptIds, [fourth.id, fifth.id]);
+    assert.equal(observation.evidence.assistedCorrections, 1);
+    assert.equal(Object.values(observation.evidence.byLabelType).reduce((total, type) => total + type.filled, 0), 20);
+    const replay = (await live()).find(item => item.id === fourth.id);
+    assert.equal(replay.evidence.previousAttemptId, offline.a.id);
+    assert.equal(replay.evidence.stageCount, 0);
+    assert.deepEqual((await saved(threshold.id)).snapshot, archive.snapshot);
+    await worker.drain();
+    assert.equal((await inbox()).filter(message => message.includes(`/reports/${finished.id}`)).length, 1);
+    assert.deepEqual(store.pilot.progress(child.id).paint.counts, { one: 4, two: 2, random: 0 });
+    assert.equal((await list()).length, 6);
+  }
+});
+
+test("Paint retries still acknowledge receipts written with the earlier evidence schema", async t => {
+  const { family, file } = await fixture(t);
+  const { caregiver, profiles: [child], tablet } = await family("paint-upgrade@example.test", ["June"]);
+  const player = await tablet(child);
+  const attempt = paint(child.id, terminal - 10_000);
+  const payload = { attempts: [attempt] };
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [attempt.id]);
+  const { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt } = attempt;
+  const layout = Paint.layout(0);
+  const labels = attempt.evidence.labels.map(({ type, id: labelId }) => ({ type, id: labelId }));
+  const matchedLabels = [...new Set(layout.map(region => region.color))].map(pot => labels[pot - 1]);
+  const evidence = { stage: "one", labels, labelTypes: ["numbers"], offered: 20, attempted: 20, filled: 20,
+    firstIndependent: 20, firstAssisted: 0, mistakes: 0, corrections: 0, hints: 0, matchedLabels, activeMs: 2300 };
+  const events = attempt.events.map(event => ({
+    ...event, first: true, match: true, assisted: false, regionSize: layout[event.regionId].size
+  }));
+  const signature = createHash("sha256").update(JSON.stringify({
+    childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events
+  })).digest("hex");
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("UPDATE pilot_attempts SET evidence = ?, signature = ? WHERE id = ?")
+      .run(JSON.stringify(evidence), signature, attempt.id);
+  } finally {
+    db.close();
+  }
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [attempt.id]);
+  const changed = { ...attempt, endedAt: attempt.endedAt + 1 };
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [changed] })).result.rejected, [attempt.id]);
+  assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 1);
+});
+
+function ordinaryBoards(childId, activity, num, round, start, number = 3, visitId = uid()) {
+  const activityRun = runId(childId, activity, num);
+  return Array.from({ length: number }, (_, index) => ({
+    id: uid(), runId: activityRun, childId, activity, contentId: `round-${round}`, contentVersion: 1,
+    startedAt: start + index * 500, endedAt: start + index * 500 + 400, outcome: "completed", events: [],
+    evidence: { runNumber: num, predecessorRunId: num > 1 ? runId(childId, activity, num - 1) : null,
+      visitId, boardInVisit: index + 1, round, boardType: "ordinary", opportunities: 4, accepted: 4,
+      mistakes: 0, hints: 0, clean: true, activeMs: 400 }
+  }));
+}
+
+test("Picnic retains both tablets' ordinary evidence and awards one logical finish in either upload order", async t => {
+  const { family } = await fixture(t);
+  const { caregiver, profiles, tablet } = await family("picnic@example.test");
+  for (const [order, child] of profiles.entries()) {
+    const activity = "picnic-set";
+    const a = await tablet(child), b = await tablet(child);
+    const data = [];
+    for (let round = 1; round <= 5; round++) data.push(...ordinaryBoards(child.id, activity, 1, round, terminal - 80_000 + round * 2_000));
+    const state = (await a.request("/api/player/sync", { attempts: data })).result.progress[activity];
+    assert.deepEqual(state.unlockedRounds, [1, 2, 3, 4, 5, 6]);
+    await a.request("/api/player/sync", { attempts: ordinaryBoards(child.id, activity, 1, 6, terminal - 60_000, 2) });
+    await b.request("/api/player/sync", { attempts: ordinaryBoards(child.id, activity, 1, 6, terminal - 50_000, 1) });
+    assert.equal((await caregiver.request(`/api/parent/reports?childId=${child.id}`)).result.reports.length, 0);
+
+    const pref = (value, seq) => ({ id: uid(), childId: child.id, activity, field: "round", value,
+      changedAt: terminal - 10000, sequence: seq });
+    const selectedAt = [pref(5, 1), pref(6, 1)];
+    const devices = await Promise.all([a, b].map(async player => (await player.request("/api/player/state")).result.deviceId));
+    const expected = selectedAt[devices[0] > devices[1] ? 0 : 1].value;
+    const uploads = [
+      [a, ordinaryBoards(child.id, activity, 1, 6, terminal - 40_000), selectedAt[0]],
+      [b, ordinaryBoards(child.id, activity, 1, 6, terminal - 30_000), selectedAt[1]]
+    ];
+    if (order) uploads.reverse();
+    for (const [player, attempts, preference] of uploads) {
+      const batch = { attempts, preferences: [preference] };
+      const result = (await player.request("/api/player/sync", batch)).result;
+      assert.equal(result.accepted.length, 3);
+      assert.deepEqual(result.acceptedPreferences, [preference.id]);
+      await player.request("/api/player/sync", batch);
+    }
+    const selected = (await a.request("/api/player/state")).result.progress[activity];
+    assert.equal(selected.selectedRound, expected);
+    assert.deepEqual(selected.roundPreference, {
+      changedAt: terminal - 10000, deviceId: [...devices].sort().at(-1), sequence: 1
+    });
+    const { result: live } = await caregiver.request(`/api/parent/live/${child.id}`);
+    assert.equal(live.activities[0].visits, 24);
+    assert.equal((await caregiver.request(`/api/parent/reports?childId=${child.id}`)).result.reports.length, 1);
+
+    const newer = { ...pref(3, 1), changedAt: terminal - 5000 };
+    const older = { ...pref(4, 9), changedAt: terminal - 6000 };
+    await b.request("/api/player/sync", { attempts: [], preferences: [newer] });
+    await a.request("/api/player/sync", { attempts: [], preferences: [older] });
+    assert.equal((await b.request("/api/player/state")).result.progress[activity].selectedRound, 3);
+    const [replay] = ordinaryBoards(child.id, activity, 2, 1, terminal - 21_000, 1);
+    replay.outcome = "left";
+    replay.evidence.accepted = 1;
+    replay.evidence.clean = false;
+    const nextRun = (await a.request("/api/player/sync", { attempts: [replay] })).result.progress[activity];
+    assert.equal(nextRun.runNumber, 2);
+    assert.deepEqual(nextRun.clearedRounds, []);
+    assert.equal(nextRun.finished, false);
+    const second = [];
+    for (let round = 1; round <= 6; round++) second.push(...ordinaryBoards(child.id, activity, 2, round, terminal - 20_000 + round * 2_000));
+    assert.equal((await a.request("/api/player/sync", { attempts: second })).result.progress[activity].runNumber, 2);
+    assert.equal((await caregiver.request(`/api/parent/reports?childId=${child.id}`)).result.reports.length, 2);
+  }
+});
+
+test("Readiness credit uses varied sound classes, basket orders or guest settings and independent destination play", async t => {
+  const { family } = await fixture(t);
+  const { profiles, tablet } = await family("readiness-evidence@example.test", ["Same examples", "Varied examples", "Assisted"]);
+  for (const [index, child] of profiles.entries()) {
+    const varied = index > 0;
+    const player = await tablet(child);
+    for (const activity of ["sound-picture", "picnic-set", "picnic-serve"]) {
+      const source = activity === "sound-picture" ? 2 : 1;
+      const roundsBefore = source === 2 ? ordinaryBoards(child.id, activity, 1, 1, terminal - 90_000) : [];
+      const visitId = uid();
+      const ordinary = ordinaryBoards(child.id, activity, 1, source, terminal - 70_000, 2, visitId);
+      const extras = activity === "sound-picture"
+        ? [{ targets: ["cup"], targetClasses: ["sound-6b"] }, {
+          targets: [varied ? "dog" : "kite"], targetClasses: ["sound-64"] // Server uses the actual word.
+        }]
+        : activity === "picnic-set"
+          ? [{ basketOrder: ["plate", "cup", "fork", "napkin"] }, {
+            basketOrder: varied ? ["cup", "plate", "fork", "napkin"] : ["plate", "cup", "fork", "napkin"]
+          }]
+          : [{ guestExemplar: "crab", guestSeatId: "seat-1" }, { guestExemplar: "crab", guestSeatId: varied ? "seat-2" : "seat-1" }];
+      for (const [i, board] of ordinary.entries()) Object.assign(board.evidence, extras[i], { independent: 4 });
+      const [check] = ordinaryBoards(child.id, activity, 1, source + 2, terminal - 60_000, 1, visitId);
+      Object.assign(check.evidence, {
+        boardType: "readiness", boardInVisit: 3, adaptiveFrom: source, adaptiveTo: source + 2,
+        independent: index === 2 ? 3 : 4
+      });
+      const { result } = await player.request("/api/player/sync", { attempts: [...roundsBefore, ...ordinary, check] });
+      assert.equal(result.progress[activity].nextRequired, index === 1 ? source + 2 : source);
+    }
+  }
+});
+
+test("Crayon attributes foreground time across midnight without repeating the visit or receipt", async t => {
+  const midnight = Date.parse("2026-11-30T00:00:00-05:00");
+  const { family } = await fixture(t, { now: () => midnight + 180_000 });
+  const { caregiver, profiles: [child], tablet } = await family("crayon-midnight@example.test", ["June"]);
+  const player = await tablet(child);
+  const id = uid(), pageId = uid();
+  const visit = {
+    id, runId: id, childId: child.id, activity: "crayon", contentId: "visit", contentVersion: 1,
+    startedAt: midnight - 120_000, endedAt: midnight + 60_000, outcome: "left", events: [],
+    evidence: { receipt: false, activeMs: 180_000,
+      foregroundRanges: [[midnight - 50_000, midnight + 15_000], [midnight + 30_000, midnight + 60_000]] }
+  };
+  const page = { ...visit, id: pageId, runId: pageId, contentId: "page", startedAt: midnight + 60_000,
+    endedAt: midnight + 60_000, outcome: "completed", evidence: { receipt: true, visitId: id, activeMs: 0 } };
+  const payload = { attempts: [visit, page] };
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
+  const day = async date => (await caregiver.request(
+    `/api/parent/live/${child.id}?from=${date}&to=${date}`
+  )).result.activities[0];
+  const sunday = await day("2026-11-29"), monday = await day("2026-11-30");
+  assert.deepEqual([sunday.visits, sunday.activeMs, sunday.completed], [1, 50_000, 0]);
+  assert.deepEqual([monday.visits, monday.activeMs, monday.completed], [0, 45_000, 1]);
+  assert.equal("foregroundRanges" in sunday.observations[0].evidence, false);
+  assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 1);
+  const invalid = { ...visit, id: uid(), evidence: { foregroundRanges: [
+    [midnight - 30_000, midnight + 30_000], [midnight + 15_000, midnight + 60_000]
+  ] } };
+  invalid.runId = invalid.id;
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [invalid] })).result.rejected, [invalid.id]);
+});
+
+test("Weekly snapshot stays fixed after late Sunday upload, clock validation and zone correction", async t => {
+  let time = terminal;
+  const { family, store } = await fixture(t, { now: () => time });
+  const { profiles: [child], tablet, householdId, caregiver } = await family("weekly@example.test", ["June"]);
+  const player = await tablet(child);
+  const late = paint(child.id, terminal);
+  time += 10 * 60_000;
+  assert.equal(store.pilot.closeWeeks(origin), 1);
+  const weekly = store.pilot.reports(householdId)[0];
+  const initial = store.pilot.savedReport(householdId, weekly.id).snapshot;
+  assert.deepEqual(initial.activities, []);
+  assert.equal(initial.from, "2026-11-23");
+  assert.equal(initial.to, "2026-11-29");
+  assert.equal((await caregiver.request("/api/parent/time-zone", { timeZone: "Asia/Tokyo" })).status, 200);
+  assert.equal((await player.request("/api/player/sync", { attempts: [late] })).result.accepted.length, 1);
+  assert.equal(store.pilot.live(householdId, child.id, "2026-11-29", "2026-11-29").activities[0].observations[0].playDate, "2026-11-29");
+  assert.deepEqual(store.pilot.savedReport(householdId, weekly.id).snapshot, initial);
+  assert.equal(store.pilot.closeWeeks(origin), 0);
+  const future = paint(child.id, time + 11 * 60_000);
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [future] })).result.rejected, [future.id]);
+});
+
+test("Week boundary follows local civil time after both daylight-saving transitions", () => {
+  for (const [lastSundayMinute, monday, sunday] of [
+    ["2026-03-09T03:59:00Z", "2026-03-09", "2026-03-08"],
+    ["2026-11-02T04:59:00Z", "2026-11-02", "2026-11-01"]
+  ]) {
+    const minute = Date.parse(lastSundayMinute);
+    const before = localDate(minute, "America/New_York");
+    const after = localDate(minute + 60_000, "America/New_York");
+    assert.equal(before, sunday);
+    assert.equal(after, monday);
+    assert.notEqual(weekStart(before), weekStart(after));
+    assert.equal(weekStart(after), monday);
+  }
+});
+
+test("Worker reconciles lost provider acknowledgement and retries the same report after failure", async t => {
+  let time = terminal;
+  const { family, store, worker } = await fixture(t, { now: () => time });
+  const { profiles: [child], tablet, householdId } = await family("delivery@example.test", ["June"]);
+  await worker.drain();
+  const player = await tablet(child);
+  await player.request("/api/player/sync", { attempts: [paint(child.id, time)] });
+  const accepted = new Map();
+  let failures = 1;
+  let sends = 0;
+  const provider = {
+    async lookup(key) { return accepted.has(key); },
+    async send(job) {
+      sends++;
+      if (failures-- > 0) throw new Error("first send failed");
+      accepted.set(job.id, job.message);
+    }
+  };
+  const sender = createDeliveryWorker(store.pilot, provider);
+  await sender.sendOne();
+  const [report] = store.pilot.reports(householdId);
+  assert.equal(report.deliveryState, "failed");
+  assert(store.pilot.savedReport(householdId, report.id));
+  time += 61_000;
+  await assert.rejects(sender.sendOne({ afterProviderAccept: () => { throw new Error("worker stopped"); } }), /worker stopped/);
+  assert.equal(store.pilot.reports(householdId)[0].deliveryState, "sending");
+  time += 61_000;
+  await sender.sendOne();
+  assert.equal(sends, 2);
+  assert.equal(accepted.size, 1);
+  assert.equal(store.pilot.reports(householdId)[0].deliveryState, "sent");
+  assert([...accepted.values()][0].includes(`/reports/${report.id}`));
+});
+
+test("Verified removal blocks queued play, an in-flight avatar and pending report mail and survives backup restore", async t => {
+  const image = await readFile(join(__dirname, "../assets/kid.png"));
+  let completeRender;
+  let source;
+  const renderAvatar = (photo) => new Promise(resolve => { source = photo; completeRender = resolve; });
+  const { family, store, dir, file, options, worker, inbox } = await fixture(t, { renderAvatar });
+  const { caregiver, profiles: [milo, quinn], tablet, householdId } = await family("privacy@example.test");
+  const player = await tablet(milo);
+  const sibling = await tablet(quinn);
+  assert(store.pilot.approveConsent(milo.id, "photo", "synthetic-photo"));
+  await player.request("/api/player/sync", { attempts: [paint(milo.id, terminal)] });
+  await sibling.request("/api/player/sync", { attempts: [paint(quinn.id, terminal - 2_000)] });
+  const kidReport = store.pilot.reports(householdId, milo.id)[0];
+  const siblingReport = store.pilot.reports(householdId, quinn.id)[0];
+
+  assert.equal((await caregiver.request(`/api/avatars/${milo.id}/photo`, image)).status, 202);
+  assert(completeRender, "avatar generation is pending");
+  const queued = paint(milo.id, terminal);
+  const key = randomBytes(32);
+  const backupDirectory = join(dir, "backups");
+  const encrypted = await createBackup({ database: file, directory: backupDirectory, key, now: () => terminal });
+  assert.notEqual((await readFile(encrypted)).subarray(0, 15).toString(), "SQLite format 3");
+
+  const { result: removal } = await caregiver.request("/api/parent/privacy", { scope: "child", childId: milo.id, action: "remove" });
+  const operator = openStore(file, () => terminal, options);
+  assert(operator.pilot.fulfillPrivacy(removal.id, "verified-caregiver-request"));
+  operator.close();
+  assert.equal((await caregiver.request(`/api/avatars/${milo.id}`)).status, 404);
+  assert(source.every(byte => byte === 0), "draft source cleared after removal");
+  completeRender(image);
+  assert.equal((await caregiver.request(`/api/parent/reports/${kidReport.id}`)).status, 404);
+  assert.equal((await caregiver.request(`/api/parent/reports/${siblingReport.id}`)).status, 200);
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [queued] })).result.rejected, [queued.id]);
+  await worker.drain();
+  assert(!(await inbox()).some(message => message.includes(kidReport.id)), "pending child's report email was removed");
+
+  const backupPath = join(dir, "recovered.sqlite");
+  await restoreBackup({ input: encrypted, ledgerPath: options.ledgerPath, output: backupPath, key, now: () => terminal });
+  const restored = openStore(backupPath, () => terminal, options);
+  try {
+    assert(!restored.child(householdId, milo.id));
+    assert(!restored.pilot.savedReport(householdId, kidReport.id));
+    assert(restored.child(householdId, quinn.id));
+    assert(restored.pilot.savedReport(householdId, siblingReport.id));
+  } finally {
+    restored.close();
+  }
+  await assert.rejects(restoreBackup({ input: encrypted, ledgerPath: options.ledgerPath,
+    output: join(dir, "expired.sqlite"), key, now: () => terminal + 30 * DAY }), /restore window/);
+  assert.equal(await pruneBackups({ directory: backupDirectory, now: () => terminal + 30 * DAY }), 1);
+  key.fill(0);
+});
+
+test("Detailed gameplay expires while derived progress and immutable report stay accessible", async t => {
+  let time = terminal;
+  const { family, store, file } = await fixture(t, { now: () => time });
+  const { profiles: [child], tablet, householdId } = await family("retention@example.test", ["June"]);
+  const player = await tablet(child);
+  const attempt = paint(child.id, time);
+  await player.request("/api/player/sync", { attempts: [attempt] });
+  const [report] = store.pilot.reports(householdId);
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  const eventCount = () => db.prepare("SELECT COUNT(*) AS n FROM pilot_events").get().n;
+  assert(eventCount() > 0);
+  time += 90 * DAY;
+  store.pilot.expire(origin);
+  assert.equal(eventCount(), 0);
+  assert.equal(store.pilot.progress(child.id).paint.counts.one, 1);
+  assert(store.pilot.savedReport(householdId, report.id));
+  time += 246 * DAY;
+  store.pilot.expire(origin);
+  assert(store.child(householdId, child.id), "notice precedes expiry");
+  time += 30 * DAY;
+  store.pilot.expire(origin);
+  assert(!store.child(householdId, child.id));
+  assert(store.pilot.savedReport(householdId, report.id), "routine expiry retains the archived report");
+});
+
+test("All nine activity keys archive only a qualifying finish through the sync API", async t => {
+  const { family, worker, inbox } = await fixture(t);
+  const { profiles: [child, sibling], tablet, caregiver } = await family("completion-keys@example.test", ["June", "Rowan"]);
+  const player = await tablet(child);
+  let time = terminal - 300_000;
+  const board = (activity, evidence, logicalRun, outcome = "completed") => {
+    const id = uid();
+    return { activity, id, runId: logicalRun || id, childId: child.id, evidence, outcome,
+      contentId: activity === "crayon" ? (evidence.receipt ? "page" : "visit") : "board-fixture",
+      contentVersion: 1, startedAt: time, endedAt: (time += 200), events: [] };
+  };
+  const boards = [];
+  const incompleteBoards = [];
+  const name = ["picnic-set", "picnic-serve", "sound-picture", "sound-letter"];
+  for (const activity of name) {
+    const [interrupted] = ordinaryBoards(child.id, activity, 1, 1, time - 1000, 1);
+    interrupted.outcome = "interrupted";
+    Object.assign(interrupted.evidence, { accepted: 1, clean: false });
+    incompleteBoards.push(interrupted);
+    const rounds = activity === "picnic-serve" ? 4 : 6;
+    for (let round = 1; round <= rounds; round++) {
+      const visit = ordinaryBoards(child.id, activity, 1, round, time);
+      boards.push(...visit);
+      time += 3000;
+    }
+  }
+  const visit = board("crayon", { receipt: false, activeMs: 100 }, null, "left");
+  const page = board("crayon", { receipt: true, visitId: visit.id, activeMs: 0 });
+  const ninePieces = board("puzzle", { pieces: 9, hints: 0, activeMs: 200 });
+  const partialPuzzle = board("puzzle", { pieces: 25, hints: 0, activeMs: 200 }, null, "left");
+  const twentyFive = board("puzzle", { pieces: 25, hints: 2, activeMs: 200 });
+  const path = uid();
+  const partialPath = board("path", { round: 1 }, uid(), "left");
+  const pathRounds = Array.from({ length: 9 }, (_, i) => board("path", { round: i + 1 }, path));
+  const tidyRounds = [];
+  for (let circuit = 1; circuit <= 3; circuit++) {
+    const layout = uid();
+    for (let round = 1; round <= 4; round++) tidyRounds.push(board("tidy", { circuit, round }, layout));
+  }
+  const abandonedCircuit = uid();
+  const abandonedTidy = [
+    board("tidy", { circuit: 3, round: 1 }, abandonedCircuit),
+    board("tidy", { circuit: 3, round: 2 }, abandonedCircuit, "left")
+  ];
+  const partialPaint = paint(child.id, time, { complete: false });
+  const liveOnly = [...incompleteBoards, visit, ninePieces, partialPuzzle, partialPath, ...abandonedTidy, partialPaint];
+  const partial = [...boards.filter(record => record.evidence.round < (record.activity === "picnic-serve" ? 4 : 6)),
+    ...pathRounds.slice(0, 8), ...tidyRounds.slice(0, 11), ...liveOnly];
+  assert.equal((await player.request("/api/player/sync", { attempts: partial })).result.accepted.length, partial.length);
+  assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 0);
+
+  const finish = [...boards.filter(record => !partial.includes(record)),
+    page, twentyFive, pathRounds[8], tidyRounds[11], paint(child.id, time)];
+  assert.equal((await player.request("/api/player/select", { childId: sibling.id })).status, 200);
+  const { result: synced } = await player.request("/api/player/sync", { attempts: finish });
+  assert.equal(synced.accepted.length, finish.length);
+  assert.deepEqual(synced.progress.paint.counts, { one: 0, two: 0, random: 0 });
+  assert.equal(synced.progress.puzzle.pieces, 9);
+  assert.deepEqual((await caregiver.request("/api/parent/live/" + sibling.id)).result.activities, []);
+  await player.request("/api/player/sync", { attempts: finish });
+  const { result: { reports } } = await caregiver.request("/api/parent/reports");
+  assert.deepEqual(reports.map(report => report.activity).sort(),
+    [...name, "paint", "crayon", "puzzle", "path", "tidy"].sort());
+  const liveOnlyIds = new Set(liveOnly.map(record => record.id));
+  for (const report of reports) {
+    assert.equal(report.childId, child.id);
+    const { result: saved } = await caregiver.request("/api/parent/reports/" + report.id);
+    const observations = saved.snapshot.activities[0].observations;
+    assert.ok(observations.length, report.activity);
+    assert.ok(observations.every(observation => observation.outcome === "completed" && !liveOnlyIds.has(observation.id)),
+      `${report.activity} must exclude partial play from the saved report`);
+    assert.equal(report.to, localDate(finish.findLast(record => record.activity === report.activity).endedAt, "America/New_York"));
+  }
+  await worker.drain();
+  await worker.drain();
+  const messages = await inbox();
+  for (const report of reports) {
+    assert.equal(messages.filter(message => message.includes(`Sign in to view it at ${origin}/reports/${report.id}`)).length, 1,
+      `${report.activity} must email exactly one sign-in link`);
+  }
+  const tidyReport = reports.find(report => report.activity === "tidy");
+  const { result: { snapshot } } = await caregiver.request("/api/parent/reports/" + tidyReport.id);
+  assert.deepEqual(snapshot.activities[0].observations.map(observation => observation.id),
+    tidyRounds.map(record => record.id));
+  const { result: live } = await caregiver.request("/api/parent/live/" + child.id);
+  const liveIds = new Set(live.activities.flatMap(activity => activity.observations.map(observation => observation.id)));
+  assert.ok(liveOnly.every(record => liveIds.has(record.id)), "partial play remains visible in the live report");
+});
+
+test("Verified recovery opens the account and revokes its previous sessions", async t => {
+  const { family, worker, client, inbox } = await fixture(t);
+  const { caregiver, profiles: [child], tablet } = await family("recover@example.test", ["June"]);
+  const player = await tablet(child);
+  const unlocked = client();
+  assert.deepEqual((await unlocked.request("/api/account/recovery", { email: "missing@example.test" })).result, { ok: true });
+  assert.deepEqual((await unlocked.request("/api/account/recovery", { email: "recover@example.test" })).result, { ok: true });
+  await worker.drain();
+  const sent = (await inbox()).filter(message => message.includes("?reset="));
+  assert.equal(sent.length, 1);
+  const token = sent[0].match(/\?reset=([A-Za-z0-9_-]{43})/)[1];
+  const updatedPassword = "synthetic-new-password";
+  assert.equal((await unlocked.request("/api/account/reset", { token, password: updatedPassword })).status, 200);
+  assert.equal((await caregiver.request("/api/parent/reports")).status, 401);
+  assert.equal((await player.request("/api/player/state")).status, 401);
+  assert.equal((await unlocked.request("/api/login", { email: "recover@example.test", password: updatedPassword })).status, 200);
+});
+
+test("Local inference receives evidence totals and applies only an offered factual interpretation", async () => {
+  const report = {
+    childName: "Private synthetic child", childId: uid(), interpretation: "unavailable",
+    activities: [{ activity: "paint", title: "Paint by Number", visits: 1, completed: 1,
+      observations: [{ id: uid(), evidence: { firstIndependent: 18, hints: 1, corrections: 1 } }] }]
+  };
+  const adapter = localBriefInterpreter("http://127.0.0.1:9150", async (url, request) => {
+    assert.equal(url, "http://127.0.0.1:9150/v1/brief");
+    assert.equal(request.redirect, "error");
+    const { observations } = JSON.parse(request.body);
+    assert.deepEqual(observations, [{ activity: "paint", visits: 1, completed: 1,
+      firstResponses: 18, hints: 1, corrections: 1, options: ["attempts", "first-response", "assistance"] }]);
+    return Response.json({ activityIndex: 0, option: "first-response" });
+  });
+  assert.equal(adapter(report).interpretation, "pending");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(adapter(report).interpretation, "ready");
+  assert.equal(adapter(report).summary, "In Paint by Number, play included 18 independent first responses.");
+  const unsupported = localBriefInterpreter("http://127.0.0.1:9150", async () => Response.json({
+    activityIndex: 0, option: "fabricated diagnosis"
+  }));
+  assert.equal(unsupported(report).interpretation, "pending");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(unsupported(report).interpretation, "unavailable");
+  assert.equal(unsupported(report).activities, report.activities);
+});
+
+test("Game recommendation falls back to standard progression on unsupported or unavailable inference", async t => {
+  let outputs = 0;
+  const recommendGame = localGameRecommender("http://127.0.0.1:9150", async (url, request) => {
+    assert.equal(url, "http://127.0.0.1:9150/v1/recommendation");
+    const input = JSON.parse(request.body);
+    assert.deepEqual(input, {
+      activity: "sound-letter", round: 3, options: ["readiness"],
+      evidence: { cleanBoards: 2, hints: 0, mistakes: 0, distinctTargets: 2 }
+    });
+    outputs++;
+    if (outputs === 1) return Response.json({ recommendation: "practice" });
+    if (outputs === 2) return new Response("", { status: 503 });
+    return Response.json({ recommendation: "readiness" });
+  });
+  const { family } = await fixture(t, { recommendGame });
+  const { tablet, profiles: [child], caregiver } = await family("recommend@example.test", ["June"]);
+  const player = await tablet(child);
+  const request = { activity: "sound-letter", round: 3, options: ["readiness"], childId: child.id,
+    evidence: { cleanBoards: 2, hints: 0, mistakes: 0, distinctTargets: 2 } };
+  assert.equal((await caregiver.request("/api/player/recommendation", request)).status, 403);
+  assert.equal((await player.request("/api/player/recommendation", { ...request, round: 1 })).result.recommendation, null);
+  assert.equal(outputs, 0);
+  assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, null);
+  assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, null);
+  assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, "readiness");
+});

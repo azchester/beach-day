@@ -8,13 +8,9 @@
     <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
     <meta name="theme-color" content="#ffd23f">
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Luckiest+Guy&family=Fredoka:wght@500;600;700&family=Nunito:wght@600;800&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="picnic.css" />
+    <link rel="stylesheet" href="sound-hunt.css" />
   </head>
   <body>
     <main id="app">
@@ -29,6 +25,7 @@
         <img class="sun" src="assets/sun.png" alt="" aria-hidden="true" />
         <h1>Beach Day</h1>
         <p class="tag">Which game shall we play?</p>
+        <p id="pilot-status" role="status" hidden></p>
         <div class="menu-kid is-hero" data-kid aria-hidden="true"></div>
         <div class="exhibits" role="listbox" aria-label="games" id="exhibits">
           <button type="button" class="exhibit is-on" data-game="tidy" role="option" aria-selected="true">
@@ -105,6 +102,16 @@
             </div>
             <span class="exhibit-name">Crayon</span>
             <span class="exhibit-blurb">Color your way</span>
+          </button>
+          <button type="button" class="exhibit" data-game="picnic" role="option" aria-selected="false">
+            <div class="exhibit-art added-game-art" aria-hidden="true">🍽</div>
+            <span class="exhibit-name">Beach Picnic</span>
+            <span class="exhibit-blurb">Set the table</span>
+          </button>
+          <button type="button" class="exhibit" data-game="sound-hunt" role="option" aria-selected="false">
+            <div class="exhibit-art added-game-art" aria-hidden="true"><img src="assets/sound-hunt/sun.png" alt="" /><span>♪</span></div>
+            <span class="exhibit-name">Beach Sound Hunt</span>
+            <span class="exhibit-blurb">Find matching sounds</span>
           </button>
         </div>
       </section>
@@ -218,9 +225,10 @@
             </svg>
           </button>
           <div class="path-kid puzzle-kid" data-kid>
-            <button type="button" class="kid-button" aria-label="Celebrate">
+            <button type="button" class="kid-button" aria-label="Show two matching pieces">
               <span class="kid-sparkles" aria-hidden="true"></span>
             </button>
+            <span class="kid-hint" role="status"></span>
           </div>
           <div id="puzzle-peek" class="puzzle-peek hidden" hidden>
             <button type="button" id="puzzle-peek-dim" class="puzzle-peek-dim" aria-label="close picture"></button>
@@ -250,12 +258,14 @@
             <svg id="paint-labels" class="paint-labels" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
           </div>
           <div class="path-kid paint-kid" data-kid>
-            <button type="button" class="kid-button" aria-label="Celebrate">
+            <button type="button" class="kid-button" aria-label="Show a match">
               <span class="kid-sparkles" aria-hidden="true"></span>
             </button>
+            <span class="kid-hint" role="status"></span>
           </div>
         </div>
         <div id="paint-pots" class="paint-pots" aria-label="paints"></div>
+        <button id="paint-retry" type="button" hidden>Retry finish</button>
       </section>
 
       <section id="crayon-screen" class="screen path-screen paint-screen crayon-screen hidden" hidden>
@@ -269,7 +279,7 @@
             <img src="assets/icon-gallery.svg" alt="" width="36" height="36" />
           </button>
           <img class="sun small" src="assets/sun.png" alt="" aria-hidden="true" />
-          <button type="button" class="done-btn" id="crayon-done">Done</button>
+          <button type="button" class="done-btn" id="crayon-done"><span aria-hidden="true">✓</span> Done</button>
         </div>
         <div class="paint-stage">
           <div class="paint-page crayon-page" id="crayon-page">
@@ -278,11 +288,20 @@
             <svg id="crayon-lines" class="paint-blobs crayon-lines" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-label="coloring page"></svg>
           </div>
           <div class="path-kid paint-kid crayon-kid" data-kid>
-            <button type="button" class="kid-button" aria-label="Celebrate">
+            <button type="button" class="kid-button" aria-label="Show the crayons">
               <span class="kid-sparkles" aria-hidden="true"></span>
             </button>
+            <span class="kid-hint" role="status"></span>
           </div>
         </div>
+        <button type="button" id="crayon-shell" class="btn crayon-shell" aria-label="Look at a shell" hidden>
+          <img src="assets/shell-scallop-peach.png" alt="" />
+        </button>
+        <dialog id="crayon-shell-detail" class="game-picker" aria-label="Shell detail">
+          <form method="dialog"><button class="picker-close" aria-label="Close shell detail">×</button></form>
+          <img src="assets/shell-scallop-peach.png" alt="A scallop shell with fan-shaped ridges" width="240" />
+        </dialog>
+        <button type="button" id="crayon-retry-save" class="btn" hidden>Retry save</button>
         <div class="paint-pots crayon-toolbar" role="group" aria-label="Coloring tools">
           <div id="crayon-pots" class="crayon-colors" role="group" aria-label="Crayons"></div>
           <div class="crayon-actions">
@@ -296,10 +315,13 @@
         </div>
       </section>
 
+      <section id="picnic-screen" class="screen picnic-screen hidden" hidden></section>
+      <section id="sound-hunt-screen" class="screen sound-hunt-screen hidden" hidden></section>
       <div id="cheer" class="cheer hidden" hidden>
         <div class="cheer-kid" data-kid aria-hidden="true"></div>
         <p class="cheer-words" id="cheer-words">All tidy!</p>
         <div class="cheer-actions">
+          <button type="button" id="puzzle-continue" class="btn hidden" hidden>Continue</button>
           <button type="button" id="play-again" class="btn hidden" hidden>
             <span class="btn-icon" aria-hidden="true">
               <img src="assets/icon-replay-arrow.png" alt="" />
@@ -317,14 +339,24 @@
     </main>
     <script src="game.js"></script>
     <script src="path.js"></script>
+    <script src="crab-boards.js"></script>
+    <script src="crab-pilot.js"></script>
+    <script src="tidy-pilot.js"></script>
     <script src="puzzle.js"></script>
     <script src="puzzle-layout.js"></script>
     <script src="menu.js"></script>
     <script src="paint-layouts.js"></script>
     <script src="paint.js"></script>
+    <script src="paint-progress.js"></script>
     <script src="crayon.js"></script>
     <script src="kid.js"></script>
     <script src="sound.js"></script>
+    <script src="pilot.js"></script>
+    <script src="picnic.js"></script>
+    <script src="picnic-ui.js"></script>
+    <script src="sound-hunt-content.js"></script>
+    <script src="sound-hunt.js"></script>
+    <script src="sound-hunt-ui.js"></script>
     <script type="application/json" id="player-settings">null</script>
     <script src="app.js"></script>
   </body>
