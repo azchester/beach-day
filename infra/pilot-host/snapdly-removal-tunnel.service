@@ -1,0 +1,20 @@
+[Unit]
+Description=Private tunnel to the independent Snapdly removal authority
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=snapdly-tunnel
+Group=snapdly-tunnel
+ExecStart=/usr/bin/ssh -NT -F /etc/snapdly/tunnel/ssh_config snapdly-removal-authority
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

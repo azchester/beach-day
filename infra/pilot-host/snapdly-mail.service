@@ -1,0 +1,27 @@
+[Unit]
+Description=Snapdly pilot mail
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=snapdly-mail
+Group=snapdly-mail
+WorkingDirectory=/opt/snapdly/app
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/snapdly/mail.env
+StateDirectory=snapdly-mail
+StateDirectoryMode=0700
+ExecStartPre=/usr/bin/env node infra/pilot-host/check.js mail
+ExecStart=/usr/bin/env node services/mail-relay.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

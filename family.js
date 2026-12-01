@@ -33,13 +33,7 @@
   const avatarStatus = byId("avatar-status");
   const portal = window.SnapdlyPortal?.createPortal({ api, run, refresh, message, childName, action });
   const nativeBackend = window.SnapdlyNative && document.querySelector('meta[name="snapdly-backend"]')?.content;
-  if (nativeBackend) {
-    document.querySelectorAll('a[href="/privacy"], a[href="/account-deletion"]').forEach(link => {
-      link.href = new URL(link.getAttribute("href"), nativeBackend);
-      link.target = "_blank";
-      link.rel = "noopener";
-    });
-  }
+  if (window.SnapdlyNative) document.querySelector(".discover-link").hidden = true;
 
   function isTablet() {
     return window.SnapdlyNative === true || query.get("tablet") === "1" || state.kind === "tablet";
@@ -71,7 +65,7 @@
       .then(next => {
         if (epoch !== sessionEpoch || busy) return;
         const changed = JSON.stringify(next.children) !== JSON.stringify(state.children);
-        if (!next.signedIn || next.parent !== state.parent ||
+        if (!next.signedIn || next.deviceId !== state.deviceId || next.parent !== state.parent ||
             next.emailVerified !== state.emailVerified || changed) return refresh(next);
       })
       .catch(() => { /* Resume checking once the connection returns. */ })
@@ -102,6 +96,7 @@
   }
 
   function showPanel(name) {
+    document.body.dataset.panel = name;
     panels.forEach(panel => { byId(`${panel}-panel`).hidden = panel !== name; });
   }
 
@@ -323,10 +318,45 @@
     }
   }
 
+  let familyPicnicView;
+  function manageFamilyPicnic(child) {
+    const view = { childId: child.id };
+    familyPicnicView = view;
+    const dialog = byId("family-picnic-manage");
+    const link = byId("family-picnic-link");
+    dialog.onclose = () => { familyPicnicView = null; link.value = ""; link.hidden = true; };
+    const status = byId("family-picnic-info");
+    const invite = byId("family-picnic-invite");
+    const end = byId("family-picnic-end");
+    const dismiss = dialog.querySelector("form button");
+    invite.disabled = end.disabled = dismiss.disabled = false;
+    byId("family-picnic-title").textContent = "Family picnic for " + childName(child);
+    link.hidden = true;
+    link.value = "";
+    status.textContent = "Invite one trusted person to set a picnic table with this child on a second device. The invited person sees the shared table. Creating an invitation replaces any current picnic for this child. It expires after 30 minutes.";
+    const work = async (action) => {
+      dismiss.disabled = true;
+      invite.disabled = end.disabled = true;
+      try {
+        const data = await api("family-picnic/" + action, { childId: child.id });
+        if (!dialog.open || familyPicnicView !== view) return;
+        link.value = data.url || "";
+        link.hidden = !data.url;
+        status.textContent = data.url ? "Share this one-use link with your family member. On the child’s tablet, open Games and choose Join family picnic." : "The picnic and invitation have ended.";
+        if (data.url) { link.focus(); link.select(); }
+      } catch (error) { if (familyPicnicView === view) status.textContent = error.message; }
+      finally { if (familyPicnicView === view) invite.disabled = end.disabled = dismiss.disabled = false; }
+    };
+    invite.onclick = () => work("invite");
+    end.onclick = () => work("revoke");
+    dialog.showModal();
+  }
+
   function renderCaregiver() {
     const list = byId("child-list");
     const pilot = state.pilot;
     const tablet = isTablet();
+    byId("caregiver-theme").hidden = !pilot || !tablet || !state.children.some(child => child.eligible);
     const verified = !pilot || state.emailVerified;
     byId("tablet-downloads").hidden = !pilot || !tablet || !verified || !state.children.some(child => child.eligible) || !window.CrayonDownloads;
     byId("caregiver-title").textContent = pilot ? "Parent portal" : "Caregiver profile";
@@ -376,6 +406,11 @@
           const edit = action("Edit nickname", "family-link", () => openNickname(child));
           edit.setAttribute("aria-label", "Edit nickname for " + childName(child));
           controls.append(edit);
+          if (verified && state.familyPicnic) {
+            const manage = action("Family picnic", "family-link", () => manageFamilyPicnic(child));
+            manage.setAttribute("aria-label", "Family picnic for " + childName(child));
+            controls.append(manage);
+          }
         }
         if (verified) {
           for (const [scope, status, initial] of [
@@ -383,6 +418,7 @@
             ["photo", child.photoConsent, "Optional photo consent"]
           ]) {
             if (["confirmed", "approved"].includes(status)) continue;
+            if (status === "pending" && child[scope + "ConsentMethod"] === "email-plus") continue;
             const label = status === "pending" ? "Update signed " + scope + " form" : initial;
             const button = action(label, "family-link", () => portal.openConsent(child, scope));
             button.setAttribute("aria-label", label + " for " + childName(child));
@@ -393,7 +429,14 @@
       const photoAllowed = !pilot || ["confirmed", "approved"].includes(child.photoConsent);
       if (eligible && (child.hasAvatar || (photoAllowed && state.avatarMode !== "off"))) {
         const avatarLabel = child.hasAvatar ? "Manage avatar" : "Create avatar";
-        const avatarButton = action(avatarLabel, "family-link", () => openAvatar(child));
+        const avatarButton = nativeBackend ? document.createElement("a") : action(avatarLabel, "family-link", () => openAvatar(child));
+        if (nativeBackend) {
+          avatarButton.className = "family-link";
+          avatarButton.textContent = avatarLabel + " on the caregiver website";
+          avatarButton.href = new URL("/?view=children", nativeBackend).href;
+          avatarButton.target = "_blank";
+          avatarButton.rel = "noopener";
+        }
         avatarButton.setAttribute("aria-label", `${avatarLabel} for ${childName(child)}`);
         controls.append(avatarButton);
       }
@@ -416,10 +459,19 @@
     const next = checkedState?.signedIn !== undefined ? checkedState : await api("session");
     if (epoch !== sessionEpoch) return;
     const clear = !next.signedIn && (markedTablet() || (isTablet() && state.signedIn && state.pilot));
-    if (JSON.stringify(next.children) !== JSON.stringify(state.children)) closeDownloads();
+    const sessionChanged = Boolean(state.deviceId && next.deviceId !== state.deviceId);
+    if (sessionChanged || JSON.stringify(next.children) !== JSON.stringify(state.children)) closeDownloads();
     state = next;
+    if (familyPicnicView && (sessionChanged || !state.parent || !state.familyPicnic ||
+        !state.children?.some(child => child.id === familyPicnicView.childId && child.eligible))) {
+      familyPicnicView = null;
+      const link = byId("family-picnic-link");
+      link.value = "";
+      link.hidden = true;
+      byId("family-picnic-manage").close();
+    }
     document.querySelector(".portal-footer").hidden = !state.pilot;
-    if (!state.signedIn || !state.parent) {
+    if (!state.signedIn || !state.parent || sessionChanged) {
       closeDownloads();
       if (avatarDialog.open) closeAvatar();
       if (nicknameDialog.open) nicknameDialog.close();
@@ -453,12 +505,20 @@
       return;
     }
     if (invite || !state.signedIn) {
-      byId("account-title").textContent = invite ? "Set up your household" : "Caregiver sign-in";
+      const joining = !invite && location.pathname === "/join";
+      byId("account-title").textContent = invite ? "Set up your household" : joining ? "Use your invitation" : "Caregiver sign-in";
+      byId("account-intro").textContent = invite ? "Use the email address your pilot organizer invited to create your caregiver account."
+        : joining ? "Paste the invitation link your pilot organizer sent to your email."
+        : "Sign in to manage your household and help your child get ready to play.";
+      byId("account-form").hidden = joining;
+      byId("join-sign-in").hidden = !joining;
       byId("account-submit").textContent = invite ? "Create caregiver account" : "Sign in";
       byId("invite-note").hidden = !invite;
       byId("existing-account").hidden = !invite;
+      byId("tablet-invitation").hidden = Boolean(invite);
+      if (joining) byId("tablet-invitation").open = true;
       byId("report-sign-in-note").hidden = !window.SnapdlyPortal?.reportPath();
-      byId("open-recovery").hidden = !state.pilot || Boolean(invite);
+      byId("open-recovery").hidden = joining || !state.pilot || Boolean(invite);
       byId("account-password").autocomplete = invite ? "new-password" : "current-password";
       byId("account-password").minLength = invite ? 12 : 0;
       showPanel("account");
@@ -526,6 +586,25 @@
     clearInvite();
     await refresh();
   }));
+
+  byId("tablet-invite-form").addEventListener("submit", event => {
+    event.preventDefault();
+    run(event.submitter, async () => {
+      const input = byId("tablet-invite-link");
+      const link = URL.canParse(input.value.trim()) ? new URL(input.value.trim()) : null;
+      const token = link && new URLSearchParams(link.hash.slice(1)).get("invite");
+      if (!link || link.origin !== (nativeBackend || location.origin) || link.pathname !== "/" ||
+          link.username || link.password || !/^[A-Za-z0-9_-]{43}$/.test(token || "")) {
+        input.focus();
+        throw new Error("Paste the complete snapdly invitation link from your email.");
+      }
+      invite = token;
+      input.value = "";
+      byId("tablet-invitation").open = false;
+      await refresh(state);
+      byId("account-email").focus();
+    });
+  });
 
   byId("open-caregiver").addEventListener("click", () => {
     message("");
@@ -704,13 +783,28 @@
     }
   });
 
-  const load = () => refresh().catch(() => message("snapdly couldn’t load your profiles. Refresh to try again."));
+  const retryEntry = byId("retry-entry");
+  async function load() {
+    if (retryEntry.disabled) return;
+    retryEntry.disabled = true;
+    try {
+      if (!retryEntry.hidden) message("");
+      await refresh();
+      retryEntry.hidden = true;
+    } catch {
+      message("Reconnect to load your profiles.");
+      retryEntry.hidden = false;
+    } finally {
+      retryEntry.disabled = false;
+    }
+  }
+  retryEntry.addEventListener("click", load);
   window.addEventListener("hashchange", () => {
     invite = new URLSearchParams(location.hash.slice(1)).get("invite");
     load();
   });
   window.addEventListener("pageshow", event => { if (event.persisted) load(); });
-  window.addEventListener("online", checkSession);
+  window.addEventListener("online", () => retryEntry.hidden ? checkSession() : load());
   document.addEventListener("visibilitychange", checkSession);
   window.setInterval(checkSession, 15_000);
   load();

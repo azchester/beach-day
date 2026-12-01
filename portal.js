@@ -2,17 +2,7 @@
   "use strict";
 
   const byId = id => document.getElementById(id);
-  const activityTitles = {
-    paint: "Paint by Number",
-    "picnic-set": "Beach Picnic · Set a Place",
-    "picnic-serve": "Beach Picnic · Serve the Guests",
-    "sound-picture": "Beach Sound Hunt · Pictures",
-    "sound-letter": "Beach Sound Hunt · Letters",
-    tidy: "Tide Pool Tidy",
-    path: "Crab Path",
-    puzzle: "Beach Puzzle",
-    crayon: "Crayon"
-  };
+  const { timeLabel, periodLabel, reportTitle, dateLabel } = window.ReportTemplate;
   const privacyActions = {
     review: "Request access or review",
     remove: "Request removal",
@@ -43,20 +33,6 @@
     parent.append(line);
   }
 
-  function dateLabel(date) {
-    if (!date) return "";
-    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date + "T12:00:00Z"));
-  }
-
-  function timeLabel(time, timeZone) {
-    if (!time) return "";
-    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(time));
-  }
-
-  function periodLabel(from, to) {
-    return from === to ? dateLabel(from) : dateLabel(from) + " – " + dateLabel(to);
-  }
-
   function recentDates(timeZone) {
     const parts = new Intl.DateTimeFormat("en", {
       timeZone, year: "numeric", month: "2-digit", day: "2-digit"
@@ -67,120 +43,47 @@
     return { from, to };
   }
 
-  function reportTitle(report) {
-    return report.kind === "weekly" ? "Weekly report" : (activityTitles[report.activity] || "Activity") + " completion";
-  }
-
-  function count(number, singular, plural = singular + "s") {
-    return number + " " + (number === 1 ? singular : plural);
-  }
-
-  function paintObservation(evidence) {
-    const { attempted = 0, offered = 0, filled = 0, firstIndependent = 0, firstAssisted = 0,
-      mistakes = 0, corrections = 0, assistedCorrections = 0, hints = 0, labelTypes = [], matchedLabels = [] } = evidence;
-    const parts = [
-      "Filled " + filled + " of " + offered + " regions.",
-      "Matched " + firstIndependent + " of " + attempted + " attempted regions on the first try without a hint."
-    ];
-    if (labelTypes.length) parts.push("The picture used " + new Intl.ListFormat(undefined, { type: "conjunction" }).format(labelTypes) + " as labels.");
-    if (firstAssisted) parts.push("Matched " + count(firstAssisted, "region") + " on the first try with a hint.");
-    if (mistakes) parts.push("Made " + count(mistakes, "mismatch", "mismatches") + " and corrected " + count(corrections, "region") + ".");
-    if (assistedCorrections) parts.push("Used a hint before correcting " + count(assistedCorrections, "region") + ".");
-    if (hints) parts.push("Used " + count(hints, "hint") + ".");
-    const labels = Array.isArray(matchedLabels) ? matchedLabels.map(label => (label.id || label).replaceAll("-", " ")).filter(Boolean) : [];
-    if (labels.length) parts.push("Matching labels included " + [...new Set(labels)].join(", ") + ".");
-    return parts.join(" ");
-  }
-
-  function observationText(activity, observation) {
-    if (observation.summary) return observation.summary;
-    if (activity === "paint") return paintObservation(observation.evidence || {});
-    const evidence = observation.evidence || {};
-    const observations = [];
-    if (activity === "puzzle" && Number.isFinite(evidence.pieces)) {
-      observations.push(count(evidence.pieces, "piece") + " on this board");
-      if (observation.outcome !== "completed" && evidence.largestGroup) {
-        observations.push(count(evidence.largestGroup, "piece") + " in the largest connected group");
-      }
-      if (evidence.credit) {
-        const seconds = Math.floor(evidence.activeMs / 1000);
-        observations.push(count(seconds, "second") + " with the puzzle open in the foreground");
-        observations.push(count(evidence.credit.targetMs / 60_000, "minute") + " target for a hint-free finish");
-        observations.push(Math.min(3, evidence.credit.after) + " of 3 hint-free finishes at this level");
-      }
-      if (evidence.previews) observations.push("Chose to look at the reference picture");
-      if (evidence.tidyUses) observations.push("Chose to organize pieces with Tidy");
-    }
-    if (activity === "path" && Number.isFinite(evidence.moves)) observations.push(count(evidence.moves, "move"));
-    if (Number.isFinite(evidence.accepted) && Number.isFinite(evidence.opportunities)) observations.push(evidence.accepted + " of " + evidence.opportunities + " placements or matches");
-    if (Number.isFinite(evidence.round)) observations.push("Round " + evidence.round);
-    if (Number.isFinite(evidence.firstIndependent)) observations.push(count(evidence.firstIndependent, "independent first response"));
-    if (Number.isFinite(evidence.firstAssisted)) observations.push(count(evidence.firstAssisted, "assisted first response"));
-    if (Number.isFinite(evidence.mistakes)) observations.push(count(evidence.mistakes, "mismatch", "mismatches"));
-    if (Number.isFinite(evidence.corrections)) observations.push(count(evidence.corrections, "correction"));
-    if (Number.isFinite(evidence.hints)) observations.push(count(evidence.hints, "hint"));
-    return observations.length ? observations.join(" · ") : "";
-  }
-
-  function paintTrend(observations) {
-    const completed = observations.filter(item => item.outcome === "completed" && item.evidence?.attempted > 0);
-    const latest = completed.at(-1);
-    if (!latest) return null;
-    const types = item => [...(item.evidence.labelTypes || [])].sort().join(",");
-    const earlier = completed.find(item => item !== latest && item.contentId === latest.contentId &&
-      item.evidence.stage === latest.evidence.stage && item.evidence.offered === latest.evidence.offered &&
-      item.evidence.hints === latest.evidence.hints && types(item) === types(latest));
-    if (!earlier) return null;
-    const firstResponses = ({ evidence }) => evidence.firstIndependent + " of " + evidence.attempted;
-    return "On two finishes of the same scene with comparable labels and hint use, first-try unassisted matches went from " +
-      firstResponses(earlier) + " to " + firstResponses(latest) + ".";
-  }
-
-  function evidenceNodes(report) {
+  function sectionNodes(sections, summary, nextStep) {
     const nodes = [];
-    if (report.summary) nodes.push(element("p", report.summary));
-    const activities = report.activities || [];
-    if (!activities.length && !nodes.length) nodes.push(element("p", "No activity for these dates.", "portal-empty"));
-    for (const activity of activities) {
+    if (summary) nodes.push(element("p", summary, "report-summary"));
+    for (const section of sections) {
       const card = element("article", "", "activity-card");
-      card.append(element("h4", activity.title || activityTitles[activity.activity] || "Activity"));
-      const observations = activity.observations || [];
-      if (activity.activity === "crayon") {
-        const minutes = (activity.activeMs ?? observations.reduce((total, item) => total + (item.evidence?.foregroundMs || item.evidence?.activeMs || 0), 0)) / 60_000;
-        const totalVisits = activity.visits ?? observations.length;
-        const duration = minutes > 0 && minutes < 1 ? "under 1 minute" : count(Math.round(minutes), "minute");
-        card.append(element("p", count(totalVisits, "visit") + " · " + duration + " of foreground time"));
-        if (activity.completed) card.append(element("p", "Finished " + count(activity.completed, "page") + "."));
-      } else {
-        if (activity.skill || activity.activity === "paint") labelAndValue(card, "Practiced", activity.skill || "Visually matching identical marks");
+      card.append(element("h4", section.title));
+      if (section.skill) labelAndValue(card, "Practiced", section.skill);
+      for (const note of section.notes || []) card.append(element("p", note));
+      if (section.observations.length) {
         const history = element("ul", "", "observations");
-        for (const observation of observations) {
+        for (const row of section.observations) {
           const item = element("li");
-          const status = { completed: "Completed", left: "Left in progress", restarted: "Restarted", interrupted: "Interrupted" };
-          item.append(element("strong", dateLabel(observation.playDate) + " · " + (status[observation.outcome] || "Played")));
-          const detail = observationText(activity.activity, observation);
-          if (detail) item.append(element("p", detail));
-          if (observation.progression) labelAndValue(item, "Challenge change", observation.progression);
+          item.append(element("strong", row.title));
+          if (row.detail) item.append(element("p", row.detail));
+          if (row.progression) labelAndValue(item, "Challenge change", row.progression);
           history.append(item);
         }
         card.append(history);
-        const trend = activity.trend || (activity.activity === "paint" && paintTrend(observations));
-        if (observations.length) card.append(element("p", trend || "More practice needed to show a trend.", "family-note"));
       }
-      if (activity.nextStep) labelAndValue(card, "Try together", activity.nextStep);
+      if (section.trend) card.append(element("p", section.trend, "family-note"));
+      if (section.nextStep) labelAndValue(card, "Try together", section.nextStep);
       nodes.push(card);
     }
-    if (report.nextStep) {
-      const nextStep = element("div");
-      labelAndValue(nextStep, "Try together", report.nextStep);
-      nodes.push(nextStep);
+    if (nextStep) {
+      const invitation = element("div");
+      labelAndValue(invitation, "Try together", nextStep);
+      nodes.push(invitation);
     }
     return nodes;
   }
 
+  function evidenceNodes(snapshot) {
+    const sections = ReportTemplate.activities(snapshot);
+    return sectionNodes(sections, snapshot.summary || (!sections.length && "No activity for these dates."), snapshot.nextStep);
+  }
+
   function createPortal({ api, run, refresh, message, childName, action }) {
     const nav = byId("portal-nav");
-    const viewNames = ["reports", "children", "devices", "account"];
+    const viewNames = ["reports", "curriculum", "children", "devices", "account"];
+    const curriculumView = window.SnapdlyCurriculumView();
+    const curriculumChild = byId("curriculum-child");
     let state = null;
     let activeView = null;
     let currentReport = null;
@@ -225,6 +128,7 @@
     function syncChildren() {
       const children = state.children.map(child => ({ id: child.id, label: childName(child) }));
       regroupOptions(selectedChild, children.filter(child => state.children.find(profile => profile.id === child.id)?.eligible));
+      regroupOptions(curriculumChild, state.children.filter(child => child.eligible).map(child => ({ id: child.id, label: childName(child) })));
       const profiles = new Map(children.map(child => [child.id, child]));
       for (const child of archiveProfiles) if (!profiles.has(child.id)) profiles.set(child.id, child);
       regroupOptions(byId("archive-child"), profiles.values(), "All children");
@@ -302,7 +206,6 @@
             event.preventDefault();
             history.pushState(null, "", link.href);
             showView("reports");
-            byId("saved-report-title").focus();
           });
           const timeZone = report.timeZone || state.timeZone;
           row.append(link, element("p", (label ? childName(label) : report.childName || "Archived child") + " · " + periodLabel(report.from, report.to), "family-note"),
@@ -327,6 +230,9 @@
       for (const id of ["live-evidence", "saved-evidence", "archive-list", "saved-report-meta", "report-period", "report-updated"]) {
         byId(id).replaceChildren();
       }
+      byId("saved-report-actions").hidden = true;
+      byId("saved-report-document").hidden = true;
+      byId("download-report").removeAttribute("href");
       byId("archive-privacy").hidden = true;
       byId("saved-report-title").textContent = "Saved report";
     }
@@ -343,11 +249,19 @@
         const snapshot = report.snapshot;
         const name = snapshot.childName || report.childName;
         if (recheck && !byId("saved-evidence").hidden && byId("saved-evidence").childElementCount) return;
-        byId("saved-report-title").textContent = reportTitle(report) + (name ? " · " + name : "");
-        byId("saved-report-meta").textContent = periodLabel(report.from, report.to) + " · Generated " + timeLabel(report.generatedAt, snapshot.timeZone);
-        byId("saved-evidence").replaceChildren(...evidenceNodes(snapshot));
+        const template = ReportTemplate.saved(report);
+        byId("saved-report-title").textContent = template.title;
+        byId("saved-report-meta").replaceChildren(element("span", template.period), element("span", template.generated));
+        byId("saved-evidence").replaceChildren(...sectionNodes(template.sections, template.summary, template.nextStep));
+        byId("saved-report-document").hidden = false;
+        if (!recheck) byId("saved-report-title").focus({ preventScroll: true });
+        byId("download-report").href = "/api/parent/reports/" + encodeURIComponent(id) + "/pdf";
+        byId("saved-report-actions").hidden = false;
         message("", byId("saved-report-status"));
-        if (!archiveProfiles.some(child => child.id === report.childId)) archiveProfiles.push({ id: report.childId, label: name || "Archived child" });
+        if (!archiveProfiles.some(child => child.id === report.childId)) {
+          archiveProfiles.push({ id: report.childId, label: name || "Archived child" });
+          syncChildren();
+        }
         byId("archive-privacy").dataset.childId = report.childId;
         byId("archive-privacy").hidden = false;
       } catch (error) {
@@ -355,6 +269,28 @@
         if (recheck && ![401, 403, 404].includes(error.status)) return;
         clearReports();
         message(error.status === 404 ? "This saved report is unavailable." : error.message, byId("saved-report-status"));
+        reportSessionProblem(error);
+      }
+    }
+
+    async function refreshCurriculum() {
+      if (document.hidden || !permit("curriculum")) return;
+      const childId = curriculumChild.value;
+      const request = ++sectionRequest;
+      if (!childId) {
+        curriculumView.clear();
+        message("Confirm core permission for a child to open their curriculum map.", byId("curriculum-status"));
+        return;
+      }
+      try {
+        const map = await api("parent/curriculum/" + encodeURIComponent(childId));
+        if (request !== sectionRequest || !permit("curriculum") || curriculumChild.value !== childId) return;
+        curriculumView.render(map);
+        message("", byId("curriculum-status"));
+      } catch (error) {
+        if (request !== sectionRequest || !permit("curriculum")) return;
+        curriculumView.clear();
+        message(error.message, byId("curriculum-status"));
         reportSessionProblem(error);
       }
     }
@@ -469,8 +405,8 @@
         const rows = requests.map(request => {
           const row = element("li");
           row.append(element("strong", privacyActions[request.action] || "Privacy request"));
-          const target = [...byId("privacy-scope").options].find(option => option.value === request.childId)?.textContent;
-          row.append(element("p", (target || (request.scope === "household" ? "Household account" : "Child profile")) + " · " + privacyStatus(request)));
+          const target = [...byId("privacy-scope").options].find(option => option.value === (request.childId || ""))?.textContent;
+          row.append(element("p", (target || "Child profile") + " · " + privacyStatus(request)));
           const when = request.closedAt
             ? " · Closed " + timeLabel(request.closedAt, state.timeZone)
             : request.expectedBy ? " · Expected by " + timeLabel(request.expectedBy, state.timeZone) : "";
@@ -494,12 +430,13 @@
       const selected = [...byId("privacy-scope").options].find(option => option.value === target);
       if (!selected) return;
       const scope = target ? "child" : "household";
+      const requestId = crypto.randomUUID();
       buildConfirmation({
         title: privacyActions[privacyAction] + "?",
         detail: "This request applies to " + selected.textContent + ". The pilot operator will verify the request before fulfilling it.",
         label: "Send request",
         work: async () => {
-          const result = await api("parent/privacy", { scope, childId: target || undefined, action: privacyAction });
+          const result = await api("parent/privacy", { requestId, scope, childId: target || undefined, action: privacyAction });
           const request = result.request || result;
           const timing = request.expectedBy ? " Expected by " + timeLabel(request.expectedBy, state.timeZone) + "." : " The operator will confirm the timing after verification.";
           message("Request received. Reference " + request.id + "." + timing);
@@ -509,12 +446,19 @@
     }
 
     function openConsent(child, scope) {
-      consentTarget = { childId: child.id, scope };
+      const method = child[scope + "ConsentMethod"] || "signed-form";
+      const byEmail = method === "email-plus";
+      consentTarget = { childId: child.id, scope, method };
       byId("consent-title").textContent = (scope === "core" ? "Core play consent" : "Optional photo consent") + " for " + childName(child);
       byId("consent-purpose").textContent = scope === "core"
         ? "Allow snapdly to record play for this profile, remember progress, and share learning reports with your caregiver account."
         : "Allow snapdly to use a supplied photo to create an illustrated avatar. With confirmed core consent, your child can play with the default character.";
       byId("consent-form").reset();
+      byId("consent-file").required = !byEmail;
+      byId("consent-file").hidden = byEmail;
+      byId("consent-file-label").hidden = byEmail;
+      byId("consent-email-note").hidden = !byEmail;
+      byId("consent-submit").textContent = byEmail ? "Give permission" : "Submit for review";
       message("", byId("consent-status"));
       byId("consent-dialog").showModal();
     }
@@ -535,6 +479,12 @@
         else tab.removeAttribute("aria-current");
       }
       if (view === "reports") openReports();
+      if (view === "curriculum") {
+        curriculumView.clear();
+        message("Loading curriculum…", byId("curriculum-status"));
+        refreshCurriculum();
+        poll = window.setInterval(refreshCurriculum, 15_000);
+      }
       if (view === "devices") {
         byId("devices-list").replaceChildren();
         byId("revoke-all").hidden = true;
@@ -542,6 +492,12 @@
         updateDevices();
       }
       if (view === "account") {
+        byId("account-consents").hidden = !state.children.length;
+        byId("account-consent-list").replaceChildren(...state.children.map(child => {
+          const row = element("li");
+          row.append(element("strong", childName(child)), element("p", consentSummary(child)));
+          return row;
+        }));
         byId("household-zone").value = state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
         byId("privacy-scope").value = requestedTarget;
         requestedTarget = "";
@@ -556,31 +512,36 @@
     }
 
     function update(nextState, tablet) {
+      const sessionChanged = Boolean(state?.deviceId && state.deviceId !== nextState.deviceId);
       state = nextState;
       const parent = state.signedIn && state.parent;
       nav.hidden = !state.pilot || !parent;
-      for (const view of ["reports", "devices"]) nav.querySelector("[data-view=" + view + "]").hidden = tablet || !state.emailVerified;
+      for (const view of ["reports", "curriculum", "devices"]) nav.querySelector("[data-view=" + view + "]").hidden = tablet || !state.emailVerified;
       nav.querySelector("[data-view=account]").hidden = !state.emailVerified;
       byId("lock-caregiver").hidden = state.pilot && !tablet;
       byId("remove-household").hidden = Boolean(state.pilot && (!tablet || !state.emailVerified));
-      if (!parent) {
+      if (!parent || sessionChanged) {
         activeView = null;
         dates = null;
+        requestedTarget = "";
         archiveProfiles = [];
         stopPolling();
         clearReports();
+        curriculumView.clear();
+        curriculumChild.replaceChildren();
         selectedChild.replaceChildren();
         byId("archive-child").replaceChildren();
         byId("privacy-scope").replaceChildren();
         byId("privacy-action").replaceChildren();
         byId("devices-list").replaceChildren();
         byId("privacy-list").replaceChildren();
+        byId("account-consent-list").replaceChildren();
         if (byId("portal-confirm").open) byId("portal-confirm").close();
         if (byId("consent-dialog").open) byId("consent-dialog").close();
         byId("consent-form").reset();
         consentTarget = null;
         confirmation = null;
-        return;
+        if (!parent) return;
       }
       if (!state.pilot) {
         stopPolling();
@@ -613,9 +574,57 @@
       updateLive();
     });
     selectedChild.addEventListener("change", () => {
+      curriculumChild.value = selectedChild.value;
       currentLive = null;
       byId("live-evidence").replaceChildren();
       updateLive();
+    });
+    curriculumChild.addEventListener("change", () => {
+      selectedChild.value = curriculumChild.value;
+      curriculumView.clear();
+      message("Loading curriculum…", byId("curriculum-status"));
+      refreshCurriculum();
+    });
+    document.addEventListener("visibilitychange", refreshCurriculum);
+    async function exportSaved(print) {
+      const id = currentReport;
+      if (!id || !permit("reports")) return;
+      const status = byId("saved-report-status");
+      try {
+        if (print) {
+          await api("parent/reports/" + encodeURIComponent(id));
+          if (permit("reports") && currentReport === id) window.print();
+          return;
+        }
+        const response = await fetch("/api/parent/reports/" + encodeURIComponent(id) + "/pdf", { cache: "no-store" });
+        if (!permit("reports") || currentReport !== id) return;
+        if (response.status === 422) {
+          message("Use Print report to save a PDF with the fonts on this device.", status);
+          return;
+        }
+        if (!response.ok) throw Object.assign(new Error("The report could not be downloaded."), { status: response.status });
+        const file = await response.blob();
+        if (!permit("reports") || currentReport !== id) return;
+        const url = URL.createObjectURL(file);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = response.headers.get("Content-Disposition")?.match(/filename="([a-z0-9-]+\.pdf)"/)?.[1] || "snapdly-report.pdf";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        message("", status);
+      } catch (error) {
+        if (!permit("reports") || currentReport !== id) return;
+        if ([401, 403, 404].includes(error.status)) clearReports();
+        message(error.message, status);
+        reportSessionProblem(error);
+      }
+    }
+    byId("print-report").addEventListener("click", () => { void exportSaved(true); });
+    byId("download-report").addEventListener("click", event => {
+      event.preventDefault();
+      void exportSaved(false);
     });
     byId("archive-child").addEventListener("change", updateArchive);
     byId("report-back").addEventListener("click", event => {
@@ -673,26 +682,29 @@
     byId("consent-cancel").addEventListener("click", () => consentDialog.close());
     byId("consent-form").addEventListener("submit", async event => {
       event.preventDefault();
+      const target = consentTarget;
+      const byEmail = target?.method === "email-plus";
       const file = byId("consent-file").files[0];
-      if (!file) return;
-      if (file.size > 5 * 1024 * 1024) {
+      if (!target || (!byEmail && !file)) return;
+      if (!byEmail && file.size > 5 * 1024 * 1024) {
         message("Choose a signed PDF smaller than 5 MB.", byId("consent-status"));
         return;
       }
       const button = event.submitter;
       button.disabled = true;
-      message("Submitting signed form…", byId("consent-status"));
+      message(byEmail ? "Submitting permission…" : "Submitting signed form…", byId("consent-status"));
       try {
-        const form = await new Promise((resolve, reject) => {
+        const form = byEmail ? undefined : await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.addEventListener("load", () => resolve(reader.result.split(",")[1]), { once: true });
           reader.addEventListener("error", () => reject(new Error("The selected file couldn’t be read.")), { once: true });
           reader.readAsDataURL(file);
         });
-        await api("parent/consent", { ...consentTarget, form, attested: true });
+        await api("parent/consent", { ...target, form, attested: true });
         consentDialog.close();
         await refresh();
-        message("Signed form submitted. Check setup status after the pilot operator reviews it.");
+        message(byEmail ? "Permission submitted. Check setup status after the confirmation email is sent."
+          : "Signed form submitted. Check setup status after the pilot operator reviews it.");
       } catch (error) {
         message(error.message, byId("consent-status"));
         reportSessionProblem(error);

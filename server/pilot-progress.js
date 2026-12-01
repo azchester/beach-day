@@ -3,9 +3,10 @@
 const { runId, soundTargetClasses } = require("./pilot-evidence");
 const { singleType, stageFor } = require("../paint-progress");
 
-function boardRuns(attempts, activity) {
+function boardRuns(attempts, activity, changes) {
   const lastRound = activity === "picnic-serve" ? 4 : 6;
   const sound = activity.startsWith("sound-");
+  const unit = sound ? "level" : "round";
   const state = new Map();
   const visits = new Map();
   const unlockedRounds = new Set([1]);
@@ -17,14 +18,20 @@ function boardRuns(attempts, activity) {
     const predecessor = state.get(runNumber - 1);
     if (runNumber > 1 && !predecessor?.terminal) continue;
     if (!state.has(runNumber)) state.set(runNumber, { rounds: new Set(), terminal: null });
-    if (attempt.outcome !== "completed") continue;
     const run = state.get(runNumber);
     const nextRequired = Array.from({ length: lastRound }, (_, i) => i + 1).find(value => !run.rounds.has(value));
-    const key = [attempt.deviceId, runNumber, visitId, boardType === "readiness" ? adaptiveFrom : round].join(":");
-    if (!visits.has(key)) visits.set(key, { boards: new Map(), adaptiveAt: 0 });
+    const key = [attempt.deviceId, runNumber, visitId, boardType === "ordinary" ? round : (adaptiveFrom || round)].join(":");
+    if (!visits.has(key)) visits.set(key, { seen: new Set(), boards: new Map(), cleanCount: 0, adaptiveAt: 0 });
     const visit = visits.get(key);
-    if (visit.boards.has(boardInVisit)) continue;
-    if (boardType === "practice") continue;
+    if (visit.seen.has(boardInVisit)) continue;
+    visit.seen.add(boardInVisit);
+    if (boardType === "practice" || attempt.outcome !== "completed") {
+      if (boardType !== "ordinary") visit.adaptiveAt = Math.max(visit.adaptiveAt, boardInVisit);
+      if (changes && boardType === "practice" && adaptiveFrom && attempt.outcome === "completed") {
+        changes.set(attempt.id, `Practiced a simpler board before returning to ${unit} ${adaptiveFrom}.`);
+      }
+      continue;
+    }
     if (boardType === "readiness") {
       const sourceAllowed = activity === "picnic-set" ? [1, 2] : activity === "picnic-serve" ? [1] : [2, 3, 4];
       const strict = evidence.readinessRuleVersion === 2;
@@ -33,7 +40,11 @@ function boardRuns(attempts, activity) {
       const prior = [...visit.boards.entries()].filter(([index]) => index < boardInVisit && index > visit.adaptiveAt)
         .slice(-2).map(([, board]) => board);
       visit.adaptiveAt = boardInVisit;
-      if (!clean || hints || prior.length !== 2 || prior.some(board => !board.clean || board.hints)) continue;
+      if (!clean || hints) {
+        if (changes) changes.set(attempt.id, `The check included a mismatch or hint. Play continues at ${unit} ${adaptiveFrom}.`);
+        continue;
+      }
+      if (prior.length !== 2 || prior.some(board => !board.clean || board.hints)) continue;
       if (strict) {
         if (firstIndependent !== opportunities) continue;
         if (sound && new Set(prior.flatMap(board => board.targetClasses || soundTargetClasses(activity, board.targets))).size < 2) continue;
@@ -49,6 +60,7 @@ function boardRuns(attempts, activity) {
       } else if (sound && (adaptiveFrom !== nextRequired || new Set(prior.flatMap(board => board.targets)).size < 2)) {
         continue;
       }
+      if (changes) changes.set(attempt.id, `Completed the independent check and advanced from ${unit} ${adaptiveFrom} to ${adaptiveTo}.`);
       for (let covered = adaptiveFrom; covered < adaptiveTo; covered++) run.rounds.add(covered);
       unlockedRounds.add(adaptiveFrom + 1);
       unlockedRounds.add(adaptiveTo);
@@ -56,9 +68,11 @@ function boardRuns(attempts, activity) {
     }
     if (!unlockedRounds.has(round)) continue;
     visit.boards.set(boardInVisit, evidence);
-    const cleanCount = [...visit.boards.values()].filter(board => board.clean).length;
-    if (!clean || cleanCount !== 3 || (sound && round !== nextRequired)) continue;
+    if (clean) visit.cleanCount++;
+    if (!clean || visit.cleanCount !== 3 || (sound && round !== nextRequired)) continue;
     if (round < lastRound) {
+      if (changes && !run.rounds.has(round)) changes.set(attempt.id,
+        `Three mistake-free boards in one visit cleared ${unit} ${round}. The next ${unit} is ${round + 1}.`);
       run.rounds.add(round);
       unlockedRounds.add(round + 1);
       continue;
@@ -67,6 +81,7 @@ function boardRuns(attempts, activity) {
     if (!run.terminal && priorRoundsCovered) {
       run.rounds.add(round);
       run.terminal = attempt;
+      if (changes) changes.set(attempt.id, `Three mistake-free boards on the final ${unit} finished this activity run.`);
       completions.push({ key: attempt.runId, attempt });
     }
   }
@@ -74,25 +89,36 @@ function boardRuns(attempts, activity) {
 }
 
 function tidyRuns(attempts) {
-  const roundsByCircuit = new Map();
-  const groups = new Map();
-  const completions = [];
+  const circuits = new Map();
   for (const attempt of attempts) {
     const { group, circuit, practice, round, mistakes } = attempt.evidence;
     if (attempt.outcome !== "completed" || practice || mistakes) continue;
-    if (group > 1 && groups.get(group - 1)?.size !== 3) continue;
-    if (!groups.has(group)) groups.set(group, new Map());
-    const slots = groups.get(group);
-    const circuitKey = [group, circuit, attempt.runId].join(":");
-    if (!roundsByCircuit.has(circuitKey)) roundsByCircuit.set(circuitKey, new Set());
-    const rounds = roundsByCircuit.get(circuitKey);
-    if (round === 1 || rounds.has(round - 1)) rounds.add(round);
-    if (rounds.size !== 4 || slots.has(circuit)) continue;
-    slots.set(circuit, attempt);
-    if (slots.size === 3) {
-      const creditedRuns = new Set([...slots.values()].map(slot => slot.runId));
-      completions.push({ key: `group-${group}`, attempt, creditedRuns });
+    const key = [group, circuit, attempt.runId].join(":");
+    if (!circuits.has(key)) circuits.set(key, new Map());
+    const rounds = circuits.get(key);
+    if (!rounds.has(round)) rounds.set(round, attempt);
+  }
+  // Assemble each device's own four-round circuit before resolving shared slots.
+  const staged = new Map();
+  for (const rounds of circuits.values()) {
+    if (rounds.size !== 4) continue;
+    const finish = rounds.get(4);
+    const { group, circuit } = finish.evidence;
+    if (!staged.has(group)) staged.set(group, new Map());
+    const slots = staged.get(group);
+    const prior = slots.get(circuit);
+    if (!prior || finish.endedAt < prior.endedAt || (finish.endedAt === prior.endedAt && finish.id < prior.id)) {
+      slots.set(circuit, finish);
     }
+  }
+  const groups = new Map();
+  const completions = [];
+  for (let group = 1; staged.has(group); group++) {
+    const slots = staged.get(group);
+    groups.set(group, slots);
+    if (slots.size !== 3) break;
+    const creditedRuns = new Set([...slots.values()].map(slot => slot.runId));
+    completions.push({ key: `group-${group}`, attempt: slots.get(3), creditedRuns });
   }
   return { groups, completions };
 }
@@ -105,11 +131,14 @@ function activityCompletions(attempts, activity) {
   for (const attempt of attempts) {
     if (attempt.outcome !== "completed") continue;
     if (activity === "path") {
-      if (!pathRounds.has(attempt.runId)) pathRounds.set(attempt.runId, new Set());
+      if (!pathRounds.has(attempt.runId)) pathRounds.set(attempt.runId, new Map());
       const rounds = pathRounds.get(attempt.runId);
       const round = attempt.evidence.round;
-      if (round === 1 || rounds.has(round - 1)) rounds.add(round);
-      if (round === 9 && rounds.size === 9) completions.push({ key: attempt.runId, attempt });
+      if (rounds.has(round)) continue;
+      rounds.set(round, attempt);
+      if (rounds.size === 9) {
+        completions.push({ key: attempt.runId, attempt: rounds.get(9) });
+      }
     } else if (activity === "paint" || activity === "crayon" || attempt.evidence.pieces === 25) {
       completions.push({ key: attempt.id, attempt });
     }
@@ -199,4 +228,4 @@ function gameProgress(childId, activity, attempts, preference) {
   return {};
 }
 
-module.exports = { activityCompletions, gameProgress, paintCredit, puzzleCredit };
+module.exports = { boardRuns, activityCompletions, gameProgress, paintCredit, puzzleCredit };

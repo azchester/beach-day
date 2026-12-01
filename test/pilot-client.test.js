@@ -31,6 +31,36 @@ test("An authorization response received after sign-out cannot restore queue sta
   assert.equal(await api.probe(), false);
 });
 
+test("Offline sync fits UTF-8 batches and retries a partial acknowledgement without blocking later play", async () => {
+  const requests = [];
+  const api = client({
+    TextEncoder, AbortSignal,
+    async fetch(_url, { body }) {
+      assert.ok(Buffer.byteLength(body) <= 512 * 1024);
+      const { attempts } = JSON.parse(body);
+      assert.ok(attempts.every(attempt => !("deviceId" in attempt) && !("localRun" in attempt)));
+      const ids = attempts.map(attempt => attempt.id);
+      requests.push(ids);
+      return { ok: true, json: async () => ({ accepted: requests.length === 1 ? ids.slice(1) : ids }) };
+    }
+  });
+  api.db = {};
+  api.probe = async () => true;
+  api.status = () => {};
+  const ids = Array.from({ length: 10 }, (_, i) => "visit-" + i);
+  for (const [i, id] of ids.entries()) {
+    api.pending.set(id, { id, deviceId: api.device, localRun: {}, activity: "crayon", outcome: "open",
+      startedAt: i, lastAt: i + 1, evidence: { fixture: "é".repeat(40_000) } });
+  }
+  await api.drain();
+  assert.ok(requests.length > 1);
+  assert.deepEqual(requests.flat(), ids);
+  assert.deepEqual([...api.pending.keys()], [ids[0]]);
+  await api.drain();
+  assert.deepEqual(requests.at(-1), [ids[0]]);
+  assert.equal(api.pending.size, 0);
+});
+
 test("A signed-out profile check removes the saved iOS session", async () => {
   const persisted = [];
   let restores = 0;
@@ -57,6 +87,35 @@ test("A signed-out profile check removes the saved iOS session", async () => {
   assert.deepEqual(await (await window.fetch("/api/session")).json(), { signedIn: false });
   assert.deepEqual(persisted, [true]);
   assert.equal(restores, 1);
+});
+
+test("Native registration and sign-in identify each tablet in the caregiver device list", async () => {
+  const { deviceMetadata } = require("../server/pilot-http");
+  const tablets = [
+    { name: "iPad", platform: "ios", agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15" },
+    { name: "Android", platform: "android", agent: "Mozilla/5.0 (Linux; Android 17; Pixel Tablet)" }
+  ];
+  for (const { name, platform, agent } of tablets) {
+    const window = {
+      fetch: () => assert.fail("enrollment bypassed the native transport"),
+      Capacitor: {
+        getPlatform: () => platform,
+        Plugins: { CapacitorHttp: { async request({ headers, data }) {
+          const metadata = deviceMetadata({ headers: Object.fromEntries(new Headers(headers)) }, JSON.parse(data));
+          assert.equal(metadata.platform, name);
+          return { status: 200, data: { ok: true } };
+        } } }
+      }
+    };
+    runInNewContext(readFileSync(require.resolve("../mobile/native-runtime"), "utf8"), {
+      window, URL, Headers, Response, Blob, navigator: { userAgent: agent },
+      location: new URL("https://localhost/"),
+      document: { querySelector: () => ({ content: "https://backend.example.test" }) }
+    });
+    for (const path of ["/api/register", "/api/login"]) {
+      await window.fetch(path, { method: "POST", body: JSON.stringify({ kind: "tablet" }) });
+    }
+  }
 });
 
 test("An accepted Paint finish still in the local queue does not unlock the next stage early", () => {
@@ -142,6 +201,23 @@ test("Crayon checkpoints join adjacent foreground ranges and exclude background 
   });
 });
 
+test("A local drawing cannot reappear after its profile is removed during the save", async () => {
+  const api = client();
+  const attempt = { id: "page", childId: api.profile.childId, deviceId: api.device, endedAt: 20 };
+  api.eligibleChildren = new Set([attempt.childId]);
+  const writing = Promise.withResolvers();
+  const removed = [];
+  api.persist = () => writing.promise;
+  api.discard = async drawing => removed.push(drawing.id);
+  const saving = api.saveDrawing(attempt, "test PNG");
+  api.eligibleChildren.delete(attempt.childId);
+  writing.resolve(true);
+  assert.equal(await saving, false);
+  assert.deepEqual(removed, ["drawing:page"]);
+  api.persist = () => assert.fail("A delayed PNG from a removed profile was saved");
+  assert.equal(await api.saveDrawing(attempt, "test PNG"), false);
+});
+
 test("A queued round choice wins only when its preference tuple is newer", () => {
   const api = client();
   const activity = "picnic-set";
@@ -181,4 +257,36 @@ test("Crab Path keeps queued check evidence and adopts only newer synced readine
   } });
   api.applyServerProgress(oldProgress);
   assert.equal(api.progress("path").readiness, newer);
+});
+
+test("A late round preference and a queued replay retain the latest earned coverage independently", () => {
+  const api = client();
+  const activity = "sound-letter";
+  const childId = api.profile.childId;
+  const changedAt = Date.now();
+  api.applyServerProgress({ [activity]: {
+    runNumber: 1, runId: "run-one", unlockedRounds: [1, 2, 3], clearedRounds: [1, 2],
+    evidenceRevision: 11, roundPreference: { changedAt, deviceId: "b", sequence: 1 }, selectedRound: 1
+  } });
+  api.applyServerProgress({ [activity]: {
+    runNumber: 1, runId: "run-one", unlockedRounds: [1, 2], clearedRounds: [1],
+    evidenceRevision: 8, roundPreference: { changedAt: changedAt + 1, deviceId: "a", sequence: 2 },
+    preferredRound: 3, selectedRound: 1
+  } });
+  const previous = api.progress(activity);
+  assert.deepEqual([...previous.unlockedRounds], [1, 2, 3]);
+  assert.equal(previous.selectedRound, 3);
+  const record = { activity, childId, outcome: "completed", startedAt: changedAt };
+  api.checkpointRun(record, {
+    number: 2, id: "run-two", predecessor: "run-one", unlocked: new Set([1, 2, 3, 4, 5, 6]),
+    cleared: new Set([1]), done: false
+  });
+  api.pending.set("offline", record);
+  const next = api.progress(activity);
+  assert.equal(next.runNumber, 2);
+  assert.equal(next.runId, "run-two");
+  assert.equal(next.previousRunId, "run-one");
+  assert.equal(next.nextRequired, 2);
+  assert.deepEqual([...next.clearedRounds], [1]);
+  assert.deepEqual([...next.unlockedRounds], [1, 2, 3, 4, 5, 6]);
 });

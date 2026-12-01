@@ -1,0 +1,75 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Encrypted off-host POSIX storage for the Snapdly pilot backup worker.
+Parameters:
+  VpcId: {Type: 'AWS::EC2::VPC::Id'}
+  PrivateSubnetId: {Type: 'AWS::EC2::Subnet::Id'}
+  ApplicationSecurityGroupId: {Type: 'AWS::EC2::SecurityGroup::Id'}
+  BackupClientRoleArn:
+    Type: String
+    AllowedPattern: '^arn:[a-z0-9-]+:iam::[0-9]{12}:role/.+$'
+  BackupUid:
+    Type: String
+    AllowedPattern: '^[1-9][0-9]{0,7}$'
+    Description: Numeric UID and GID for the restricted backup service.
+Resources:
+  BackupGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref VpcId
+      GroupDescription: Encrypted NFS mount from the pilot host.
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 2049
+          ToPort: 2049
+          SourceSecurityGroupId: !Ref ApplicationSecurityGroupId
+  BackupFS:
+    Type: AWS::EFS::FileSystem
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      BackupPolicy: {Status: DISABLED}
+      FileSystemPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: elasticfilesystem:Client*
+            Resource: '*'
+            Condition:
+              Bool: {'aws:SecureTransport': 'false'}
+          - Effect: Deny
+            Principal: '*'
+            Action: elasticfilesystem:Client*
+            Resource: '*'
+            Condition:
+              ArnNotEquals: {'aws:PrincipalArn': !Ref BackupClientRoleArn}
+          - Effect: Deny
+            Principal: '*'
+            Action: elasticfilesystem:Client*
+            Resource: '*'
+            Condition:
+              'Null': {'elasticfilesystem:AccessPointArn': 'true'}
+          - Effect: Allow
+            Principal: {AWS: !Ref BackupClientRoleArn}
+            Action: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite']
+            Resource: '*'
+            Condition:
+              Bool: {'elasticfilesystem:AccessedViaMountTarget': 'true'}
+  BackupMount:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref BackupFS
+      SecurityGroups: [!Ref BackupGroup]
+      SubnetId: !Ref PrivateSubnetId
+  BackupAccess:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref BackupFS
+      PosixUser: {Uid: !Ref BackupUid, Gid: !Ref BackupUid}
+      RootDirectory:
+        Path: /snapdly
+        CreationInfo: {OwnerUid: !Ref BackupUid, OwnerGid: !Ref BackupUid, Permissions: '0700'}
+Outputs:
+  FileSystem: {Value: !Ref BackupFS}
+  AccessPoint: {Value: !Ref BackupAccess}

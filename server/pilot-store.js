@@ -4,13 +4,26 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { openRemovalLedger, remoteRemovalLedger, validateSnapshot } = require("./removal-ledger");
 const { migratePilot } = require("./pilot-migration");
 const { seal, unseal } = require("./account-mail");
+const { curriculumMap } = require("./curriculum-map");
 const { ACTIVITY, DAY, isUuid, integer, validatedAttempt } = require("./pilot-evidence");
-const { activityCompletions, gameProgress, paintCredit, puzzleCredit } = require("./pilot-progress");
+const { boardRuns, activityCompletions, gameProgress, paintCredit, puzzleCredit } = require("./pilot-progress");
+
+const { comparableTrend, nextPractice, skill } = require("./pilot-brief");
+const { boardSummary } = require("./pilot-board-brief");
 
 const digest = input => createHash("sha256").update(input).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const NOTICE_VERSION = "snapdly-pilot-1";
+const USES = {
+  core: "Use the profile, game actions and progress to personalize play and provide caregiver reports.",
+  photo: "Use an optional photo on snapdly-controlled systems to generate a character for caregiver approval."
+};
+
+function caregiverNotice(origin) {
+  return "snapdly collects a nickname, icon and play evidence for progress and caregiver reports. Optional photo processing requires separate permission. Only the household and authorized staff have access. Individual events expire within 90 days, unused photo drafts within 24 hours and backups within 30 days. Inactive profiles expire after 12 months with notice. Saved reports are kept for the life of the account. " +
+    `Read the notice at ${origin}/privacy. Sign in at ${origin}/?view=children to give consent. In Account, review data, withdraw permission or request deletion.`;
+}
 
 function attemptSignature(attempt, legacyPaint = false) {
   let { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events } = attempt;
@@ -52,7 +65,7 @@ function validZone(zone) {
 
 const syntheticMailKey = randomBytes(32);
 
-function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, mailKey, requireExistingLedger }) {
+function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, mailKey, requireExistingLedger, emailPlusDelayMs }) {
   if (!mailKey && !synthetic) throw new Error("Pilot account mail requires a separately managed encryption key.");
   if (!remoteLedger && !synthetic) throw new Error("Pilot requires an off-host removal ledger authority.");
   const encryptionKey = mailKey || syntheticMailKey;
@@ -188,6 +201,13 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
   let removalObserver;
 
   function executeRemoval({ id, household_id: household, child_id: child, action, verified_at: when }) {
+    if (action === "restrict-core" || action === "restrict-photo") {
+      // The delivery UUID identifies this particular consent, including after restoring an older backup.
+      sql(`UPDATE pilot_consents SET state = 'needs-correction', bounced_at = ?
+        WHERE delivery_id = ? AND child_id = ? AND scope = ? AND method = 'email-plus'`)
+        .run(when, id, child, action === "restrict-core" ? "core" : "photo");
+      return;
+    }
     if (action === "withdraw-photo") {
       const belongs = sql("SELECT 1 FROM children WHERE id = ? AND household_id = ?").get(child, household);
       const grant = sql("SELECT confirmed_at FROM pilot_consents WHERE child_id = ? AND scope = 'photo'").get(child);
@@ -338,7 +358,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     });
   }
 
-  function consumeAccountLink(key, kind, passwordHash) {
+  function consumeAccountLink(key, kind, passwordHash, origin = "") {
     if (typeof key !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(key)) return false;
     return transaction(() => {
       const record = sql("SELECT * FROM pilot_account_tokens WHERE hash = ? AND kind = ? AND expires_at > ?")
@@ -349,7 +369,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
         sql("UPDATE pilot_accounts SET verified_at = ? WHERE household_id = ?").run(now(), record.household_id);
         const email = sql("SELECT email FROM households WHERE id = ?").get(record.household_id).email;
         addDelivery(record.household_id, email, null, "snapdly caregiver notice",
-          "snapdly collects a profile nickname and icon, activity evidence, and an optional photo for an approved avatar. Review the privacy notice and submit separate signed consent for each scope from caregiver setup. Sign in to review your child's information, withdraw authorization or request removal.");
+          caregiverNotice(origin));
       } else {
         sql("UPDATE households SET password_hash = ? WHERE id = ?").run(passwordHash, record.household_id);
         sql("DELETE FROM pilot_recovery_accounts WHERE household_id = ?").run(record.household_id);
@@ -399,24 +419,61 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
 
   function submitConsent(childId, scope, form) {
     if (consent(childId, scope) === "confirmed") return false;
-    sql(`INSERT INTO pilot_consents VALUES (?, ?, 'pending', ?, ?, NULL, ?, NULL)
+    sql(`INSERT INTO pilot_consents (child_id, scope, state, notice, submitted_at, form, authorized_uses) VALUES (?, ?, 'pending', ?, ?, ?, ?)
       ON CONFLICT(child_id, scope) DO UPDATE SET state = 'pending', notice = excluded.notice,
-        submitted_at = excluded.submitted_at, form = excluded.form, reference = NULL`)
-      .run(childId, scope, NOTICE_VERSION, now(), form);
+        submitted_at = excluded.submitted_at, confirmed_at = NULL, form = excluded.form, reference = NULL,
+        method = 'signed-form', delivery_id = NULL, dispatched_at = NULL, bounced_at = NULL, authorized_uses = excluded.authorized_uses`)
+      .run(childId, scope, NOTICE_VERSION, now(), form, USES[scope]);
     return true;
+  }
+
+  function consentMethod(childId, scope) {
+    const row = sql("SELECT method, state FROM pilot_consents WHERE child_id = ? AND scope = ?").get(childId, scope);
+    if (!emailPlusDelayMs || row?.state === "needs-correction") return "signed-form";
+    return row?.method || "email-plus";
+  }
+
+  function submitEmailConsent(childId, scope, origin) {
+    return transaction(() => {
+      if (!USES[scope] || consentMethod(childId, scope) !== "email-plus" || consent(childId, scope) === "confirmed") return false;
+      if (consent(childId, scope) === "pending") return true;
+      const household = sql(`SELECT h.id, h.email FROM children c JOIN households h ON h.id = c.household_id
+        JOIN pilot_accounts a ON a.household_id = h.id WHERE c.id = ? AND a.verified_at IS NOT NULL`).get(childId);
+      if (!household) return false;
+      const id = randomUUID();
+      const submittedAt = now();
+      addDelivery(household.id, household.email, null, "snapdly consent confirmation",
+        `You gave permission for the following use: ${USES[scope]}\n\n${caregiverNotice(origin)}`, id, submittedAt + emailPlusDelayMs);
+      sql(`INSERT INTO pilot_consents (child_id, scope, state, notice, submitted_at, method, delivery_id, authorized_uses)
+        VALUES (?, ?, 'pending', ?, ?, 'email-plus', ?, ?)`).run(childId, scope, NOTICE_VERSION, submittedAt, id, USES[scope]);
+      return true;
+    });
+  }
+
+  async function restrictBouncedConsent(id) {
+    await reconcile();
+    const row = sql(`SELECT p.child_id, p.scope, c.household_id FROM pilot_consents p JOIN children c ON c.id = p.child_id
+      WHERE p.delivery_id = ? AND p.method = 'email-plus'`).get(id);
+    if (!row) return null;
+    const record = { id, child_id: row.child_id, household_id: row.household_id, action: "restrict-" + row.scope, verified_at: now() };
+    const snapshot = await ledger.append(record);
+    if (!snapshot.records.some(item => item.id === id)) throw new Error("Consent restriction was not recorded.");
+    replay(snapshot);
+    return row.scope;
   }
 
   function approveConsent(childId, scope, decision = "confirmed") {
     return transaction(() => {
       const child = sql(`SELECT c.id FROM children c JOIN pilot_accounts a ON a.household_id = c.household_id
         WHERE c.id = ? AND a.verified_at IS NOT NULL`).get(childId);
-      const form = sql("SELECT form, notice FROM pilot_consents WHERE child_id = ? AND scope = ? AND state = 'pending'").get(childId, scope);
+      const form = sql("SELECT form, notice, method FROM pilot_consents WHERE child_id = ? AND scope = ? AND state = 'pending'").get(childId, scope);
+      if (form && form.method !== "signed-form") return false;
       if (!child || (!synthetic && !form?.form)) return false;
       if (!form && synthetic && !submitConsent(childId, scope, Buffer.from("%PDF-synthetic fixture"))) return false;
       const confirmedAt = decision === "confirmed" ? now() : null;
       sql("UPDATE pilot_consents SET state = ?, reference = NULL, form = NULL, confirmed_at = ? WHERE child_id = ? AND scope = ?")
         .run(decision, confirmedAt, childId, scope);
-      if (scope === "core" && decision === "confirmed") sql("INSERT OR IGNORE INTO pilot_inactivity VALUES (?, ?, NULL)").run(childId, now());
+      if (scope === "core" && decision === "confirmed") noteAccess(childId, now());
       return { notice: form?.notice || NOTICE_VERSION };
     });
   }
@@ -424,7 +481,8 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
   function describeChild(child) {
     const coreConsent = consent(child.id, "core");
     const photoConsent = consent(child.id, "photo");
-    return { ...child, eligible: coreConsent === "confirmed", coreConsent, photoConsent };
+    return { ...child, eligible: coreConsent === "confirmed", coreConsent, photoConsent,
+      coreConsentMethod: consentMethod(child.id, "core"), photoConsentMethod: consentMethod(child.id, "photo") };
   }
 
   function childAllowed(session, childId) {
@@ -438,11 +496,23 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
 
   function reads(childId, activity) {
     const fields = `SELECT id, rowid AS acceptanceOrder, device_id AS deviceId, activity, run_id AS runId, outcome,
-      content_id AS contentId, ended_at AS endedAt, accepted_at AS acceptedAt, play_date AS playDate, evidence
+      content_id AS contentId, content_version AS contentVersion, started_at AS startedAt, ended_at AS endedAt, accepted_at AS acceptedAt, play_date AS playDate, evidence
       FROM pilot_attempts WHERE child_id = ?`;
     const tail = " ORDER BY ended_at, id";
     const rows = activity ? sql(fields + " AND activity = ?" + tail).all(childId, activity) : sql(fields + tail).all(childId);
-    return rows.map(row => ({ ...row, evidence: JSON.parse(row.evidence) }));
+    const history = rows.map(row => ({ ...row, evidence: JSON.parse(row.evidence) }));
+    if (!activity || activity === "puzzle") {
+      const puzzles = history.filter(row => row.activity === "puzzle").sort((a, b) =>
+        a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+      for (const advancement of puzzles.filter(row => row.evidence.credit?.nextPieces)) {
+        const first = puzzles.find(row => row.evidence.pieces === advancement.evidence.credit.nextPieces);
+        if (first) {
+          first.evidence.advancementAttemptId = advancement.id;
+          advancement.evidence.credit.firstAttemptAtLevel = first.id;
+        }
+      }
+    }
+    return history;
   }
 
   function progress(childId, deviceId) {
@@ -459,17 +529,27 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
       if (preference?.field === "round" || (activity === "path" && preference?.field === "readiness")) {
         const { changedAt, deviceId: preferredDevice, sequence } = preference;
         state[preference.field + "Preference"] = { changedAt, deviceId: preferredDevice, sequence };
+        if (preference.field === "round") state.preferredRound = JSON.parse(preference.value);
       }
       if (deviceId && ["paint", "puzzle"].includes(activity)) {
         // Recover completion credit when an accepted sync response was lost.
         state.acceptedAttemptIds = attempts.filter(row => row.deviceId === deviceId &&
           row.outcome === "completed" && row.acceptedAt >= unexpired).map(row => row.id);
       }
-      if (deviceId && ["paint", "puzzle", "tidy"].includes(activity)) {
+      if (deviceId && activity !== "crayon" && activity !== "path") {
         state.evidenceRevision = attempts.reduce((revision, row) => Math.max(revision, row.acceptanceOrder), 0);
       }
       return [activity, state];
     }));
+  }
+
+  function curriculum(householdId, childId) {
+    if (!sql("SELECT 1 FROM children WHERE id = ? AND household_id = ?").get(childId, householdId)
+      || consent(childId, "core") !== "confirmed") return null;
+    const reports = sql("SELECT activity FROM pilot_reports WHERE household_id = ? AND child_id = ? AND kind = 'activity'")
+      .all(householdId, childId);
+    noteAccess(childId, now());
+    return curriculumMap(childId, reads(childId), reports);
   }
 
   function preferenceValue(activity, field, value) {
@@ -483,14 +563,14 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
   }
 
   function noteAccess(childId, at) {
-    sql(`INSERT INTO pilot_inactivity VALUES (?, ?, NULL) ON CONFLICT(child_id)
-      DO UPDATE SET last_access = excluded.last_access, notice_at = NULL
+    sql(`INSERT INTO pilot_inactivity (child_id, last_access) VALUES (?, ?) ON CONFLICT(child_id)
+      DO UPDATE SET last_access = excluded.last_access, notice_at = NULL, notice_delivery_id = NULL
       WHERE excluded.last_access > last_access`).run(childId, at);
   }
 
   function pendingConsents() {
     return sql(`SELECT p.child_id AS childId, c.household_id AS householdId, p.scope, p.notice, p.submitted_at AS submittedAt
-      FROM pilot_consents p JOIN children c ON c.id = p.child_id WHERE p.state = 'pending' ORDER BY p.submitted_at`).all();
+      FROM pilot_consents p JOIN children c ON c.id = p.child_id WHERE p.state = 'pending' AND p.method = 'signed-form' ORDER BY p.submitted_at`).all();
   }
 
   function pendingConsentForm(childId, scope) {
@@ -502,21 +582,30 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     const accepted = [], rejected = [], acceptedPreferences = [], rejectedPreferences = [];
     const affected = new Map();
     transaction(() => {
+      const knownEvent = sql("SELECT 1 FROM pilot_events WHERE id = ?");
+      const saveEvent = sql("INSERT INTO pilot_events VALUES (?, ?, ?, ?, ?)");
       for (const raw of attempts) {
         if (!raw || !isUuid(raw.id)) continue;
-        const attempt = validatedAttempt(raw, now());
-        if (!attempt || !childAllowed(session, attempt.childId)) { rejected.push(raw.id); continue; }
+        if (!isUuid(raw.childId) || !childAllowed(session, raw.childId)) { rejected.push(raw.id); continue; }
+        const existing = sql("SELECT device_id, signature, accepted_at FROM pilot_attempts WHERE id = ?").get(raw.id);
+        const current = validatedAttempt(raw, now());
+        // A lost acknowledgement can outlive the detailed-event retention window.
+        const attempt = current || (existing && validatedAttempt(raw, existing.accepted_at));
+        if (!attempt) { rejected.push(raw.id); continue; }
         const { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events } = attempt;
         const signature = attemptSignature(attempt);
-        const existing = sql("SELECT device_id, signature FROM pilot_attempts WHERE id = ?").get(id);
+        const visit = activity === "crayon" && contentId === "visit";
         if (existing) {
           const samePlay = existing.signature === signature || (
             activity === "paint" && existing.signature === attemptSignature(attempt, true)
           );
-          (samePlay && existing.device_id === session.device_id ? accepted : rejected).push(id);
+          if (existing.device_id !== session.device_id) rejected.push(id);
+          else if (samePlay) accepted.push(id);
+          else if (visit && current && mergeVisit(session, attempt, signature)) accepted.push(id);
+          else rejected.push(id);
           continue;
         }
-        if (events.some(event => sql("SELECT 1 FROM pilot_events WHERE id = ?").get(event.id))) { rejected.push(id); continue; }
+        if (events.some(event => knownEvent.get(event.id))) { rejected.push(id); continue; }
         if (activity === "paint") {
           if (evidence.previousAttemptId && !sql(`SELECT 1 FROM pilot_attempts WHERE id = ? AND child_id = ?
             AND activity = 'paint' AND content_id = ? AND outcome = 'completed'`).get(evidence.previousAttemptId, childId, contentId)) {
@@ -542,8 +631,8 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
         sql("INSERT INTO pilot_attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(id, childId, session.device_id, activity, runId, outcome, contentId, contentVersion, startedAt, endedAt,
             playDate, now(), JSON.stringify(evidence), signature);
-        for (const [sequence, event] of events.entries()) {
-          if (endedAt > now() - 90 * DAY) sql("INSERT INTO pilot_events VALUES (?, ?, ?, ?, ?)").run(event.id, id, endedAt, sequence, JSON.stringify(event));
+        if (endedAt > now() - 90 * DAY) {
+          for (const [sequence, event] of events.entries()) saveEvent.run(event.id, id, endedAt, sequence, JSON.stringify(event));
         }
         noteAccess(childId, Math.min(now(), endedAt));
         accepted.push(id);
@@ -581,11 +670,34 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
           const included = all.filter(row => row.outcome === "completed" && row.endedAt <= attempt.endedAt &&
             (creditedRuns ? creditedRuns.has(row.runId) : row.runId === attempt.runId));
           const from = included[0]?.playDate || attempt.playDate;
-          publish(session.household_id, childId, "activity", activity, key, from, attempt.playDate, included, origin);
+          publish(session.household_id, childId, "activity", activity, key, from, attempt.playDate, included, origin, all);
         }
       }
     });
     return { accepted, rejected, acceptedPreferences, rejectedPreferences, progress: progress(session.child_id, session.device_id) };
+  }
+
+  function mergeVisit(session, attempt, signature) {
+    const { id, childId, startedAt, endedAt, outcome, evidence } = attempt;
+    const prior = sql(`SELECT ended_at, outcome, evidence, play_date FROM pilot_attempts
+      WHERE id = ? AND child_id = ? AND started_at = ? AND activity = 'crayon' AND content_id = 'visit'`)
+      .get(id, childId, startedAt);
+    if (!prior) return false;
+    const previous = JSON.parse(prior.evidence);
+    const daily = { ...(previous.foregroundByDate || { [prior.play_date]: previous.activeMs }) };
+    const incoming = evidence.foregroundRanges
+      ? foregroundByDate(session.household_id, evidence.foregroundRanges) : { [prior.play_date]: evidence.activeMs };
+    for (const [day, duration] of Object.entries(incoming)) daily[day] = Math.max(daily[day] || 0, duration);
+    const activeMs = Object.values(daily).reduce((total, ms) => total + ms, 0);
+    const last = Math.max(prior.ended_at, endedAt);
+    if (activeMs > last - startedAt) return false;
+    const nextOutcome = prior.outcome === "open" ? outcome : prior.outcome;
+    if (last === prior.ended_at && nextOutcome === prior.outcome && activeMs === previous.activeMs) return true;
+    const merged = { receipt: false, visitId: id, foregroundByDate: daily, activeMs };
+    sql("UPDATE pilot_attempts SET outcome = ?, ended_at = ?, accepted_at = ?, evidence = ?, signature = ? WHERE id = ?")
+      .run(nextOutcome, last, now(), JSON.stringify(merged), signature, id);
+    noteAccess(childId, Math.min(now(), last));
+    return true;
   }
 
   function paintHistory(childId) {
@@ -599,13 +711,17 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     }));
   }
 
-  function observationGroups(rows, historicalCredits, from, to) {
+  function observationGroups(rows, history, historicalCredits, from, to) {
     const inPeriod = day => day >= from && day <= to;
     return Object.entries(ACTIVITY).flatMap(([activity, [title, nextStep]]) => {
       const matches = rows.filter(row => row.activity === activity);
       if (!matches.length) return [];
+      const changes = new Map();
+      if (activity.startsWith("picnic-") || activity.startsWith("sound-")) {
+        boardRuns(history.filter(row => row.activity === activity), activity, changes);
+      }
       const observations = matches.map(({ id, playDate, contentId, evidence, outcome }) => {
-        let progression;
+        let progression = changes.get(id);
         if (activity === "paint" && outcome === "completed") {
           const credit = evidence.credit || historicalCredits.get(id);
           if (credit) evidence = { ...evidence, credit };
@@ -622,9 +738,12 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
           const target = "a hint-free finish within " + (targetMs / 60_000) + " minutes";
           const tallyReason = "three hint-free finishes";
           const reason = timed && tally ? target + " and " + tallyReason : timed ? target : tallyReason;
-          progression = "Earned the " + nextPieces + "-piece level with " + reason + ". It is ready for the next picture.";
+          progression = "Earned the " + nextPieces + "-piece level with " + reason + "." +
+            (evidence.credit.firstAttemptAtLevel ? " A picture at this level has been started." : " It is ready for the next picture.");
         }
-        return { id, playDate, contentId, evidence, outcome, ...(progression ? { progression } : {}) };
+        const summary = boardSummary(activity, evidence);
+        return { id, playDate, contentId, evidence, outcome,
+          ...(summary ? { summary } : {}), ...(progression ? { progression } : {}) };
       });
       const crayon = activity === "crayon";
       const visits = crayon ? matches.filter(row => row.contentId === "visit" && inPeriod(row.playDate)).length : matches.length;
@@ -634,13 +753,14 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
         return total + (row.contentId === "visit" && inPeriod(row.playDate) ? elapsed : 0);
       }, 0) : 0;
       return [{
-        activity, title, nextStep, visits, completed: matches.filter(row => row.outcome === "completed").length, observations,
+        activity, title, skill: skill[activity], nextStep: nextPractice(activity, matches.at(-1).evidence, nextStep),
+        trend: comparableTrend(matches), visits, completed: matches.filter(row => row.outcome === "completed").length, observations,
         ...(crayon ? { activeMs } : {})
       }];
     });
   }
 
-  function reportContent(householdId, childId, from, to, rows) {
+  function reportContent(householdId, childId, from, to, rows, history = rows) {
     const child = sql("SELECT nickname FROM children WHERE household_id = ? AND id = ?").get(householdId, childId);
     const inPeriod = day => day >= from && day <= to;
     const selected = rows.filter(row => inPeriod(row.playDate) || (row.activity === "crayon" &&
@@ -650,7 +770,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     return {
       childId, childName: child?.nickname || "Child", from, to, timeZone: currentZone(householdId),
       updatedAt: selected.length ? selected.reduce((latest, row) => Math.max(latest, row.acceptedAt), 0) : null,
-      interpretation: "unavailable", activities: observationGroups(selected, historicalCredits, from, to)
+      interpretation: "unavailable", activities: observationGroups(selected, history, historicalCredits, from, to)
     };
   }
 
@@ -664,15 +784,19 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     return reportContent(householdId, childId, from, to, reads(childId));
   }
 
-  function addDelivery(householdId, email, reportId, subject, message, id = randomUUID()) {
+  function addDelivery(householdId, email, reportId, subject, message, id = randomUUID(), due = now()) {
     sql(`INSERT INTO pilot_deliveries (id, household_id, report_id, recipient, subject, message, state, next_try)
       VALUES (?, ?, ?, ?, ?, ?, 'queued', ?) ON CONFLICT(id) DO NOTHING`)
-      .run(id, householdId, reportId, email, subject, message, now());
+      .run(id, householdId, reportId, email, subject, message, due);
   }
 
-  function publish(householdId, childId, kind, activity, key, from, to, rows, origin) {
+  function publish(householdId, childId, kind, activity, key, from, to, rows, origin, history = rows) {
     const id = randomUUID();
-    const snapshot = reportContent(householdId, childId, from, to, rows);
+    const snapshot = reportContent(householdId, childId, from, to, rows, history);
+    if (kind === "activity" && activity === "crayon" && snapshot.activities[0]) {
+      snapshot.activities[0].finishedPage = true;
+      snapshot.activities[0].nextStep = "Look at a shell or a leaf together and see which details catch your eye.";
+    }
     const result = sql("INSERT OR IGNORE INTO pilot_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, householdId, childId, kind, activity, key, from, to, now(), JSON.stringify(snapshot));
     if (!result.changes) return null;
@@ -699,9 +823,10 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     return matching.map(reportInfo);
   }
 
-  function savedReport(householdId, id) {
+  function savedReport(householdId, id, viewed = false) {
     const row = sql(`SELECT r.*, d.state AS delivery_state FROM pilot_reports r LEFT JOIN pilot_deliveries d ON d.report_id = r.id
       WHERE r.id = ? AND r.household_id = ?`).get(id, householdId);
+    if (viewed && row && consent(row.child_id, "core") === "confirmed") noteAccess(row.child_id, now());
     return row ? { ...reportInfo(row), snapshot: JSON.parse(row.snapshot) } : null;
   }
 
@@ -740,11 +865,13 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
       disposeAccountMail();
       const row = sql(`
         SELECT d.* FROM pilot_deliveries d LEFT JOIN pilot_reports r ON d.report_id = r.id
+          LEFT JOIN pilot_consents c ON c.delivery_id = d.id
         WHERE d.state != 'sent' AND d.next_try <= ?
+          AND (c.delivery_id IS NULL OR (? AND c.state = 'pending' AND c.submitted_at > ?))
           AND (r.id IS NULL OR EXISTS (SELECT 1 FROM pilot_consents WHERE child_id = r.child_id AND scope = 'core' AND state = 'confirmed')
             OR NOT EXISTS (SELECT 1 FROM children WHERE id = r.child_id))
         ORDER BY d.next_try, d.rowid LIMIT 1
-      `).get(now());
+      `).get(now(), emailPlusDelayMs ? 1 : 0, now() - 30 * DAY);
       if (!row) return null;
       sql("UPDATE pilot_deliveries SET state = 'sending', next_try = ?, attempts = attempts + 1 WHERE id = ?")
         .run(now() + 60_000, row.id);
@@ -758,8 +885,9 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
 
   function deliveryForSend(id) {
     const delivery = sql(`SELECT d.* FROM pilot_deliveries d WHERE id = ? AND state = 'sending'
+      AND NOT EXISTS (SELECT 1 FROM pilot_consents c WHERE c.delivery_id = d.id AND (c.state != 'pending' OR c.submitted_at <= ?))
       AND lookup_until IS NULL AND (account_token_hash IS NULL OR EXISTS (
-        SELECT 1 FROM pilot_account_tokens t WHERE t.hash = d.account_token_hash AND t.expires_at > ?))`).get(id, now());
+        SELECT 1 FROM pilot_account_tokens t WHERE t.hash = d.account_token_hash AND t.expires_at > ?))`).get(id, now() - 30 * DAY, now());
     if (!delivery) return null;
     const { recipient, subject, sealed_message: sealed, account_token_hash: hash } = delivery;
     const message = sealed ? unseal(sealed, encryptionKey, id, hash) : delivery.message;
@@ -769,6 +897,12 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
   function finishDelivery(id, successful) {
     transaction(() => {
       if (successful) {
+        if (!emailPlusDelayMs && sql("SELECT 1 FROM pilot_consents WHERE delivery_id = ? AND state = 'pending'").get(id)) return;
+        sql("UPDATE pilot_inactivity SET notice_at = ? WHERE notice_delivery_id = ? AND notice_at IS NULL").run(now(), id);
+        const grant = sql(`UPDATE pilot_consents SET state = 'confirmed', dispatched_at = ?, confirmed_at = ?
+          WHERE delivery_id = ? AND method = 'email-plus' AND state = 'pending' AND submitted_at > ?
+          RETURNING child_id, scope`).get(now(), now(), id, now() - 30 * DAY);
+        if (grant?.scope === "core") noteAccess(grant.child_id, now());
         sql("DELETE FROM pilot_deliveries WHERE id = ? AND household_id IS NULL").run(id);
         sql(`UPDATE pilot_deliveries SET state = 'sent', message = '', sealed_message = NULL,
           account_token_hash = NULL, lookup_until = NULL WHERE id = ?`).run(id);
@@ -787,12 +921,16 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     return sql("SELECT id FROM pilot_deliveries WHERE state != 'sent'").all();
   }
 
-  function createPrivacy(session, child, action) {
-    const id = randomUUID();
+  function createPrivacy(session, child, action, id = randomUUID()) {
     const state = "received";
     const requestedAt = now();
     const expectedBy = requestedAt + 7 * DAY;
     return transaction(() => {
+      const previous = sql("SELECT * FROM pilot_privacy WHERE id = ?").get(id);
+      if (previous) {
+        if (previous.household_id !== session.household_id || previous.child_id !== child || previous.action !== action) return null;
+        return { id, state: previous.state, requestedAt: previous.requested_at, expectedBy: previous.expected_by };
+      }
       sql("INSERT INTO pilot_privacy VALUES (?, ?, ?, ?, ?, ?, ?, NULL)")
         .run(id, session.household_id, child || null, action, state, requestedAt, expectedBy);
       addDelivery(session.household_id, session.email, null, "snapdly privacy request received",
@@ -820,11 +958,24 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     return {
       requestId: id,
       account: account(household),
-      profiles: profiles.map(profile => ({
-        ...describeChild(profile),
-        attempts: reads(profile.id),
-        approvedAvatar: sql("SELECT version FROM avatars WHERE child_id = ?").get(profile.id)?.version || null
-      })),
+      profiles: profiles.map(profile => {
+        const avatar = sql("SELECT version, image FROM avatars WHERE child_id = ?").get(profile.id);
+        const preferences = sql(`SELECT activity, field, value, changed_at AS changedAt FROM pilot_preferences
+          WHERE child_id = ? ORDER BY activity, field`).all(profile.id);
+        const events = sql(`SELECT e.attempt_id AS attemptId, e.recorded_at AS recordedAt, e.event FROM pilot_events e
+          JOIN pilot_attempts a ON e.attempt_id = a.id WHERE a.child_id = ? ORDER BY a.ended_at, a.id, e.sequence`).all(profile.id);
+        return {
+          ...describeChild(profile),
+          consents: sql(`SELECT scope, method, state, notice, authorized_uses AS authorizedUses, submitted_at AS submittedAt,
+            confirmed_at AS confirmedAt, dispatched_at AS dispatchedAt, bounced_at AS bouncedAt FROM pilot_consents WHERE child_id = ?`).all(profile.id),
+          attempts: reads(profile.id),
+          events: events.map(row => ({ ...row, event: JSON.parse(row.event) })),
+          preferences: preferences.map(row => ({ ...row, value: JSON.parse(row.value) })),
+          difficulty: sql("SELECT game, level FROM difficulty WHERE child_id = ?").all(profile.id),
+          approvedAvatar: avatar?.version || null,
+          approvedAvatarPng: avatar ? Buffer.from(avatar.image).toString("base64") : null
+        };
+      }),
       savedReports: reports(household, child).map(report => savedReport(household, report.id))
     };
   }
@@ -871,11 +1022,17 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
         JOIN households h ON h.id = c.household_id WHERE i.last_access <= ?
       `).all(time - 335 * DAY);
       for (const child of inactive) {
-        if (!child.notice_at) {
+        const anniversary = new Date(child.last_access);
+        const month = anniversary.getUTCMonth();
+        anniversary.setUTCFullYear(anniversary.getUTCFullYear() + 1);
+        if (anniversary.getUTCMonth() !== month) anniversary.setUTCDate(0);
+        if (time < anniversary.getTime() - 30 * DAY) continue;
+        if (!child.notice_delivery_id) {
+          const id = randomUUID();
           addDelivery(child.household_id, child.email, null, "A snapdly profile is scheduled to expire",
-            `A profile has been inactive. Sign in to review it at ${origin}/. Saved reports remain available.`);
-          sql("UPDATE pilot_inactivity SET notice_at = ? WHERE child_id = ?").run(time, child.child_id);
-        } else if (child.notice_at <= time - 30 * DAY && child.last_access <= time - 365 * DAY) {
+            `A profile has been inactive. Sign in to review it at ${origin}/. Saved reports remain available.`, id);
+          sql("UPDATE pilot_inactivity SET notice_delivery_id = ? WHERE child_id = ?").run(id, child.child_id);
+        } else if (child.notice_at !== null && child.notice_at <= time - 30 * DAY && anniversary.getTime() <= time) {
           sql("DELETE FROM children WHERE id = ?").run(child.child_id);
         }
       }
@@ -883,10 +1040,11 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
   }
 
   return {
+    allowSoundFixtures: synthetic === true,
     account, registerHousehold, bindInvite, inviteMatches, setZone, issueAccountLink, consumeAccountLink,
     device, touch, selectChild, devices, revokeDevice,
-    consent, describeChild, submitConsent, approveConsent, pendingConsents, pendingConsentForm,
-    progress, sync, live, reports, savedReport, closeWeeks,
+    consent, describeChild, submitConsent, submitEmailConsent, restrictBouncedConsent, approveConsent, pendingConsents, pendingConsentForm,
+    progress, sync, live, reports, savedReport, closeWeeks, curriculum,
     claimDelivery, deliveryIds, deliveryForSend, finishDelivery, discardLegacyDelivery, unreconciledDeliveries,
     createPrivacy, privacyRequests, pendingPrivacy, privacyExport, privacyScope, fulfillPrivacy, reconcile, prepareRestore, recoveryRequired, expire,
     onRemovals: observer => { removalObserver = observer; },

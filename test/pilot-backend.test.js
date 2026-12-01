@@ -17,6 +17,7 @@ const { localBriefInterpreter, localGameRecommender } = require("../server/pilot
 const { createDeliveryWorker, previewProvider } = require("../server/pilot-mail");
 const { localDate, weekStart } = require("../server/pilot-store");
 const { openStore } = require("../server/store");
+const { curriculumMap } = require("../server/curriculum-map");
 const { openRemovalLedger } = require("../server/removal-ledger");
 const { createRemovalService } = require("../services/removal-ledger");
 
@@ -41,10 +42,10 @@ function paint(childId, endedAt, { complete = true, scene = 0, counts = {}, mism
   };
 }
 
-async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, remoteRemoval = false } = {}) {
+async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, remoteRemoval = false, emailPlusDelayMs } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "snapdly-pilot-test-"));
   const file = join(dir, "pilot.sqlite");
-  const options = { synthetic: true, ledgerPath: join(dir, "removal-ledger.sqlite") };
+  const options = { synthetic: true, ledgerPath: join(dir, "removal-ledger.sqlite"), emailPlusDelayMs };
   let authority;
   let witnessPath;
   if (remoteRemoval) {
@@ -83,8 +84,10 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, r
           body: binary ? data : data ? JSON.stringify(data) : undefined
         });
         if (response.headers.has("set-cookie")) cookie = response.headers.get("set-cookie").split(";")[0];
-        const result = response.headers.get("content-type")?.includes("json") ? await response.json() : await response.text();
-        return { status: response.status, result };
+        const type = response.headers.get("content-type");
+        const result = type === "application/pdf" ? Buffer.from(await response.arrayBuffer()) :
+          type?.includes("json") ? await response.json() : await response.text();
+        return { status: response.status, result, headers: response.headers };
       }
     };
   }
@@ -107,13 +110,14 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, r
     assert.equal((await caregiver.request("/api/account/verify", { token })).status, 400);
     const profiles = [];
     for (const nickname of children) {
-      const { result: child, status } = await caregiver.request("/api/children", { icon: "shell", nickname, ageConfirmed: true });
+      const { result: child, status } = await caregiver.request("/api/children", { icon: "shell", nickname: "", ageConfirmed: true });
       assert.equal(status, 201);
       assert.equal((await caregiver.request("/api/player/select", { childId: child.id })).status, 403);
       const form = Buffer.from("%PDF-1.4 synthetic test form").toString("base64");
       assert.equal((await caregiver.request("/api/parent/consent", { childId: child.id, scope: "core", form, attested: true })).status, 201);
       assert(store.pilot.approveConsent(child.id, "core"));
-      profiles.push(child);
+      assert.equal((await caregiver.request("/api/parent/child", { childId: child.id, nickname })).status, 200);
+      profiles.push({ ...child, nickname });
     }
     async function tablet(child) {
       const player = client();
@@ -125,8 +129,94 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, r
     }
     return { caregiver, profiles, tablet, householdId: store.householdByEmail(email).id };
   }
-  return { dir, file, options, store, worker, family, inbox, client, witnessPath };
+  return { dir, file, baseUrl: `http://127.0.0.1:${server.address().port}`, options, store, worker, family, inbox, client, witnessPath };
 }
+
+test("Email-plus confirms only an accepted, delayed, child-scoped follow-up and restricts a late bounce", async t => {
+  let time = terminal;
+  const delay = DAY;
+  const { family, store, worker, file, dir, options } = await fixture(t, { now: () => time, emailPlusDelayMs: delay });
+  const { caregiver } = await family("email-plus@example.test", []);
+  const { caregiver: other } = await family("other-consent@example.test", []);
+  await worker.drain();
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  const add = () => caregiver.request("/api/children", { icon: "crab", nickname: "", ageConfirmed: true });
+  const { result: first } = await add(), { result: sibling } = await add();
+  const request = { childId: first.id, scope: "core", method: "email-plus", attested: true };
+  const submit = change => caregiver.request("/api/parent/consent", { ...request, ...change });
+  const consentRow = scope => db.prepare("SELECT * FROM pilot_consents WHERE child_id = ? AND scope = ?").get(first.id, scope);
+  assert.equal((await other.request("/api/parent/consent", request)).status, 404);
+  assert.equal((await submit({ attested: false })).status, 400);
+  assert.equal((await caregiver.request("/api/parent/child", { childId: first.id, nickname: "Too early" })).status, 403);
+  assert.equal((await submit()).status, 201);
+  const id = consentRow("core").delivery_id;
+  assert.equal((await submit()).status, 201);
+  assert.equal(consentRow("core").delivery_id, id);
+  assert.equal(store.pilot.approveConsent(first.id, "core"), false);
+  time += delay - 1;
+  assert.equal(await worker.sendOne(), false);
+  assert.equal((await caregiver.request("/api/login", { email: "email-plus@example.test", password, kind: "web" })).status, 200);
+  assert.equal((await submit({ scope: "photo" })).status, 201);
+  time++;
+  let attempts = 0;
+  const sent = new Set();
+  const deliveryWorker = createDeliveryWorker(store.pilot, {
+    async lookup(key) { return sent.has(key); },
+    async send(message) {
+      assert.equal(message.id, id);
+      assert.match(message.message, /progress.*caregiver reports/);
+      assert.match(message.message, /withdraw/);
+      assert(!message.message.includes(first.id));
+      if (!attempts++) throw new Error("test relay unavailable");
+      sent.add(message.id);
+    }
+  });
+  await deliveryWorker.sendOne();
+  assert.equal(consentRow("core").state, "pending");
+  time += 60_000;
+  await assert.rejects(deliveryWorker.sendOne({ afterProviderAccept() { throw new Error("lost acknowledgement"); } }));
+  time += 60_000;
+  await deliveryWorker.sendOne();
+  assert.equal(attempts, 2);
+  assert.equal(consentRow("core").state, "confirmed");
+  assert.equal(consentRow("core").dispatched_at, time);
+  assert.equal(consentRow("photo").state, "pending");
+  assert.equal(store.pilot.consent(sibling.id, "core"), "not-submitted");
+  assert.equal((await caregiver.request("/api/parent/live/" + first.id)).status, 200);
+  const requestId = uid();
+  const review = { requestId, scope: "child", childId: first.id, action: "review" };
+  const originalReceipt = await caregiver.request("/api/parent/privacy", review);
+  assert.equal(originalReceipt.status, 201);
+  assert.deepEqual((await caregiver.request("/api/parent/privacy", review)).result, originalReceipt.result);
+  assert.equal((await caregiver.request("/api/parent/privacy", { ...review, childId: sibling.id })).status, 409);
+  assert.equal(store.pilot.privacyExport(requestId).profiles.length, 1);
+  assert.equal(store.pilot.privacyExport(requestId).profiles[0].consents.find(item => item.scope === "core").method, "email-plus");
+  const beforeBounce = join(dir, "before-bounce.sqlite");
+  db.prepare("VACUUM INTO ?").run(beforeBounce);
+  assert.equal(await store.pilot.restrictBouncedConsent(id), "core");
+  const restored = openStore(beforeBounce, () => time, options);
+  try {
+    await restored.pilot.reconcile();
+    assert.equal(restored.pilot.consent(first.id, "core"), "needs-correction");
+    assert.equal(restored.pilot.consent(first.id, "photo"), "pending");
+  } finally {
+    restored.close();
+  }
+  assert.equal(consentRow("core").state, "needs-correction");
+  store.pilot.finishDelivery(id, true);
+  assert.equal((await caregiver.request("/api/player/select", { childId: first.id })).status, 403);
+  assert.equal((await submit()).status, 409);
+  assert.equal((await submit({ method: "signed-form", form: Buffer.from("%PDF-synthetic").toString("base64") })).status, 201);
+  assert(store.pilot.approveConsent(first.id, "core"));
+  assert.equal(await store.pilot.restrictBouncedConsent(id), null);
+  const photoDelivery = consentRow("photo").delivery_id;
+  const { result: withdrawal } = await caregiver.request("/api/parent/privacy", { scope: "child", childId: first.id, action: "withdraw-photo" });
+  assert(await store.pilot.fulfillPrivacy(withdrawal.id));
+  assert.equal(consentRow("photo"), undefined);
+  assert.equal(db.prepare("SELECT 1 FROM pilot_deliveries WHERE id = ?").get(photoDelivery), undefined);
+  assert.equal(store.pilot.consent(first.id, "core"), "confirmed");
+});
 
 test("Paint keeps original child, date, observations, saved report and mail after lost acknowledgement and retry", async t => {
   const { family, worker, inbox } = await fixture(t);
@@ -180,6 +270,40 @@ test("Paint keeps original child, date, observations, saved report and mail afte
   assert.equal((await player.request("/api/player/state")).status, 401);
   assert.equal((await player.request("/api/player/sync", { attempts: [paint(quinn.id, terminal)] })).status, 401);
   assert.equal((await caregiver.request(`/api/parent/live/${quinn.id}`)).result.activities[0].visits, 1);
+});
+
+test("Curriculum map reflects accepted late play once for the selected child and keeps unapproved and sibling profiles isolated", async t => {
+  const { family } = await fixture(t);
+  const { caregiver, profiles: [child, sibling], tablet } = await family("curriculum-map@example.test");
+  const { caregiver: other } = await family("other-map@example.test", []);
+  const player = await tablet(child);
+  const map = id => caregiver.request("/api/parent/curriculum/" + id);
+  const paintNode = payload => payload.result.areas.flatMap(area => area.activities).find(node => node.id === "paint");
+  assert.equal((await other.request("/api/parent/curriculum/" + child.id)).status, 404);
+  assert.equal((await player.request("/api/parent/curriculum/" + child.id)).status, 403);
+  const { result: pending } = await caregiver.request("/api/children", { icon: "sun", nickname: "", ageConfirmed: true });
+  assert.equal((await map(pending.id)).status, 404);
+  const before = await map(child.id);
+  assert.equal(before.result.areas.length, 5);
+  assert.equal(paintNode(before).status, "available");
+  const older = paint(child.id, terminal - 3 * DAY);
+  for (let n = 0; n < 2; n++) await player.request("/api/player/sync", { attempts: [older] });
+  const synced = paintNode(await map(child.id));
+  assert.equal(synced.status, "completed");
+  assert.equal(synced.lastPlayed, localDate(older.endedAt, "America/New_York"));
+  assert.equal(synced.attempts, 1);
+  assert.equal(synced.completions, 1);
+  assert.equal(paintNode(await map(sibling.id)).status, "available");
+});
+
+test("Only explicitly approved future lessons appear on the map and cannot become a suggested playable activity", () => {
+  const planned = { area: "sensorial", title: "Future fixture", skill: "Future skill", objective: "A synthetic objective." };
+  const map = curriculumMap(uid(), [], [], [{ ...planned, id: "draft" }, { ...planned, id: "approved", approved: true }]);
+  const nodes = map.areas.flatMap(area => area.activities);
+  assert.equal(map.plannedCount, 1);
+  assert(!nodes.some(node => node.id === "draft"));
+  assert.equal(nodes.find(node => node.id === "approved").status, "planned");
+  assert.equal(nodes.find(node => node.id === map.suggested).status, "available");
 });
 
 test("Paint awards each threshold once, including with concurrent finishes and date-filtered reports", async t => {
@@ -403,7 +527,13 @@ test("Crayon attributes foreground time across midnight without repeating the vi
   const page = { ...visit, id: pageId, runId: pageId, contentId: "page", startedAt: midnight + 60_000,
     endedAt: midnight + 60_000, outcome: "completed", evidence: { receipt: true, visitId: id, activeMs: 0 } };
   const payload = { attempts: [visit, page] };
+  const checkpoint = { ...visit, outcome: "open", endedAt: midnight + 15_000,
+    evidence: { foregroundRanges: [visit.evidence.foregroundRanges[0]], receipt: false } };
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [checkpoint] })).result.accepted, [id]);
+  const duringPlay = (await caregiver.request(`/api/parent/live/${child.id}?from=2026-11-30&to=2026-11-30`)).result.activities[0];
+  assert.deepEqual([duringPlay.visits, duringPlay.activeMs, duringPlay.completed], [0, 15_000, 0]);
   assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [checkpoint] })).result.accepted, [id]);
   assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
   const day = async date => (await caregiver.request(
     `/api/parent/live/${child.id}?from=${date}&to=${date}`
@@ -412,12 +542,47 @@ test("Crayon attributes foreground time across midnight without repeating the vi
   assert.deepEqual([sunday.visits, sunday.activeMs, sunday.completed], [1, 50_000, 0]);
   assert.deepEqual([monday.visits, monday.activeMs, monday.completed], [0, 45_000, 1]);
   assert.equal("foregroundRanges" in sunday.observations[0].evidence, false);
+  assert.equal(sunday.observations[0].outcome, "left");
   assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 1);
   const invalid = { ...visit, id: uid(), evidence: { foregroundRanges: [
     [midnight - 30_000, midnight + 30_000], [midnight + 15_000, midnight + 60_000]
   ] } };
   invalid.runId = invalid.id;
   assert.deepEqual((await player.request("/api/player/sync", { attempts: [invalid] })).result.rejected, [invalid.id]);
+});
+
+test("Archived weekly and activity templates export the authorized frozen report", async t => {
+  let time = terminal;
+  const { baseUrl, family, store, dir, client } = await fixture(t, { now: () => time });
+  const { caregiver, profiles: [first, sibling], tablet, householdId } = await family("pdf@example.test", ["Renée", "Other sibling"]);
+  const other = await family("separate-pdf@example.test", []);
+  const player = await tablet(first);
+  await player.request("/api/player/sync", { attempts: [paint(first.id, time, { mismatch: true })] });
+  time += 10 * 60_000;
+  assert.equal(store.pilot.closeWeeks(origin), 2);
+  const reports = store.pilot.reports(householdId, first.id);
+  assert.deepEqual(reports.map(report => report.kind).sort(), ["activity", "weekly"]);
+  const emptyWeek = store.pilot.reports(householdId, sibling.id)[0];
+  for (const report of [...reports, emptyWeek]) {
+    const path = "/api/parent/reports/" + report.id + "/pdf";
+    assert.equal((await client().request(path)).status, 401);
+    assert.equal((await player.request(path)).status, 403);
+    assert.equal((await other.caregiver.request(path)).status, 404);
+    const downloaded = await caregiver.request(path);
+    assert.equal(downloaded.status, 200);
+    assert.equal(downloaded.headers.get("cache-control"), "private, no-store");
+    assert.match(downloaded.headers.get("content-disposition"), /^attachment; filename="snapdly-[a-z]+-[\d-]+\.pdf"$/);
+    assert.equal(downloaded.result.subarray(0, 5).toString(), "%PDF-");
+    assert.deepEqual((await caregiver.request(path)).result, downloaded.result);
+  }
+  // Later play and a profile rename cannot change the saved document.
+  const original = await caregiver.request("/api/parent/reports/" + reports[0].id + "/pdf");
+  await player.request("/api/player/sync", { attempts: [paint(first.id, time)] });
+  await caregiver.request("/api/parent/child", { childId: first.id, nickname: "Changed since publication" });
+  assert.deepEqual((await caregiver.request("/api/parent/reports/" + reports[0].id + "/pdf")).result, original.result);
+  if (process.env.SNAPDLY_CHECK_REPORT_BROWSER === "1") {
+    await require("./browser-report-templates.cjs")({ baseUrl, dir, cookie: caregiver.rawCookie(), reports, emptyWeek });
+  }
 });
 
 test("Weekly snapshot stays fixed after late Sunday upload, clock validation and zone correction", async t => {
@@ -599,10 +764,112 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
   key.fill(0);
 });
 
-test("Detailed gameplay expires while derived progress and immutable report stay accessible", async t => {
+test("Large offline boards sync atomically, retain original event order and survive a lost acknowledgement", async t => {
+  const { runInNewContext } = require("node:vm");
+  const { family, file, client, worker, inbox } = await fixture(t);
+  const { caregiver, profiles: [child, sibling], tablet } = await family("large-board@example.test");
+  const player = await tablet(child);
+  const state = (await player.request("/api/player/state")).result;
+  const long = paint(child.id, terminal - 1000);
+  const wrongPot = (Paint.layout(0)[0].color % 8) + 1;
+  const retries = Array.from({ length: 6800 }, () => ({
+    id: uid(), action: "response", regionId: 0, potId: wrongPot
+  }));
+  long.events.unshift(...retries);
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) > 512 * 1024);
+  assert.equal((await player.request("/api/player/sync", { attempts: [long] })).status, 413);
+  assert.equal((await client().request("/api/player/attempt", long)).status, 401);
+  assert.deepEqual((await caregiver.request("/api/player/attempt", long)).result.rejected, [long.id]);
+  assert.deepEqual((await player.request("/api/player/attempt", { ...long, childId: sibling.id })).result.rejected, [long.id]);
+  const brokenEvents = [...long.events.slice(0, -1), long.events[0]];
+  assert.deepEqual((await player.request("/api/player/attempt", { ...long, events: brokenEvents })).result.rejected, [long.id]);
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pilot_attempts").get().n, 0);
+
+  // The sibling now holds the tablet. Both queued finishes must still reach the original profile.
+  assert.equal((await player.request("/api/player/select", { childId: sibling.id })).status, 200);
+  const smaller = paint(child.id, terminal);
+  const window = {};
+  const calls = [];
+  runInNewContext(await readFile(require.resolve("../pilot"), "utf8"), {
+    window, TextEncoder, AbortSignal,
+    fetch: async (path, { body }) => {
+      calls.push(path);
+      const response = await player.request(path, JSON.parse(body));
+      assert.equal(response.status, 200);
+      // The service committed the first request but the tablet never got its receipt.
+      if (calls.length === 1) throw new Error("Connection dropped");
+      return { ok: true, json: async () => response.result };
+    }
+  });
+  const pilot = window.BeachPilot;
+  pilot.probe = async () => true;
+  pilot.profile = { childId: sibling.id };
+  pilot.status = () => {};
+  pilot.db = { transaction() {
+    const transaction = { objectStore: () => ({ delete: () => ({}) }) };
+    queueMicrotask(() => transaction.oncomplete());
+    return transaction;
+  } };
+  for (const attempt of [long, smaller]) pilot.pending.set(attempt.id, { ...attempt, deviceId: state.deviceId });
+  await pilot.flush();
+  assert.equal(pilot.pending.size, 2);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pilot_reports").get().n, 1);
+  await pilot.flush();
+  assert.deepEqual(calls, ["/api/player/attempt", "/api/player/attempt", "/api/player/sync"]);
+  assert.equal(pilot.pending.size, 0);
+  const ordered = db.prepare("SELECT id FROM pilot_events WHERE attempt_id = ? ORDER BY sequence").all(long.id);
+  assert.deepEqual(ordered.map(row => row.id), long.events.map(event => event.id));
+  assert.equal((await caregiver.request("/api/parent/live/" + sibling.id)).result.activities.length, 0);
+  const observed = (await caregiver.request("/api/parent/live/" + child.id)).result.activities[0].observations;
+  assert.equal(observed.length, 2);
+  assert.equal(observed[0].evidence.mistakes, retries.length);
+  assert.equal(observed[0].evidence.filled, Paint.layout(0).length);
+  const reports = (await caregiver.request("/api/parent/reports")).result.reports;
+  assert.equal(reports.length, 2);
+  await worker.drain();
+  const messages = await inbox();
+  for (const report of reports) assert.equal(messages.filter(message => message.includes("/reports/" + report.id)).length, 1);
+  await caregiver.request("/api/parent/devices/revoke", { deviceId: state.deviceId });
+  assert.equal((await player.request("/api/player/attempt", long)).status, 401);
+});
+
+test("Longitudinal comparisons retain comparable observed play after event expiry", async t => {
   let time = terminal;
   const { family, store, file } = await fixture(t, { now: () => time });
-  const { profiles: [child], tablet, householdId } = await family("retention@example.test", ["June"]);
+  const email = "longitudinal@example.test";
+  const { profiles: [child], tablet, caregiver, householdId } = await family(email, ["June"]);
+  const first = await tablet(child);
+  const deviceId = (await first.request("/api/player/state")).result.deviceId;
+  const attempt = paint(child.id, time, { mismatch: true });
+  assert.deepEqual((await first.request("/api/player/sync", { attempts: [attempt] })).result.accepted, [attempt.id]);
+  time += 124 * DAY;
+  store.pilot.expire(origin);
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pilot_events WHERE attempt_id = ?").get(attempt.id).n, 0);
+  const session = { household_id: householdId, child_id: child.id, device_id: deviceId };
+  assert.deepEqual(store.pilot.sync(session, [attempt], [], origin).accepted, [attempt.id]);
+  assert.equal(store.pilot.sync(session, [{ ...attempt, endedAt: attempt.endedAt + 1 }], [], origin).accepted.length, 0);
+  const second = await tablet(child);
+  const independent = paint(child.id, time - 3000);
+  const assisted = paint(child.id, time, { hint: true });
+  assert.equal((await second.request("/api/player/sync", { attempts: [independent, assisted] })).result.accepted.length, 2);
+  assert.equal((await caregiver.request("/api/login", { email, password, kind: "web" })).status, 200);
+  const date = localDate(time, "America/New_York");
+  const report = async from => (await caregiver.request(`/api/parent/live/${child.id}?from=${from}&to=${date}`)).result;
+  const full = (await report("2026-11-29")).activities[0];
+  assert.equal(full.visits, 3);
+  assert.match(full.trend, /19 of 20 .* to 20 of 20/);
+  assert.equal((await report(date)).activities[0].trend, null);
+  assert.equal(store.pilot.reports(householdId).length, 3);
+});
+
+test("Detailed gameplay expires while derived progress and immutable report stay accessible", async t => {
+  let time = terminal;
+  const { family, store, file, worker } = await fixture(t, { now: () => time });
+  const { caregiver, profiles: [child], tablet, householdId } = await family("retention@example.test", ["June"]);
   const player = await tablet(child);
   const attempt = paint(child.id, time);
   await player.request("/api/player/sync", { attempts: [attempt] });
@@ -619,6 +886,21 @@ test("Detailed gameplay expires while derived progress and immutable report stay
   time += 246 * DAY;
   store.pilot.expire(origin);
   assert(store.child(householdId, child.id), "notice precedes expiry");
+  time += 30 * DAY;
+  store.pilot.expire(origin);
+  assert(store.child(householdId, child.id), "an unsent notice cannot start the 30-day countdown");
+  await worker.drain();
+  time += 29 * DAY;
+  store.pilot.expire(origin);
+  assert(store.child(householdId, child.id), "the caregiver gets a full 30 days after delivery acceptance");
+  assert.equal((await caregiver.request("/api/login", { email: "retention@example.test", password, kind: "web" })).status, 200);
+  assert.equal((await caregiver.request("/api/parent/reports/" + report.id)).status, 200);
+  time += 2 * DAY;
+  store.pilot.expire(origin);
+  assert(store.child(householdId, child.id), "reading the archived report for an active child renewed the profile");
+  time += 335 * DAY;
+  store.pilot.expire(origin);
+  await worker.drain();
   time += 30 * DAY;
   store.pilot.expire(origin);
   assert(!store.child(householdId, child.id));
@@ -821,4 +1103,40 @@ test("Photo withdrawal preserves play and reports while core withdrawal and acco
   const messages = await inbox();
   for (const report of [firstReport, siblingReport]) assert(!messages.some(message => message.includes(report.id)));
   assert(messages.some(message => message.includes("privacy request complete")));
+});
+
+test("A long Crab Path round syncs every move once within the normal wire budget", async t => {
+  const Crab = require("../crab-pilot");
+  const { family, file } = await fixture(t);
+  const db = new DatabaseSync(file, { readOnly: true });
+  t.after(() => db.close());
+  const { profiles: [child], tablet } = await family("long-board@example.test");
+  const player = await tablet(child);
+  let board = Crab.createSessionAt(0);
+  const events = [];
+  const move = target => {
+    const { x, y } = Crab.point(target);
+    const result = Crab.step(board, x, y);
+    assert.ok(result.ok);
+    events.push({ id: uid(), action: "move", origin: result.origin, target, targetId: String(target),
+      targetKind: result.targetKind, adjacent: true, outcome: "moved", mode: "regular", revisit: result.revisit });
+    board = result.session;
+  };
+  const path = Crab.route(board.current, board.opening.goal, board.mask);
+  for (let loop = 0; loop < 400; loop++) {
+    move(path[1]);
+    move(path[0]);
+  }
+  path.slice(1).forEach(move);
+  const attempt = { id: uid(), childId: child.id, activity: "path", runId: uid(), contentId: "path-open",
+    contentVersion: 2, startedAt: terminal - 900_000, endedAt: terminal, outcome: "completed",
+    evidence: Crab.evidence(board), events };
+  const payload = { attempts: [attempt] };
+  assert.ok(Buffer.byteLength(JSON.stringify(payload)) < 512 * 1024);
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [attempt.id]);
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [attempt.id]);
+  const stored = db.prepare("SELECT COUNT(*) AS total FROM pilot_events WHERE attempt_id = ?").get(attempt.id);
+  assert.equal(stored.total, 805);
+  const duplicate = { ...attempt, id: uid(), events: [...events, events[0]] };
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [duplicate] })).result.rejected, [duplicate.id]);
 });

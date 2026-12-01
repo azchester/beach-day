@@ -1,5 +1,7 @@
 "use strict";
 
+const { enterTabletTheme } = require("./tablet-theme.cjs");
+
 const assert = require("node:assert/strict");
 const { mkdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -42,6 +44,7 @@ async function signIn(browser, fixture, child, errors) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   if (child) {
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
+    await enterTabletTheme(page);
     await page.waitForURL("**/games");
   } else await page.getByRole("heading", { name: "Parent portal", exact: true }).waitFor();
   return { page, context };
@@ -173,7 +176,7 @@ async function dragPuzzlePiece(page, id, x, y, { releaseX = x, releaseY = y, fin
   await target.dispatchEvent(finish, { ...pointer, ...center(releaseX, releaseY), buttons: 0 });
 }
 
-async function assemblePuzzle(page, side) {
+async function assemblePuzzle(page, side, retry = false) {
   const pieces = page.locator("#puzzle-field .jig");
   assert.equal(await pieces.count(), side * side);
   const pictureWidth = Number(await pieces.first().locator("image").getAttribute("width"));
@@ -183,6 +186,9 @@ async function assemblePuzzle(page, side) {
   for (let id = 1; id < side * side; id++) {
     const anchor = await puzzlePiece(page, 0).boundingBox();
     await dragPuzzlePiece(page, id, anchor.x + (id % side) * cell, anchor.y + Math.floor(id / side) * cell);
+  }
+  if (retry) {
+    await page.getByRole("button", { name: "Retry finish", exact: true }).tap();
   }
   await page.getByText("What a puzzle!", { exact: true }).waitFor();
 }
@@ -508,6 +514,19 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     await tablet.context.close();
   }
 
+  async function failNextBoardSave(page, activity) {
+    await page.evaluate(activity => {
+      const write = BeachPilot.writeRecord;
+      BeachPilot.writeRecord = async function (record) {
+        if (record.activity === activity && record.outcome === "completed") {
+          BeachPilot.writeRecord = write;
+          throw new Error("Synthetic board finish write failure");
+        }
+        return write(record);
+      };
+    }, activity);
+  }
+
   async function completeCrab(child) {
     const tablet = await signIn(browser, fixture, child, errors);
     const { page, context } = tablet;
@@ -529,7 +548,19 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
       const mask = Crab.blocked(scene.flatMap((cell, i) => cell.blocked ? [i] : []));
       const reachable = Crab.route(start, goal, mask);
       assert.ok(reachable?.length <= 11);
-      for (const cell of reachable.slice(1)) await tile(Crab.point(cell)).tap();
+      if (round === 1) {
+        await failNextBoardSave(page, "path");
+        const hint = path.getByRole("button", { name: "Ask for a hint" });
+        await hint.tap();
+        await hint.tap();
+        await tile(Crab.point(reachable[1])).tap();
+        await hint.tap();
+        await tile(Crab.point(reachable[2])).tap();
+        await hint.tap();
+        assert.equal(await path.locator(".tile.legal").count(), 1);
+      }
+      for (const cell of reachable.slice(round === 1 ? 3 : 1)) await tile(Crab.point(cell)).tap();
+      if (round === 1) await path.getByRole("button", { name: "Retry finish", exact: true }).tap();
     }
     await page.getByRole("button", { name: "More games", exact: true }).waitFor();
     await page.screenshot({ path: join(evidenceDir, "crab-full-offline.png") });
@@ -537,6 +568,18 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     await context.setOffline(false);
     await until(async () => (await reports(child, "path")).length === 1, "the Crab Path completion archive");
     assert.equal(await completedBoards(child, "path"), 9);
+    const live = await get(caregiver.page, fixture.origin + "/api/parent/live/" + child.id);
+    const pathRecords = live.activities.find(entry => entry.activity === "path").observations;
+    const opening = pathRecords.find(row => row.evidence.round === 1);
+    assert.equal(opening.evidence.hints, 3);
+    assert.equal(opening.evidence.support, "guided");
+    assert.equal(opening.evidence.guidedSteps, 3);
+    const detour = pathRecords.find(row => row.evidence.round === 2);
+    assert.equal(detour.evidence.previousAttemptId, opening.id);
+    assert.ok(detour.evidence.routeBlocks.length);
+    assert.deepEqual(detour.evidence.detourConditions, {
+      uniqueRoute: true, independent: true, noObstacleTaps: true, withinTwoMoves: true
+    });
     console.log("PASS Crab Path reached the bucket on all nine boards, completed rounds eight and nine offline, and archived one completion.");
     await context.close();
   }
@@ -597,7 +640,10 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
           await context.setOffline(true);
         }
         assert.equal(await tray.count(), 6);
+        const retry = circuit === 3 && round === 4;
+        if (retry) await failNextBoardSave(tablet.page, "tidy");
         await placeAll();
+        if (retry) await tidy.getByRole("button", { name: "Retry finish", exact: true }).tap();
       }
       if (circuit < 3) {
         assert.equal((await reports(child, "tidy")).length, 0);
@@ -646,8 +692,18 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     assert.equal(right.x - left.x, cell);
     assert.equal(right.y, left.y);
     await context.setOffline(true);
+    await page.evaluate(() => {
+      const write = BeachPilot.writeRecord;
+      BeachPilot.writeRecord = async function (record) {
+        if (record.activity === "puzzle" && record.outcome === "completed") {
+          BeachPilot.writeRecord = write;
+          throw new Error("Synthetic puzzle finish write failure");
+        }
+        return write(record);
+      };
+    });
     for (const side of [3, 4, 5]) {
-      await assemblePuzzle(page, side);
+      await assemblePuzzle(page, side, side === 3);
       if (side < 5) {
         await page.getByRole("button", { name: "Continue", exact: true }).tap();
       }
@@ -676,6 +732,9 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     assert.equal(finished[1].evidence.credit.nextPieces, 25);
     assert.equal(finished[1].evidence.entry, "continue");
     assert.equal(finished[1].evidence.previousAttemptId, finished[0].id);
+    assert.equal(finished[1].evidence.advancementAttemptId, finished[0].id);
+    assert.equal(finished[0].evidence.credit.firstAttemptAtLevel, finished[1].id);
+    assert.equal(finished[2].evidence.advancementAttemptId, finished[1].id);
     assert.match(finished[0].progression, /within 5 minutes/);
     assert.match(finished[1].progression, /within 10 minutes/);
     await context.close();
@@ -729,4 +788,5 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { assemblePuzzle };

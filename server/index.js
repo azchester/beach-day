@@ -28,15 +28,17 @@ const dummyPasswordHash = `${"00".repeat(16)}:${"00".repeat(32)}`;
 const gameIds = ["tidy", "puzzle", "path"];
 const levels = ["easy", "medium", "hard"];
 const staticFiles = new Set([
-  "styles.css", "family.css", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
-  "puzzle-layout.js", "menu.js", "paint-layouts.js", "paint.js", "crayon.js", "kid.js", "sound.js", "favicon.ico",
+  "brand.css", "themes.css", "themes.js",
+  "curriculum-ui.js",
+  "family-picnic.js", "family-picnic.css", "styles.css", "family.css", "report.css", "report-template.js", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
+  "puzzle-art.js", "puzzle-layout.js", "menu.js", "paint-layouts.js", "paint.js", "crayon.js", "kid.js", "sound.js", "favicon.ico",
   "pilot.js", "paint-progress.js", "portal.js", "picnic.js", "picnic-ui.js", "picnic.css", "sound-hunt.js",
-  "sound-hunt-ui.js", "sound-hunt-content.js", "sound-hunt.css", "pilot-games.js", "crayon-downloads.js",
+  "sound-hunt-ui.js", "sound-hunt-approvals.js", "sound-hunt-content.js", "sound-hunt.css", "pilot-games.js", "crayon-downloads.js",
   "crab-boards.js", "crab-pilot.js", "tidy-pilot.js"
 ]);
 const contentTypes = {
   html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8",
-  png: "image/png", jpg: "image/jpeg", svg: "image/svg+xml", ico: "image/x-icon",
+  png: "image/png", jpg: "image/jpeg", webp: "image/webp", svg: "image/svg+xml", ico: "image/x-icon",
   m4a: "audio/mp4", wav: "audio/wav", mp3: "audio/mpeg", woff2: "font/woff2"
 };
 
@@ -144,9 +146,10 @@ function sendPng(res, image) {
 }
 
 function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar,
-  now = Date.now, pilotProvider, interpretBrief, recommendGame, runPilotJobs = true }) {
+  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, runPilotJobs = true }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
+  if (pilot && !pilot.allowSoundFixtures) require("../scripts/check-sound-approvals").checkSoundApprovals();
   const avatars = renderAvatar ? createAvatarDrafts({
     render: renderAvatar, now, draftLifetime: pilot ? 24 * 60 * 60 * 1000 : undefined,
     canUse: pilot && (async childId => {
@@ -189,7 +192,11 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     return session;
   }
 
+  const coPlay = pilot && familyPicnic && require("./family-picnic").familyPicnics({
+    store, origin, now, HttpError, json, jsonBody, verifiedParent, throttle, reconcileRemovals
+  });
   const pilotApi = pilot && makePilotApi({
+    familyPicnicOffer: coPlay ? coPlay.offer : undefined,
     store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
     passwordHash, credentialPassword, emailAddress, reconcileRemovals, interpretBrief, recommendGame
   });
@@ -301,6 +308,10 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
 
   async function handleApi(req, res, pathname) {
     const token = sessionToken(req);
+    if (pathname.startsWith("/api/family-picnic/")) {
+      if (!coPlay) throw new HttpError(404, "Family picnic is unavailable.");
+      return coPlay.request(req, res, pathname, token);
+    }
     if (pilotApi && await pilotApi(req, res, pathname, token)) return;
     const avatarRoute = pathname.match(/^\/api\/avatars\/([a-f0-9-]{36})(?:\/(photo|regenerate|approve|discard|delete|preview|saved)(?:\/([a-f0-9-]{36}))?)?$/);
     if (avatarRoute) return await handleAvatar(req, res, avatarRoute, token);
@@ -321,7 +332,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       const parent = session.parent_until > now();
       const children = store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
       if (pilot) return json(res, 200, {
-        signedIn: true, pilot: true, parent, avatarMode: parent ? avatarMode : "off",
+        signedIn: true, pilot: true, parent, familyPicnic: Boolean(coPlay), avatarMode: parent ? avatarMode : "off",
         childId: session.child_id, deviceId: session.device_id, kind: session.device_kind,
         ...pilot.account(session.household_id),
         children: children.map(pilot.describeChild).map(child => parent ? child : {
@@ -344,7 +355,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         throttle(`register:${ip}`, 12);
         const email = emailAddress(body.email);
         const password = credentialPassword(body.password, true);
-        if (!store.inviteAvailable(body.invite, pilot ? email : undefined)) throw new HttpError(400, "This invitation is invalid, expired, or already used.");
+        if (!store.inviteAvailable(body.invite, pilot ? email : undefined)) throw new HttpError(400, "This invitation is invalid, expired, or already used. Sign in if you have an account, or ask the organizer for a fresh invitation.");
         if (pilot && body.timeZone && !validZone(body.timeZone)) throw new HttpError(400, "Choose a valid time zone.");
         const householdId = store.redeemInvite(body.invite, email, await passwordHash(password), pilot ? email : undefined);
         if (!householdId) throw new HttpError(409, "This invite could not be used. If you already have an account, sign in.");
@@ -404,6 +415,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
           throw new HttpError(400, "Choose a picture and enter a nickname of up to 32 characters.");
         }
         if (pilot && body.ageConfirmed !== true) throw new HttpError(400, "Confirm the child is four at enrollment.");
+        if (pilot && body.nickname.trim()) throw new HttpError(400, "Start with a profile picture. Add the child's nickname after core consent is confirmed.");
         return json(res, 201, store.addChild(session.household_id, body.nickname.trim(), body.icon));
       }
       case "/api/player/select": {
@@ -461,7 +473,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", [
       "default-src 'self'", "style-src 'self' 'unsafe-inline'",
-      "font-src 'self'", "img-src 'self' data:",
+      "font-src 'self'", "img-src 'self' data: blob:",
       "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"
     ].join("; "));
     try {
@@ -471,6 +483,12 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         return await handleApi(req, res, pathname);
       }
       if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(404, "Page not found.");
+      if (pathname === "/discover") return await sendFile(res, "public/discover.html", req.method);
+      if (pathname === "/discover.css" || pathname === "/discover.js") {
+        return await sendFile(res, "public" + pathname, req.method);
+      }
+      if (pathname === "/join") return await sendFile(res, "family.html", req.method);
+      if (coPlay && pathname === "/family-picnic") return await sendFile(res, "family-picnic.html", req.method);
       if (pathname === "/" || (pilot && ["/privacy", "/account-deletion"].includes(pathname))
         || (pilot && pathname.startsWith("/reports/") && UUID.test(pathname.slice(9)))) {
         return await sendFile(res, "family.html", req.method);
@@ -490,7 +508,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         return await sendFile(res, "index.html", req.method, gameState);
       }
       const file = pathname.slice(1);
-      if (staticFiles.has(file) || /^assets\/[a-zA-Z0-9/_-]+\.(?:png|jpg|svg|ico|wav|m4a|mp3|woff2)$/.test(file)) {
+      if (staticFiles.has(file) || /^assets\/[a-zA-Z0-9/_-]+\.(?:png|jpg|webp|svg|ico|wav|m4a|mp3|woff2)$/.test(file)) {
         res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
         return await sendFile(res, file, req.method);
       }
@@ -524,7 +542,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     }, 1_000);
     pilotTimer.unref();
   }
-  server.once("close", () => { clearInterval(pilotTimer); avatars?.close(); });
+  server.once("close", () => { clearInterval(pilotTimer); if (coPlay) coPlay.close(); avatars?.close(); });
   return server;
 }
 
@@ -539,7 +557,7 @@ async function main() {
     throw error;
   }
   const server = makeServer({
-    store,
+    store, familyPicnic: config.familyPicnic,
     origin: config.origin,
     sendDeletionRequest: deletionMailer(config.mail),
     mailPreview: Boolean(config.mail.previewDir),

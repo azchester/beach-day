@@ -1,0 +1,30 @@
+[Unit]
+Description=Snapdly pilot removals
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/snapdly-witness
+StartLimitIntervalSec=0
+
+[Service]
+User=snapdly-removals
+Group=snapdly-removals
+WorkingDirectory=/opt/snapdly/app
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/snapdly/removals.env
+StateDirectory=snapdly-removals
+StateDirectoryMode=0700
+ReadWritePaths=/srv/snapdly-witness
+ExecStartPre=/usr/bin/mountpoint -q /srv/snapdly-witness
+ExecStartPre=/usr/bin/env node infra/pilot-host/check.js removals
+ExecStart=/usr/bin/env node services/removal-ledger.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

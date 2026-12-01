@@ -127,7 +127,7 @@
     const cue = upcoming(session);
     if (cue === undefined) return { session, shown: false, origin, guidanceCount: session.helpEvents };
     const helpEvents = session.helpEvents + 1;
-    return { session: { ...session, cue, helpEvents, hintCount: session.hintCount + 1, guided: helpEvents >= 3 },
+    return { session: { ...session, cue: helpEvents >= 3 ? null : cue, helpEvents, hintCount: session.hintCount + 1, guided: helpEvents >= 3 },
       shown: true, origin, target: cue, guidanceCount: helpEvents };
   }
 
@@ -141,7 +141,7 @@
     const obstacle = Boolean(session.obstacles[target]);
     const neighbor = adjacent[session.current].includes(target);
     const counted = !session.guided && obstacle && neighbor;
-    const observation = { origin: session.current, target, targetKind: cellAt(session, x, y),
+    const observation = { origin: session.current, target, targetKind: target === session.opening.goal ? "bucket" : cellAt(session, x, y),
       adjacent: neighbor, mode: session.guided ? "guided" : "regular" };
     if (!legalMoves(session).some(move => move.x === x && move.y === y)) {
       const helpEvents = session.helpEvents + Number(counted);
@@ -149,7 +149,7 @@
         outcome: session.guided ? "guided-ignored" : obstacle ? "obstacle" : "invalid",
         session: { ...session, helpEvents, obstacleTaps: session.obstacleTaps + Number(!session.guided && obstacle),
           invalidTaps: session.invalidTaps + Number(!session.guided && !obstacle), ignoredTaps: session.ignoredTaps + Number(session.guided),
-          guided: session.guided || helpEvents >= 3 } };
+          cue: helpEvents >= 3 ? null : session.cue, guided: session.guided || helpEvents >= 3 } };
     }
     const revisit = session.moves.includes(target);
     const result = { ...session, current: target, crab: point(target), moves: [...session.moves, target], revisits: session.revisits + Number(revisit),
@@ -171,14 +171,30 @@
       ...(hardCheck ? { checkOutcome: !complete ? "incomplete" : assisted ? "supported" : "passed" } : {}),
       obstacles: Object.entries(session.obstacles).map(([cell, type]) => ({ cell: Number(cell), type,
         origin: session.selectedPair.includes(Number(cell)) ? "added" : levelIndex % 3 ? "carried" : "opening" })),
+      startDistance: Math.abs(session.start.x - session.goal.x) + Math.abs(session.start.y - session.goal.y),
+      entranceBlockers: opening.entrance == null ? [] : adjacent[opening.goal].filter(cell => cell !== opening.entrance),
+      routeBlocks: session.routeBlocks || [],
+      ...(session.deferred ? { deferredCheck: session.deferred } : {}),
+      ...(complete ? { support: guided ? "guided" : assisted ? "avatar" : "independent" } : {}),
+      ...(levelIndex % 3 && complete && !hardCheck ? { detourConditions: detourConditions(session) } : {}),
       checkAttempts: [...session.attemptLinks]
     };
   }
 
+  function detourConditions(session) {
+    return { uniqueRoute: session.revisits === 0, independent: session.hintCount === 0 && !session.guided,
+      noObstacleTaps: session.obstacleTaps === 0, withinTwoMoves: session.moves.length - 1 <= session.shortest + 2 };
+  }
+
+  function guidedCue(session) {
+    if (!session.guided || session.complete) return null;
+    const remaining = route(session.current, session.opening.goal, session.mask);
+    return { origin: session.current, target: remaining[1], remaining: remaining.length - 1 };
+  }
+
   function recordDetour(session, attemptId) {
     if (!session.complete || session.levelIndex % 3 === 0 || session.hardCheck || session.readiness.pending) return session;
-    const qualifies = new Set(session.moves).size === session.moves.length &&
-      session.hintCount === 0 && !session.guided && session.obstacleTaps === 0 && session.moves.length - 1 <= session.shortest + 2;
+    const qualifies = Object.values(detourConditions(session)).every(Boolean);
     const streak = qualifies ? [...session.readiness.streak, attemptId].filter(Boolean).slice(-2) : [];
     if (!streak.length && !session.readiness.streak.length) return session;
     return { ...session, readiness: { streak, pending: streak.length === 2 ? streak : false } };
@@ -197,13 +213,16 @@
     const harder = session.readiness.pending ? candidates.filter(option => option.hard) : [];
     const selected = choose(harder.length ? harder : candidates, random);
     if (!selected) throw new Error("Missing certified Crab Path transition");
-    return openBoard(next, session.opening, session.obstacles, selected.pair, session.readiness, random, selected);
+    const board = openBoard(next, session.opening, session.obstacles, selected.pair, session.readiness, random, selected);
+    board.routeBlocks = selected.pair.filter(cell => trappedRoute.has(cell));
+    if (session.readiness.pending && !board.hardCheck) board.deferred = [...session.readiness.pending];
+    return board;
   }
 
   function playAgain(session, random = Math.random) {
     return createSessionAt(0, { random, readiness: session.readiness });
   }
 
-  return { PATH_COUNT, WIDTH, HEIGHT, center, edge, adjacent, point, blocked, route, eraseLoops, createSessionAt,
+  return { PATH_COUNT, WIDTH, HEIGHT, guidedCue, center, edge, adjacent, point, blocked, route, eraseLoops, createSessionAt,
     currentLevel, cellAt, legalMoves, requestHint, clearHint, hintMove, step, evidence, advance, playAgain, recordDetour };
 });

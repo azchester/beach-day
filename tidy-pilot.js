@@ -71,7 +71,7 @@
     return { items, pools };
   }
 
-  function board(circuit, roundIndex, misses = 0, practice = false, firstMismatch, random = Math.random) {
+  function board(circuit, roundIndex, misses = 0, practice = false, firstMismatch, random = Math.random, role = "regular") {
     const { attributes, pools: regularPools } = template(circuit, roundIndex);
     const { items, pools } = practice ? practiceItems(circuit.collection, attributes, firstMismatch) :
       { items: circuit.collection, pools: regularPools };
@@ -79,10 +79,11 @@
     const firstItem = items.find(item => item.id === sandIds[0]);
     const practiceHint = practice ? { itemId: firstItem.id, poolId: pools.find(pool => allowed(pool.criteria, firstItem)).id } : null;
     return {
-      ...circuit, roundIndex, attributes, items, pools, sandIds, practice, practiceHint, misses,
+      ...circuit, roundIndex, attributes, items, pools, sandIds, practice, practiceHint, misses, role,
+      trayOrder: sandIds, hintDisplays: Number(practice),
       placed: Object.fromEntries(pools.map(pool => [pool.id, []])),
       hinted: practiceHint ? [practiceHint.itemId] : [], cancellations: 0,
-      complete: false, mistakes: 0, firstMismatch: null, matchup: {},
+      complete: false, mistakes: 0, firstMismatch: null, matchup: {}, firstErrors: { independent: 0, assisted: 0 },
       circuitComplete: false, groupComplete: false
     };
   }
@@ -124,7 +125,10 @@
     const assisted = session.hinted.includes(itemId);
     if (!accepts(item, poolId, session)) {
       return { ok: false, outcome: "mismatch", matching, response, assisted,
-        session: { ...session, matchup, mistakes: session.mistakes + 1, firstMismatch: session.firstMismatch || itemId } };
+        session: { ...session, matchup, mistakes: session.mistakes + 1,
+          firstErrors: response === 1 ? { ...session.firstErrors,
+            [assisted ? "assisted" : "independent"]: session.firstErrors[assisted ? "assisted" : "independent"] + 1 } : session.firstErrors,
+          firstMismatch: session.firstMismatch || itemId } };
     }
     const sandIds = session.sandIds.filter(id => id !== itemId);
     const complete = sandIds.length === 0;
@@ -144,7 +148,8 @@
     if (!pool) return null;
     return {
       itemId, poolId: pool.id,
-      session: session.hinted.includes(itemId) ? session : { ...session, hinted: [...session.hinted, itemId] }
+      session: { ...session, hintDisplays: session.hintDisplays + 1,
+        hinted: session.hinted.includes(itemId) ? session.hinted : [...session.hinted, itemId] }
     };
   }
 
@@ -164,8 +169,20 @@
       collectionId: session.collectionId, attributes: session.attributes, group: session.group,
       circuit: session.circuit, round: session.roundIndex + 1, practice: session.practice,
       practiceCue: session.practiceHint, opportunities: session.items.length, accepted: accepted.length,
-      attempted: Object.keys(session.matchup).length, hints: session.hinted.length,
-      mistakes: session.mistakes, cancellations: session.cancellations, ...counts
+      attempted: Object.keys(session.matchup).length, hints: session.hintDisplays,
+      pair: session.pair, pairOrder: session.group === 1 ? savedPairOrder(session.childId) : [],
+      trayOrder: session.trayOrder, pools: session.pools.map(pool => pool.id),
+      role: session.role, missesBefore: session.misses,
+      ...(session.role === "regular" && session.roundIndex > 0 ? {
+        previousRule: template(session, session.roundIndex - 1).attributes
+      } : {}),
+      ...(session.complete ? {
+        missesAfter: session.practice || !session.mistakes ? 0 : session.misses + 1,
+        transition: session.practice ? "return-from-practice" : !session.mistakes ?
+          session.circuitComplete ? "circuit-complete" : "advance" : session.misses ? "practice" : "retry"
+      } : {}),
+      mistakes: session.mistakes, cancellations: session.cancellations, firstIndependentErrors: session.firstErrors.independent,
+      firstAssistedErrors: session.firstErrors.assisted, ...counts
     };
   }
 
@@ -185,9 +202,9 @@
     if (session.circuitComplete) return nextCircuit(session, random);
     const { childId, group, circuit, creditedSlots, collection, collectionId, collectionIndex, pair } = session;
     const base = { childId, group, circuit, creditedSlots, collection, collectionId, collectionIndex, pair };
-    if (session.practice) return board(base, session.roundIndex, 0, false, null, random);
+    if (session.practice) return board(base, session.roundIndex, 0, false, null, random, "retry-after-practice");
     if (!session.mistakes) return board(base, session.roundIndex + 1, 0, false, null, random);
-    return board(base, session.roundIndex, session.misses + 1, session.misses >= 1, session.firstMismatch, random);
+    return board(base, session.roundIndex, session.misses + 1, session.misses >= 1, session.firstMismatch, random, session.misses >= 1 ? "practice" : "retry");
   }
 
   function playAgain(session, random = Math.random) {

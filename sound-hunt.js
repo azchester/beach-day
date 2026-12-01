@@ -24,12 +24,20 @@
       group.words.push(word);
       group.sounds.add(word.phoneme);
     }
+    if (activity === LETTER) {
+      // A recording withheld from release still defines an acoustically valid answer.
+      for (const word of Content.words) groups.get(word.letter)?.sounds.add(word.phoneme);
+    }
     return groups;
   }
 
-  function feasiblePlans(activity, level, words = Content.words, requested) {
+  function feasiblePlans(activity, level, words = Content.words, requested, letters = Content.letters) {
     if ((activity !== PICTURE && activity !== LETTER) || !Number.isInteger(level) || level < 1 || level > 6) return [];
     const groups = groupBank(activity, words);
+    if (activity === LETTER) {
+      const allowed = new Set(letters.map(letter => letter.id));
+      for (const id of groups.keys()) if (!allowed.has(id)) groups.delete(id);
+    }
     const pool = [...groups.values()];
     const offset = activity === PICTURE ? 1 : 0;
     const plans = [];
@@ -55,20 +63,29 @@
     return `${targets.map(target => target.id).sort().join("|")}/${choices.map(choice => choice.word.id).sort().join("|")}`;
   }
 
-  function deal(activity, level, plan, quota, random, contrast) {
+  function deal(activity, level, plan, quota, random, contrast, avoid) {
+    function choose(pool, size) {
+      if (!avoid?.size) return sample(pool, size, random);
+      const fresh = pool.filter(word => !avoid.has(word.id));
+      const selected = sample(fresh, Math.min(size, fresh.length), random);
+      return selected.concat(sample(pool.filter(word => avoid.has(word.id)), size - selected.length, random));
+    }
     const targets = [];
     const choices = [];
     for (const [index, group] of plan.groups.entries()) {
-      const selected = sample(group.words, quota[index] + (activity === PICTURE ? 1 : 0), random);
+      const selected = choose(group.words, quota[index] + (activity === PICTURE ? 1 : 0));
       const targetWord = activity === PICTURE ? selected.shift() : null;
       targets.push(targetWord || Content.letters.find(letter => letter.id === group.id));
       choices.push(...selected.map(word => ({ word, target: index, responses: 0 })));
     }
     if (level <= 3) {
-      const preferred = plan.distractors.find(word => word.id === contrast);
+      const mistaken = plan.distractors.find(word => word.id === contrast);
+      const alternatives = mistaken && avoid?.size ? plan.distractors.filter(word =>
+        !avoid.has(word.id) && (activity === PICTURE ? word.phoneme === mistaken.phoneme : word.letter === mistaken.letter)) : [];
+      const preferred = alternatives.length ? choose(alternatives, 1)[0] : mistaken;
       const distractors = preferred
-        ? [preferred, ...sample(plan.distractors.filter(word => word !== preferred), quota[1] - 1, random)]
-        : sample(plan.distractors, quota[1], random);
+        ? [preferred, ...choose(plan.distractors.filter(word => word !== preferred), quota[1] - 1)]
+        : choose(plan.distractors, quota[1]);
       choices.push(...distractors.map(word => ({ word, target: -1, responses: 0 })));
     }
     return { targets, choices: sample(choices, choices.length, random) };
@@ -98,15 +115,15 @@
     return { targets, choices };
   }
 
-  function createBoard(activity, level, { words = Content.words, previous, random = Math.random, requested, contrast } = {}) {
-    const plans = feasiblePlans(activity, level, words, requested);
+  function createBoard(activity, level, { words = Content.words, letters = Content.letters, previous, random = Math.random, requested, contrast, avoid } = {}) {
+    const plans = feasiblePlans(activity, level, words, requested, letters);
     if (!plans.length) return null;
     const attempts = sample(plans, plans.length, random);
     let board;
     for (const plan of attempts) {
       for (const quota of sample(plan.quotas, plan.quotas.length, random)) {
         for (let draw = 0; draw < 3; draw++) {
-          board = deal(activity, level, plan, quota, draw === 2 ? () => 0.999999 : random, contrast);
+          board = deal(activity, level, plan, quota, draw === 2 ? () => 0.999999 : random, contrast, avoid);
           board.signature = signature(board.targets, board.choices);
           if (board.signature !== previous) return ready(board, activity, level);
           const fresh = freshVariant(board, plan, activity, contrast);

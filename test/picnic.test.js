@@ -131,3 +131,33 @@ test("Two tablets derive one logical run identity, which differs by mode, child 
   assert.notEqual(first, await Picnic.runId(child, SERVE, 1));
   assert.notEqual(first, await Picnic.runId("different-child", SET, 1));
 });
+
+test("A new guest's first placement, support and initially completed places reach the caregiver brief", () => {
+  const { randomUUID } = require("node:crypto");
+  const { validatedAttempt, runId } = require("../server/pilot-evidence");
+  const { boardSummary } = require("../server/pilot-board-brief");
+  const childId = randomUUID();
+  const now = Date.now();
+  const board = Picnic.createBoard(SERVE, 3);
+  const cue = Picnic.hint(board, "cup");
+  finish(board);
+  const events = board.events.map(event => ({
+    id: randomUUID(), action: event.action, itemId: event.item, seatId: event.seatId,
+    slotId: event.zoneId?.replace(":", "-"), gesture: event.input, outcome: event.result || "shown",
+    response: event.response, assisted: event.assisted, corrected: event.corrected
+  }));
+  const attempt = {
+    id: randomUUID(), childId, runId: runId(childId, SERVE, 1), activity: SERVE, contentId: "round-3",
+    contentVersion: 2, outcome: "completed", startedAt: now - 100, endedAt: now, events,
+    evidence: { ...Picnic.boardEvidence(board), round: 3, runNumber: 1, boardType: "ordinary", visitId: randomUUID(), boardInVisit: 1 }
+  };
+  const { evidence } = validatedAttempt(attempt, now);
+  assert.deepEqual(evidence.seats.map(seat => seat.startsComplete), [true, true, false]);
+  assert.equal(cue.seatId, evidence.seats.find(seat => seat.arrival).id);
+  assert.equal(evidence.arrivalStartedBeforeHint, false);
+  assert.equal(evidence.firstAssisted, 1);
+  assert.deepEqual(evidence.independentItems.sort(), ["fork", "napkin", "plate"]);
+  assert.match(boardSummary(SERVE, evidence), /Finished 1 guest setting. Started the new guest’s setting after a hint/);
+  assert.match(boardSummary(SERVE, evidence), /matched 3 without a hint and 1 with a hint/);
+  assert.equal(validatedAttempt({ ...attempt, contentVersion: 1 }, now).evidence.seats, undefined);
+});

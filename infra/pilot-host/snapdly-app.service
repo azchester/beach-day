@@ -1,0 +1,29 @@
+[Unit]
+Description=Snapdly pilot app
+Wants=network-online.target
+After=network-online.target
+Wants=snapdly-removal-tunnel.service snapdly-mail.service
+After=snapdly-removal-tunnel.service snapdly-mail.service
+StartLimitIntervalSec=0
+
+[Service]
+User=snapdly
+Group=snapdly
+WorkingDirectory=/opt/snapdly/app
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/snapdly/pilot.env
+StateDirectory=snapdly
+StateDirectoryMode=0700
+ExecStartPre=/usr/bin/env node infra/pilot-host/check.js app
+ExecStart=/usr/bin/env node server/index.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -3,6 +3,7 @@
 const { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
+require("./check-sound-approvals").checkSoundApprovals();
 const root = resolve(__dirname, "..");
 const out = join(root, "mobile", "www");
 const backend = new URL(process.env.SNAPDLY_API_ORIGIN || "https://pilot.example.test");
@@ -14,7 +15,10 @@ if (!existsSync(join(root, "family.html"))) throw new Error("Missing tablet acco
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 for (const file of files) cpSync(join(root, file), join(out, file));
-cpSync(join(root, "assets"), join(out, "assets"), { recursive: true });
+cpSync(join(root, "assets"), join(out, "assets"), {
+  recursive: true,
+  filter: source => source !== join(root, "assets", "marketing")
+});
 for (const file of ["native-runtime.js", "native-play.js"]) cpSync(join(root, "mobile", file), join(out, file));
 
 const bundle = `<meta name="snapdly-backend" content="${backend.origin}">

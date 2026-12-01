@@ -1,5 +1,7 @@
 "use strict";
 
+const { enterTabletTheme } = require("./tablet-theme.cjs");
+
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
@@ -89,6 +91,7 @@ async function main() {
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
+    await enterTabletTheme(page);
     await page.getByRole("option", { name: /Paint by Number/ }).click();
     await page.getByRole("button", { name: "Sun", exact: true }).click();
     assert.equal(await page.locator("#paint-screen .kid-art").getAttribute("src"), "assets/kid.png");
@@ -124,6 +127,7 @@ async function main() {
     ({ page, tap } = await connect());
     page.setDefaultTimeout(15000);
     await page.getByRole("button", { name: "Play as " + child.nickname, exact: true }).click();
+    await enterTabletTheme(page);
     await page.getByRole("option", { name: /Paint by Number/ }).waitFor();
     let archive = [];
     for (let i = 0; i < 60 && !archive.length; i++) {

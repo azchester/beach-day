@@ -1,0 +1,5 @@
+https://{$SNAPDLY_PUBLIC_HOST} {
+	tls {$SNAPDLY_TLS_CERT} {$SNAPDLY_TLS_KEY}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:{$SNAPDLY_APP_PORT:8766}
+}

@@ -39,7 +39,17 @@ function settings(env = process.env) {
   if (enabled && avatarMode === "sample" && !synthetic) throw new Error("Sample avatars require a synthetic pilot.");
   let remoteLedger;
   let mailKey;
+  let emailPlusDelayMs;
   if (enabled) {
+    const method = env.SNAPDLY_CONSENT_METHOD || "signed-form";
+    if (!["signed-form", "email-plus"].includes(method)) throw new Error("Choose signed-form or email-plus for SNAPDLY_CONSENT_METHOD.");
+    if (method === "email-plus") {
+      const hours = Number(env.SNAPDLY_EMAIL_PLUS_DELAY_HOURS);
+      if (!Number.isFinite(hours) || hours <= 0 || hours >= 30 * 24) {
+        throw new Error("Set SNAPDLY_EMAIL_PLUS_DELAY_HOURS to the approved positive delay within the 30-day submission lifetime.");
+      }
+      emailPlusDelayMs = Math.ceil(hours * 3_600_000);
+    }
     if (!synthetic || env.SNAPDLY_ACCOUNT_MAIL_KEY) mailKey = accountMailKey(env.SNAPDLY_ACCOUNT_MAIL_KEY);
     if (env.SNAPDLY_ACCOUNT_MAIL_KEY && env.SNAPDLY_BACKUP_KEY &&
       env.SNAPDLY_ACCOUNT_MAIL_KEY.toLowerCase() === env.SNAPDLY_BACKUP_KEY.toLowerCase()) {
@@ -90,9 +100,10 @@ function settings(env = process.env) {
     port,
     origin: origin.origin,
     database,
+    familyPicnic: enabled && env.SNAPDLY_FAMILY_PICNIC === "1",
     pilot: enabled ? {
       synthetic,
-      ledgerPath, remoteLedger, mailKey, inferenceOrigin, inferenceToken
+      ledgerPath, remoteLedger, mailKey, inferenceOrigin, inferenceToken, emailPlusDelayMs
     } : null,
     avatar: {
       mode: avatarMode, apiKey: avatarMode === "openai" ? env.OPENAI_API_KEY : undefined,

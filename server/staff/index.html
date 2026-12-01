@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Staff dashboard · Snapdly</title><link rel="stylesheet" href="/staff.css"><script src="/staff.js" defer></script>
+</head>
+<body>
+<header><div><span class="brand">Snapdly</span><span>Staff dashboard</span></div><div><span id="actor"></span><button id="logout" hidden>Sign out</button></div></header>
+<main>
+  <section id="signin">
+    <h1>Staff sign-in</h1>
+    <form id="session"><label>One-time code from your staff terminal<input name="code" type="password" required autocomplete="off" spellcheck="false"></label><button>Sign in</button></form>
+  </section>
+  <div id="workspace" hidden>
+    <nav aria-label="Staff tools" id="tabs"></nav>
+    <section id="support" hidden><h1>Household support</h1>
+      <form id="lookup"><label>Caregiver email<input name="email" type="email" required></label><label>Support case UUID<input name="case" required spellcheck="false"></label><button>Find household</button></form>
+      <div id="household"></div>
+    </section>
+    <section id="invites" hidden><h1>Caregiver invitations</h1>
+      <form id="invite"><label>Caregiver email<input name="email" type="email" required></label><label>Invitation case UUID<input name="case" required spellcheck="false"></label><button>Issue invitation</button></form>
+      <div id="issued" hidden><label>Single-use invitation link<input id="link" readonly></label><button id="copy">Copy link</button></div>
+    </section>
+    <section id="consent" hidden><h1>Consent review</h1><button id="refresh-consent" class="quiet">Refresh queue</button>
+      <div id="consents"></div>
+    </section>
+    <section id="privacy" hidden><h1>Privacy requests</h1><button id="refresh-privacy" class="quiet">Refresh queue</button>
+      <div id="requests"></div>
+    </section>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+</body></html>
