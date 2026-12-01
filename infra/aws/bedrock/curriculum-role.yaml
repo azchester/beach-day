@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Workstation role for text-only curriculum authoring in a named us-east-1 Bedrock project.
+
+Parameters:
+  ProjectId:
+    Type: String
+    Description: ID returned by bedrock create-project in us-east-1.
+    AllowedPattern: 'proj_[A-Za-z0-9_-]+'
+    MaxLength: 64
+  TrustedRoleArn:
+    Type: String
+    Description: Exact IAM role ARN used by the curriculum author to assume this role.
+    AllowedPattern: 'arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+'
+
+Resources:
+  CurriculumRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedRoleArn
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CurriculumBedrockAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadProjectRetention
+                Effect: Allow
+                Action: bedrock:GetProject
+                Resource: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:project/${ProjectId}'
+              - Sid: ReadRegionalInvocationLogging
+                Effect: Allow
+                Action: bedrock:GetModelInvocationLoggingConfiguration
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: us-east-1
+              - Sid: InvokeCurriculumModelInProject
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: 'arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0'
+                Condition:
+                  ArnEquals:
+                    bedrock:ProjectArn: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:project/${ProjectId}'
+              - Sid: UseCurriculumProjectForModel
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:project/${ProjectId}'
+                Condition:
+                  ArnEquals:
+                    bedrock:ModelArn: 'arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0'
+
+Outputs:
+  RoleArn:
+    Description: Role ARN for the curriculum workstation's AWS profile.
+    Value: !GetAtt CurriculumRole.Arn

@@ -251,16 +251,12 @@ test("avatar previews, originals, and saved versions follow the caregiver approv
   assert.equal(playerSettings((await player.request("/games")).result).avatar, undefined);
 });
 
-test("live rendering requires explicit Zero Data Retention setup and sends one transient edit", async () => {
-  assert.throws(() => settings({ SNAPDLY_AVATARS: "openai", OPENAI_API_KEY: "fixture" }), /Zero Data Retention/);
-  const image = await sharp({ create: { width: 16, height: 16, channels: 4, background: "#33669980" } }).png().toBuffer();
-  const render = avatarRenderer({ mode: "openai", apiKey: "fixture" }, async (url, options) => {
-    assert.equal(url, "https://api.openai.com/v1/images/edits");
-    assert.equal(options.body.get("model"), "gpt-image-2.5-flare-2026-09-08");
-    assert.equal(options.body.get("background"), "transparent");
-    assert.equal(options.body.get("output_format"), "png");
-    assert.deepEqual(options.body.getAll("image[]").map(file => file.name), ["photo.jpg", "style.png"]);
-    return Response.json({ data: [{ b64_json: image.toString("base64") }] });
-  });
-  assert.deepEqual(await render(image, new AbortController().signal), image);
+test("avatar processing rejects external providers and remote inference origins", () => {
+  for (const mode of ["openai", "bedrock"]) {
+    assert.throws(() => settings({ SNAPDLY_AVATARS: mode }), /off, sample, or local/);
+    assert.equal(avatarRenderer({ mode }), null);
+  }
+  assert.throws(() => settings({
+    SNAPDLY_AVATARS: "local", SNAPDLY_INFERENCE_ORIGIN: "https://illustrator.example.test"
+  }), /numeric loopback/);
 });

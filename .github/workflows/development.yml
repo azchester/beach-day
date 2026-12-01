@@ -23,6 +23,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Check Bedrock curriculum authoring offline
+        run: python3 -m unittest discover -s test -p test_bedrock_author.py
+      - name: Verify the local image worker cannot open sockets
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror infra/aws/inference/offline-image-worker.c -o "$RUNNER_TEMP/offline-image-worker"
+          infra/aws/inference/verify-runtime.sh image-worker "$RUNNER_TEMP/offline-image-worker"
       - run: npx playwright install --with-deps chromium
       - name: Test the tablet and caregiver portal together
         env:

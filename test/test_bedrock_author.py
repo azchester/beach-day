@@ -1,0 +1,157 @@
+import io
+import os
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import bedrock_author as author
+
+
+PROJECT_ID = "proj_abcdefghijklmnopqrst"
+PROMPT = "Design an activity for the synthetic blue classroom."
+DRAFT = "Count three shells on the beach."
+
+
+class BedrockAuthorTests(unittest.TestCase):
+    def setUp(self):
+        self.control = Mock(spec=["get_project", "get_model_invocation_logging_configuration"])
+        self.runtime = Mock(spec=["converse"])
+        self.project = {"id": PROJECT_ID, "status": "active", "dataRetention": {"mode": "none"}}
+        self.control.get_project.return_value = self.project
+        self.control.get_model_invocation_logging_configuration.return_value = {
+            "ResponseMetadata": {"HTTPStatusCode": 200},
+        }
+        self.runtime.converse.return_value = {
+            "stopReason": "end_turn",
+            "output": {"message": {"role": "assistant", "content": [{"text": DRAFT}]}},
+        }
+
+    def draft(self):
+        return author.draft_curriculum(self.control, self.runtime, PROJECT_ID, PROMPT)
+
+    def run_cli(self, command):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        stdin = io.TextIOWrapper(io.BytesIO(PROMPT.encode("utf-8")))
+        with (
+            stdin,
+            patch.dict(os.environ, {"SNAPDLY_BEDROCK_PROJECT_ID": PROJECT_ID}),
+            patch.object(author, "aws_clients", return_value=(self.control, self.runtime)),
+            patch.object(author.sys, "stdin", stdin),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = author.main([command])
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_draft_uses_verified_project_and_text_only(self):
+        calls = Mock()
+        calls.attach_mock(self.control, "control")
+        calls.attach_mock(self.runtime, "runtime")
+
+        self.assertEqual(self.draft(), DRAFT)
+        self.assertCountEqual(
+            [call[0] for call in calls.mock_calls[:-1]],
+            ["control.get_project", "control.get_model_invocation_logging_configuration"],
+        )
+        self.assertEqual(calls.mock_calls[-1][0], "runtime.converse")
+        self.control.get_project.assert_called_once_with(projectIdentifier=PROJECT_ID)
+        self.control.get_model_invocation_logging_configuration.assert_called_once_with()
+        request = self.runtime.converse.call_args.kwargs
+        self.assertEqual(request["projectIdentifier"], PROJECT_ID)
+        self.assertEqual(request["modelId"], "amazon.nova-micro-v1:0")
+        self.assertEqual(request["messages"], [{"role": "user", "content": [{"text": PROMPT}]}])
+        self.assertEqual(request["inferenceConfig"]["maxTokens"], 2048)
+
+    def test_check_only_verifies_configuration(self):
+        status, output, diagnostics = self.run_cli("check")
+        self.assertEqual(status, 0)
+        self.assertTrue(output.strip())
+        self.assertEqual(diagnostics, "")
+        self.assertNotIn(PROMPT, output)
+        self.control.get_project.assert_called_once_with(projectIdentifier=PROJECT_ID)
+        self.control.get_model_invocation_logging_configuration.assert_called_once_with()
+        self.runtime.converse.assert_not_called()
+
+    def test_cli_writes_only_the_finished_draft_to_stdout(self):
+        status, output, diagnostics = self.run_cli("curriculum")
+        self.assertEqual(status, 0)
+        self.assertEqual(output.strip(), DRAFT)
+        self.assertEqual(diagnostics, "")
+
+    def test_project_must_be_active_explicitly_zero_retention_and_match_request(self):
+        for project in (
+            {**self.project, "dataRetention": {"mode": "inherit"}},
+            {**self.project, "dataRetention": {"mode": "aws_review"}},
+            {**self.project, "id": "proj_someotherproject"},
+            {**self.project, "status": "archived"},
+            {**self.project, "dataRetention": {}},
+            {},
+        ):
+            with self.subTest(project=project):
+                self.control.get_project.return_value = project
+                with self.assertRaises(author.AuthoringError):
+                    self.draft()
+                self.runtime.converse.assert_not_called()
+
+    def test_rechecks_logging_before_each_draft(self):
+        self.assertEqual(self.draft(), DRAFT)
+        self.control.get_model_invocation_logging_configuration.return_value = {
+            "ResponseMetadata": {"HTTPStatusCode": 200},
+            "loggingConfig": {"textDataDeliveryEnabled": True, "s3Config": {"bucketName": "test-logs"}},
+        }
+        with self.assertRaises(author.AuthoringError):
+            self.draft()
+        self.runtime.converse.assert_called_once()
+
+    def test_refuses_malformed_logging_configuration(self):
+        for response in (
+            {},
+            {"ResponseMetadata": {"HTTPStatusCode": 500}},
+            {"ResponseMetadata": {"HTTPStatusCode": 200}, "loggingConfig": False},
+        ):
+            with self.subTest(response=response):
+                self.control.get_model_invocation_logging_configuration.return_value = response
+                with self.assertRaises(author.AuthoringError):
+                    self.draft()
+                self.runtime.converse.assert_not_called()
+
+    def test_cli_preflight_failure_blocks_inference_and_redacts_sdk_details(self):
+        for operation in (self.control.get_project, self.control.get_model_invocation_logging_configuration):
+            with self.subTest(operation=operation):
+                operation.side_effect = PermissionError(PROMPT)
+                status, output, diagnostics = self.run_cli("curriculum")
+                self.assertNotEqual(status, 0)
+                self.assertEqual(output, "")
+                self.assertTrue(diagnostics.strip())
+                self.assertNotIn(PROMPT, diagnostics)
+                self.runtime.converse.assert_not_called()
+                operation.side_effect = None
+
+    def test_cli_redacts_inference_error_and_suppresses_partial_draft(self):
+        self.runtime.converse.side_effect = RuntimeError(f"{PROMPT}: {DRAFT}")
+        status, output, diagnostics = self.run_cli("curriculum")
+        self.assertNotEqual(status, 0)
+        self.assertEqual(output, "")
+        self.assertTrue(diagnostics.strip())
+        self.assertNotIn(PROMPT, diagnostics)
+        self.assertNotIn(DRAFT, diagnostics)
+
+        self.runtime.converse.side_effect = None
+        self.runtime.converse.return_value["stopReason"] = "max_tokens"
+        status, output, diagnostics = self.run_cli("curriculum")
+        self.assertNotEqual(status, 0)
+        self.assertEqual(output, "")
+        self.assertNotIn(DRAFT, diagnostics)
+
+    def test_stdin_rejects_blank_invalid_utf8_and_oversized_prompts(self):
+        for contents in (b"  \n", b"bad-utf8-\xff", b"x" * (1024 * 1024)):
+            with self.subTest(size=len(contents)):
+                with self.assertRaises(author.AuthoringError):
+                    author.read_prompt(io.BytesIO(contents))
+
+
+if __name__ == "__main__":
+    unittest.main()

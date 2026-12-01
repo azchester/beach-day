@@ -1,0 +1,130 @@
+"""Operator CLI for drafting general curriculum with Amazon Bedrock."""
+
+import argparse
+import logging
+import os
+import re
+import sys
+
+
+REGION = "us-east-1"
+MODEL_ID = "amazon.nova-micro-v1:0"
+MAX_PROMPT_BYTES = 64 * 1024
+
+
+class AuthoringError(Exception):
+    """A diagnostic that can be printed without revealing the request."""
+
+
+class AuthoringParser(argparse.ArgumentParser):
+    def error(self, message):
+        # An unexpected argument could contain a prompt pasted on the command line.
+        self.print_usage(sys.stderr)
+        self.exit(2, "Choose check or curriculum. Supply curriculum text on standard input.\n")
+
+
+def named_project(project_id):
+    if not re.fullmatch(r"proj_[A-Za-z0-9_-]{1,59}", project_id or ""):
+        raise AuthoringError("Set SNAPDLY_BEDROCK_PROJECT_ID to a named Bedrock project ID.")
+    return project_id
+
+
+def verify_configuration(control, project_id):
+    named_project(project_id)
+    try:
+        project = control.get_project(projectIdentifier=project_id)
+    except Exception:
+        raise AuthoringError("Could not read the Bedrock project. Check AWS credentials and GetProject access.") from None
+    if project.get("id") != project_id or project.get("status") != "active":
+        raise AuthoringError("The selected Bedrock project must be active in us-east-1.")
+    if (project.get("dataRetention") or {}).get("mode") != "none":
+        raise AuthoringError("The Bedrock project must explicitly set dataRetention.mode to none.")
+    try:
+        logging_state = control.get_model_invocation_logging_configuration()
+    except Exception:
+        raise AuthoringError("Could not verify regional invocation logging. Check GetModelInvocationLoggingConfiguration access.") from None
+    if logging_state.get("ResponseMetadata", {}).get("HTTPStatusCode") != 200:
+        raise AuthoringError("Bedrock did not confirm the regional invocation logging configuration.")
+    if logging_state.get("loggingConfig") is not None:
+        raise AuthoringError("Curriculum authoring requires regional model invocation logging to be disabled.")
+
+
+def read_prompt(stream):
+    data = stream.read(MAX_PROMPT_BYTES + 1)
+    if len(data) > MAX_PROMPT_BYTES:
+        raise AuthoringError("The prompt exceeds the 64 KiB limit.")
+    try:
+        prompt = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise AuthoringError("Supply UTF-8 curriculum text on standard input.") from None
+    if not prompt.strip() or "\x00" in prompt:
+        raise AuthoringError("Supply a non-empty text prompt on standard input.")
+    return prompt
+
+
+def draft_curriculum(control, runtime, project_id, prompt):
+    verify_configuration(control, project_id)
+    try:
+        response = runtime.converse(
+            modelId=MODEL_ID,
+            projectIdentifier=project_id,
+            system=[{"text": "Help the Snapdly curriculum author draft material for educator review."}],
+            messages=[{"role": "user", "content": [{"text": prompt}]}],
+            inferenceConfig={"maxTokens": 2048},
+        )
+    except Exception:
+        raise AuthoringError("Bedrock Converse failed. Check model access, project permissions and service availability.") from None
+    if response.get("stopReason") == "max_tokens":
+        raise AuthoringError("The draft reached its output limit. Request a shorter draft.")
+    if response.get("stopReason") != "end_turn":
+        raise AuthoringError("Bedrock did not return a completed draft.")
+    blocks = response.get("output", {}).get("message", {}).get("content", [])
+    draft = "\n".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
+    if not draft.strip():
+        raise AuthoringError("Bedrock returned no draft text.")
+    return draft
+
+
+def aws_clients():
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError:
+        raise AuthoringError("Install scripts/requirements-bedrock.txt to use the Bedrock CLI.") from None
+
+    session = boto3.Session(region_name=REGION)
+    config = Config(signature_version="v4", ignore_configured_endpoint_urls=True,
+                    connect_timeout=5, read_timeout=120, retries={"total_max_attempts": 1})
+    return session.client("bedrock", config=config), session.client("bedrock-runtime", config=config)
+
+
+def main(argv=None):
+    parser = AuthoringParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="Verify Bedrock retention and logging without submitting a prompt.")
+    commands.add_parser("curriculum", help="Read one general curriculum prompt from stdin and print the draft.")
+    args = parser.parse_args(argv)
+    # SDK debug logs can include serialized requests and responses.
+    previous_logging_level = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        project_id = named_project(os.environ.get("SNAPDLY_BEDROCK_PROJECT_ID"))
+        control, runtime = aws_clients()
+        if args.command == "check":
+            verify_configuration(control, project_id)
+            print("Bedrock project is active with retention set to none and regional invocation logging disabled.")
+        else:
+            prompt = read_prompt(sys.stdin.buffer)
+            print(draft_curriculum(control, runtime, project_id, prompt))
+        return 0
+    except AuthoringError as error:
+        print(error, file=sys.stderr)
+    except Exception:
+        print("Curriculum authoring failed. Check local input, AWS credentials and SDK configuration.", file=sys.stderr)
+    finally:
+        logging.disable(previous_logging_level)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

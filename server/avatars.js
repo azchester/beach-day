@@ -10,13 +10,6 @@ const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const PHOTO_FORMATS = new Set(["jpeg", "png", "webp"]);
 const DRAFT_LIFETIME = 20 * 60 * 1000;
-const IMAGE_MODEL = "gpt-image-2.5-flare-2026-09-08";
-const avatarPrompt = [
-  "Create an age-appropriate, full-body cartoon character for a preschool beach game from the child in the first image.",
-  "Keep the child's recognizable facial features, hair, and skin tone. Use the second image only as a reference for illustration style, proportions, and framing.",
-  "Draw the child standing, front-facing, smiling gently, with comfortable beach clothes and sneakers. Use hand-painted shapes, strong ink outlines, and the same scale and margin as the reference sprite.",
-  "Show one child, with head and shoes in frame. Transparent background. No scenery, logos, text, other people, or photographic textures."
-].join(" ");
 
 class AvatarError extends Error {
   constructor(status, message) {
@@ -47,7 +40,7 @@ async function normalizeAvatar(bytes) {
   return input.resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true }).png().toBuffer();
 }
 
-function avatarRenderer({ mode, apiKey, localOrigin, localToken }, fetchImage = fetch) {
+function avatarRenderer({ mode, localOrigin, localToken }, fetchImage = fetch) {
   if (mode === "sample") {
     const samples = ["kid-look.png", "kid-cele-1.png", "kid-think.png", "kid-cele-3.png"];
     let index = 0;
@@ -78,35 +71,7 @@ function avatarRenderer({ mode, apiKey, localOrigin, localToken }, fetchImage = 
       }
     };
   }
-  if (mode !== "openai") return null;
-
-  return async function render(photo, signal) {
-    const form = new FormData();
-    form.append("image[]", new Blob([photo], { type: "image/jpeg" }), "photo.jpg");
-    form.append("image[]", new Blob([await readFile(join(assets, "kid.png"))], { type: "image/png" }), "style.png");
-    form.set("model", IMAGE_MODEL);
-    form.set("prompt", avatarPrompt);
-    form.set("background", "transparent");
-    form.set("output_format", "png");
-    form.set("size", "1024x1024");
-    form.set("quality", "medium");
-    const response = await fetchImage("https://api.openai.com/v1/images/edits", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-      signal
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`Image edits returned ${response.status}.`);
-    }
-    const result = await response.json();
-    const encoded = result.data?.[0]?.b64_json;
-    if (typeof encoded !== "string" || !encoded || encoded.length > 16 * 1024 * 1024) {
-      throw new Error("The illustrator response contains no usable image.");
-    }
-    return Buffer.from(encoded, "base64");
-  };
+  return null;
 }
 
 function createAvatarDrafts({ render, now = Date.now, draftLifetime = DRAFT_LIFETIME, canUse }) {

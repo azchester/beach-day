@@ -4,6 +4,8 @@ A preschool tablet game collection with a caregiver portal. The [project checkli
 
 For the family pilot on Render, use the [pilot hosting guide](infra/render/README.md) and its Blueprint at `infra/render/render.yaml`. The root `render.yaml` describes the earlier household beta.
 
+Curriculum authors can draft general lesson text with a dedicated zero-data-retention Bedrock project. [Workstation and AWS setup](infra/aws/bedrock/README.md)
+
 Start with the [pilot build and verification guide](docs/pilot-build.md) to run the installed-app projects or review the synthetic household demo. The [implementation plan](docs/implementation-plan.md) and [approved handoff](docs/pilot-handoff.md) link the requirements. The setup below remains available for the original browser prototype.
 
 ## Household playtest
@@ -44,7 +46,7 @@ From the password-protected caregiver profile, choose **Create avatar** for a ch
 
 The server strips photo metadata and holds draft photos and previews in memory. It clears the draft on approval, discard, deletion, or after 20 minutes. Restarting the server clears unfinished drafts. Only approved illustrations are stored in SQLite. Avatar URLs require a caregiver session or the corresponding active child profile.
 
-The installed pilot requires snapdly-controlled image processing. Use the default character for the first engineering demo and synthetic images for parallel avatar testing. The browser prototype also has an external-provider mode for development with synthetic images. To run that mode, set `SNAPDLY_AVATARS=openai` and supply `OPENAI_API_KEY` from a project with Zero Data Retention enabled for the Images API. Set `SNAPDLY_AVATAR_ZDR_CONFIRMED=1` after verifying the project setting. snapdly uses the Images Edits endpoint with GPT Image 2.5 Flare. Review the provider's image retention exceptions and the playtest privacy requirements before accepting real child photos. [Under-18 API guidance](https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance), [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data#image-and-file-inputs)
+For generated avatars, set `SNAPDLY_AVATARS=local` and configure the authenticated loopback inference gateway on Snapdly infrastructure. Test the illustrator with synthetic images before enabling it for families. Existing installations using `SNAPDLY_AVATARS=openai` must switch to `off` or configure `local` before restarting. [Local image processing](docs/pilot-operations.md#use-local-models-on-the-approved-inference-host)
 
 ## Play
 
