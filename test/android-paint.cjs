@@ -87,10 +87,10 @@ async function main() {
     page.on("pageerror", error => problems.push(error.message));
     await page.getByLabel("Email address", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
-    await tap(page.getByRole("button", { name: "Sign in", exact: true }));
-    await tap(page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }));
-    await tap(page.getByRole("option", { name: /Paint by Number/ }));
-    await tap(page.getByRole("button", { name: "Sun", exact: true }));
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
+    await page.getByRole("option", { name: /Paint by Number/ }).click();
+    await page.getByRole("button", { name: "Sun", exact: true }).click();
     assert.equal(await page.locator("#paint-screen .kid-art").getAttribute("src"), "assets/kid.png");
     assert.ok(await page.evaluate(() => innerWidth > innerHeight), "The installed app must be landscape.");
 
@@ -123,7 +123,7 @@ async function main() {
     android("shell", "am", "start", "-n", pkg + "/.MainActivity");
     ({ page, tap } = await connect());
     page.setDefaultTimeout(15000);
-    await tap(page.getByRole("button", { name: "Play as " + child.nickname, exact: true }));
+    await page.getByRole("button", { name: "Play as " + child.nickname, exact: true }).click();
     await page.getByRole("option", { name: /Paint by Number/ }).waitFor();
     let archive = [];
     for (let i = 0; i < 60 && !archive.length; i++) {
