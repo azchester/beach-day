@@ -88,7 +88,6 @@
   var playAgainLabel = document.getElementById("play-again-label");
   var moreGamesBtn = document.getElementById("more-games");
   var exhibits = document.getElementById("exhibits");
-  var menuCrab = document.getElementById("menu-crab");
   var difficultyTitle = document.getElementById("difficulty-title");
   var difficultyButtons = difficultyPicker.querySelectorAll("[data-difficulty]");
   var difficultyClose = difficultyPicker.querySelector(".picker-close");
@@ -493,7 +492,7 @@
     closePuzzlePeek();
     hideCheer();
     show(menuScreen);
-    setMenuPick(menuPick || "tidy", false);
+    setMenuPick(menuPick || "tidy");
   }
 
   function showActivity(game, screen) {
@@ -508,29 +507,13 @@
     hideCheer();
   }
 
-  function placeMenuCrab(game) {
-    if (!menuCrab || !menuScreen) return;
-    var card = exhibits.querySelector('[data-game="' + game + '"]');
-    var dx = BeachMenu.crabOffsetPx(
-      menuScreen.getBoundingClientRect(),
-      card ? card.getBoundingClientRect() : null
-    );
-    menuCrab.style.setProperty("--crab-x", dx + "px");
-  }
-
-  function setMenuPick(game, scuttle) {
+  function setMenuPick(game) {
     menuPick = game;
     [].forEach.call(exhibits.querySelectorAll(".exhibit"), function (btn) {
       var on = btn.dataset.game === game;
       btn.classList.toggle("is-on", on);
       btn.setAttribute("aria-selected", on ? "true" : "false");
     });
-    placeMenuCrab(game);
-    if (scuttle && !reduceMotion) {
-      menuCrab.classList.remove("scuttle");
-      void menuCrab.offsetWidth;
-      menuCrab.classList.add("scuttle");
-    }
   }
 
   function savedDifficulty(game) {
@@ -648,18 +631,18 @@
 
   exhibits.addEventListener("pointerenter", function (event) {
     var btn = event.target.closest ? event.target.closest(".exhibit") : null;
-    if (btn) setMenuPick(btn.dataset.game, true);
+    if (btn) setMenuPick(btn.dataset.game);
   }, true);
 
   exhibits.addEventListener("focusin", function (event) {
     var btn = event.target.closest ? event.target.closest(".exhibit") : null;
-    if (btn) setMenuPick(btn.dataset.game, true);
+    if (btn) setMenuPick(btn.dataset.game);
   });
 
   exhibits.addEventListener("click", function (event) {
     var btn = event.target.closest ? event.target.closest(".exhibit") : null;
     if (!btn) return;
-    setMenuPick(btn.dataset.game, true);
+    setMenuPick(btn.dataset.game);
     btn.classList.remove("hop");
     void btn.offsetWidth;
     btn.classList.add("hop");
@@ -680,7 +663,7 @@
       if (at < 0) at = 0;
       if (event.key === "ArrowRight") at = (at + 1) % games.length;
       else at = (at + games.length - 1) % games.length;
-      setMenuPick(games[at], true);
+      setMenuPick(games[at]);
       exhibits.querySelector('[data-game="' + menuPick + '"]').focus();
     }
     if (event.key === "Enter" && menuPick) {
@@ -1808,7 +1791,6 @@
   new ResizeObserver(resizePuzzle).observe(puzzleField);
 
   window.addEventListener("resize", function () {
-    if (menuScreen && !menuScreen.hidden) placeMenuCrab(menuPick);
     if (crayonScreen && !crayonScreen.hidden) sizeCrayonCanvas();
   });
 
@@ -1819,5 +1801,5 @@
       if (event.persisted) window.location.reload();
     });
   }
-  setMenuPick("tidy", false);
+  setMenuPick("tidy");
 })();

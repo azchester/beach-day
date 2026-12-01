@@ -751,28 +751,6 @@ body {
   75% { transform: translateY(-3px); }
 }
 
-.menu-crab {
-  position: absolute;
-  bottom: 1.4rem;
-  left: 50%;
-  width: 92px;
-  z-index: 2;
-  transition: transform 0.35s cubic-bezier(0.2, 1.4, 0.32, 1);
-  transform: translateX(calc(-50% + var(--crab-x, 0px)));
-}
-
-.menu-crab img {
-  width: 100%;
-  height: auto;
-  filter: drop-shadow(3px 4px 0 var(--shadow));
-}
-
-.menu-crab.scuttle img {
-  animation: scuttle 0.35s ease;
-}
-
-
-
 .sun {
   position: absolute;
   top: 8%;
@@ -1941,12 +1919,6 @@ body {
     font-size: clamp(0.72rem, 1.45vw, 1rem);
   }
 
-  .menu-crab {
-    display: block;
-    bottom: clamp(0.25rem, 1.6dvh, 1.4rem);
-    width: clamp(2rem, 8.5dvh, 5.75rem);
-  }
-
   .play-screen {
     grid-template-rows: auto minmax(0, 1fr) 12px minmax(8rem, 34%);
   }
@@ -2128,20 +2100,9 @@ body {
   }
 }
 
-@keyframes scuttle {
-  0% { transform: translateX(0); }
-  30% { transform: translateX(-6px) rotate(-8deg); }
-  70% { transform: translateX(6px) rotate(8deg); }
-  100% { transform: translateX(0); }
-}
-
 @media (max-width: 980px) {
   .exhibits {
     flex-wrap: wrap;
-  }
-
-  .menu-crab {
-    display: none;
   }
 }
 
@@ -2277,8 +2238,6 @@ body {
   .tile.wiggle,
   .tile.splash,
   .exhibit.hop,
-  .menu-crab,
-  .menu-crab.scuttle img,
   .cheer-kid,
   .cheer-kid.is-cheering,
   .path-kid.is-cheering {
