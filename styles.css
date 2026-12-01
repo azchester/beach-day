@@ -312,6 +312,20 @@ body {
   outline-offset: 3px;
 }
 
+.games-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+}
+
+.games-home::before {
+  content: "";
+  width: 1.35rem;
+  height: 1.35rem;
+  background: url("assets/icon-beach-hut.png") center / contain no-repeat;
+}
+
 .menu-profiles {
   position: absolute;
   top: 0.5rem;

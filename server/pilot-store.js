@@ -412,14 +412,16 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
       const attempts = all.filter(row => row.activity === activity);
       const preference = selected[activity];
       const state = gameProgress(childId, activity, attempts, preference && JSON.parse(preference.value));
-      if (preference?.field === "round") {
+      if (preference?.field === "round" || (activity === "path" && preference?.field === "readiness")) {
         const { changedAt, deviceId: preferredDevice, sequence } = preference;
-        state.roundPreference = { changedAt, deviceId: preferredDevice, sequence };
+        state[preference.field + "Preference"] = { changedAt, deviceId: preferredDevice, sequence };
       }
       if (deviceId && ["paint", "puzzle"].includes(activity)) {
         // Recover completion credit when an accepted sync response was lost.
         state.acceptedAttemptIds = attempts.filter(row => row.deviceId === deviceId &&
           row.outcome === "completed" && row.acceptedAt >= unexpired).map(row => row.id);
+      }
+      if (deviceId && ["paint", "puzzle", "tidy"].includes(activity)) {
         state.evidenceRevision = attempts.reduce((revision, row) => Math.max(revision, row.acceptanceOrder), 0);
       }
       return [activity, state];
@@ -529,11 +531,11 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
 
       for (const { childId, activity } of affected.values()) {
         const all = reads(childId, activity);
-        for (const { key, attempt } of activityCompletions(all, activity)) {
+        for (const { key, attempt, creditedRuns } of activityCompletions(all, activity)) {
           if (sql("SELECT 1 FROM pilot_reports WHERE child_id = ? AND kind = 'activity' AND activity = ? AND logical_key = ?")
             .get(childId, activity, key)) continue;
-          const sameRun = all.filter(row => row.runId === attempt.runId && row.endedAt <= attempt.endedAt);
-          const included = activity === "tidy" ? all.filter(row => row.evidence.group === attempt.evidence.group && row.endedAt <= attempt.endedAt) : sameRun;
+          const included = all.filter(row => row.outcome === "completed" && row.endedAt <= attempt.endedAt &&
+            (creditedRuns ? creditedRuns.has(row.runId) : row.runId === attempt.runId));
           const from = included[0]?.playDate || attempt.playDate;
           publish(session.household_id, childId, "activity", activity, key, from, attempt.playDate, included, origin);
         }

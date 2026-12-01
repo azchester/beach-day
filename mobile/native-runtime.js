@@ -30,8 +30,13 @@
       responseType: binary ? "arraybuffer" : "json"
     });
     const result = await request;
-    if (session && (result.headers?.["set-cookie"] || (url.pathname === "/api/player/state" && [401, 403].includes(result.status)))) {
-      await session.persistSession({ clear: url.pathname === "/api/logout" || [401, 403].includes(result.status) });
+    if (session) {
+      const rejected = [401, 403].includes(result.status);
+      const signedOut = url.pathname === "/api/session" && result.status === 200 &&
+        (typeof result.data === "string" ? JSON.parse(result.data) : result.data)?.signedIn === false;
+      if (signedOut || result.headers?.["set-cookie"] || (url.pathname === "/api/player/state" && rejected)) {
+        await session.persistSession({ clear: signedOut || url.pathname === "/api/logout" || rejected });
+      }
     }
     const content = binary && result.status === 200
       ? Uint8Array.from(atob(result.data), value => value.charCodeAt(0))

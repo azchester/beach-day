@@ -89,7 +89,10 @@ function tidyRuns(attempts) {
     if (round === 1 || rounds.has(round - 1)) rounds.add(round);
     if (rounds.size !== 4 || slots.has(circuit)) continue;
     slots.set(circuit, attempt);
-    if (slots.size === 3) completions.push({ key: `group-${group}`, attempt: slots.get(3) });
+    if (slots.size === 3) {
+      const creditedRuns = new Set([...slots.values()].map(slot => slot.runId));
+      completions.push({ key: `group-${group}`, attempt, creditedRuns });
+    }
   }
   return { groups, completions };
 }

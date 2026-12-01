@@ -157,30 +157,32 @@ async function clearSound(tablet, hunt, mode, lastLevel) {
   }
 }
 
+function puzzlePiece(page, id) {
+  return page.locator(`#puzzle-field .jig[data-id="${id}"]`);
+}
+
+async function dragPuzzlePiece(page, id, x, y, { releaseX = x, releaseY = y, finish = "pointerup" } = {}) {
+  const target = puzzlePiece(page, id);
+  const box = await target.boundingBox();
+  assert.ok(box, "piece " + id + " is visible");
+  if (Math.hypot(x - box.x, y - box.y) < 6) return;
+  const center = (left, top) => ({ clientX: left + box.width / 2, clientY: top + box.height / 2 });
+  const pointer = { pointerId: id + 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true };
+  await target.dispatchEvent("pointerdown", { ...pointer, ...center(box.x, box.y), buttons: 1 });
+  await target.dispatchEvent("pointermove", { ...pointer, ...center(x, y), buttons: 1 });
+  await target.dispatchEvent(finish, { ...pointer, ...center(releaseX, releaseY), buttons: 0 });
+}
+
 async function assemblePuzzle(page, side) {
   const pieces = page.locator("#puzzle-field .jig");
   assert.equal(await pieces.count(), side * side);
   const pictureWidth = Number(await pieces.first().locator("image").getAttribute("width"));
   const cell = pictureWidth / side;
   const field = await page.locator("#puzzle-field").boundingBox();
-  const piece = id => page.locator(`#puzzle-field .jig[data-id="${id}"]`);
-  const drag = async (id, x, y) => {
-    const target = piece(id);
-    const box = await target.boundingBox();
-    assert.ok(box, "piece " + id + " is visible");
-    const dx = x - box.x, dy = y - box.y;
-    if (Math.hypot(dx, dy) < 6) return;
-    const from = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
-    const to = { clientX: from.clientX + dx, clientY: from.clientY + dy };
-    const pointer = { pointerId: id + 1, pointerType: "touch", isPrimary: true, button: 0, bubbles: true };
-    await target.dispatchEvent("pointerdown", { ...pointer, ...from, buttons: 1 });
-    await target.dispatchEvent("pointermove", { ...pointer, ...to, buttons: 1 });
-    await target.dispatchEvent("pointerup", { ...pointer, ...to, buttons: 0 });
-  };
-  await drag(0, field.x + Math.max(135, (field.width - pictureWidth) / 2), field.y + 50);
+  await dragPuzzlePiece(page, 0, field.x + Math.max(135, (field.width - pictureWidth) / 2), field.y + 50);
   for (let id = 1; id < side * side; id++) {
-    const anchor = await piece(0).boundingBox();
-    await drag(id, anchor.x + (id % side) * cell, anchor.y + Math.floor(id / side) * cell);
+    const anchor = await puzzlePiece(page, 0).boundingBox();
+    await dragPuzzlePiece(page, id, anchor.x + (id % side) * cell, anchor.y + Math.floor(id / side) * cell);
   }
   await page.getByText("What a puzzle!", { exact: true }).waitFor();
 }
@@ -194,6 +196,58 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
   async function completedBoards(child, activity) {
     const live = await get(caregiver.page, fixture.origin + "/api/parent/live/" + child.id);
     return live.activities.find(entry => entry.activity === activity)?.observations.filter(row => row.outcome === "completed").length || 0;
+  }
+
+  async function picnicPracticeAfterReplay(tablet, picnic) {
+    let practiceRequests = 0;
+    await tablet.page.route("**/api/player/recommendation", route => {
+      const { activity, round, options } = route.request().postDataJSON();
+      if (activity !== "picnic-set" || round !== 5 || !options.includes("practice")) return route.continue();
+      practiceRequests++;
+      return route.fulfill({ json: { recommendation: "practice" } });
+    });
+    await picnic.getByRole("button", { name: "↻ Play again from Round 1", exact: true }).tap();
+    await picnic.locator(".picnic-board").waitFor();
+    await tablet.page.evaluate(() => { Math.random = () => 0; });
+    await picnic.getByRole("button", { name: "Round 5", exact: true }).tap();
+    const nextTurn = picnic.getByRole("button", { name: "↻ Another turn", exact: true });
+    const tryExample = picnic.getByRole("button", { name: "Try an example", exact: true });
+    const roundSix = picnic.getByRole("button", { name: "→ Round 6", exact: true });
+    const napkin = picnic.locator('[data-zone="seat-0:napkin"]');
+    const wrongSlot = async () => {
+      await picnic.locator('[data-item="fork"]').tap();
+      await napkin.tap();
+      await picnic.getByText("Try another place.", { exact: true }).waitFor();
+      await placePicnic(picnic);
+    };
+
+    await picnic.getByRole("button", { name: "Ask the picnic host for a hint", exact: true }).tap();
+    await picnic.locator('[data-zone="seat-0:plate"] .picnic-highlight').waitFor();
+    assert.equal(await picnic.locator(".picnic-highlight").count(), 2);
+    await placePicnic(picnic);
+    await nextTurn.tap();
+    for (let board = 0; board < 2; board++) {
+      assert.match(await napkin.getAttribute("aria-label"), /occupied$/);
+      await wrongSlot();
+      if (board === 0) await nextTurn.tap();
+    }
+    await tryExample.waitFor();
+    await nextTurn.tap(); // Decline and start collecting fresh evidence.
+    await wrongSlot();
+    await nextTurn.tap();
+    await wrongSlot();
+    await tryExample.tap();
+    assert.equal(practiceRequests, 2, "one new wrong board cannot reopen a declined offer");
+    assert.equal(await picnic.locator("[data-seat]").count(), 2, "practice shows a full example beside the empty mat");
+    await placePicnic(picnic);
+    await nextTurn.tap();
+    await picnic.locator('[aria-current="step"][aria-label="Round 5"]').waitFor();
+    await placePicnic(picnic);
+    assert.equal(await roundSix.count(), 0, "practice itself supplies no credit");
+    await nextTurn.tap();
+    await placePicnic(picnic);
+    await roundSix.waitFor();
+    console.log("PASS Picnic's pictured host gives a clean-credit hint, and repeated wrong-slot practice preserves the source tally without reusing declined evidence.");
   }
 
   async function comparePicnicUploads(child, uploadFirst) {
@@ -282,6 +336,7 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
       }
       await until(async () => (await reports(child, activity)).length === 2, "a second full run to archive");
       console.log("PASS Set a Place replay kept its new run after an unfinished board and reload, then issued its own report after all rounds cleared.");
+      await picnicPracticeAfterReplay(a, picnicA);
     }
     await Promise.all([a.context.close(), b.context.close()]);
   }
@@ -291,12 +346,21 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     const picnic = await openPicnic(tablet, "Serve the Guests");
     await clearPicnic(picnic, 4);
     for (let tally = 1; tally <= 3; tally++) {
+      if (tally === 3) {
+        await until(async () => await completedBoards(child, "picnic-serve") === 11, "earlier Serve boards to sync");
+        await tablet.context.setOffline(true);
+      }
       await placePicnic(picnic);
       if (tally < 3) await picnic.getByRole("button", { name: "↻ Another turn", exact: true }).tap();
     }
-    await until(async () => (await reports(child, "picnic-serve")).length === 1, "Serve the Guests completion archive");
+    assert.equal((await reports(child, "picnic-serve")).length, 0);
+    const receivedRetry = await interruptFirstAcknowledgement(tablet, "picnic-serve", 4);
+    await tablet.context.setOffline(false);
+    await until(async () => await completedBoards(child, "picnic-serve") === 12, "offline Serve evidence to reach the live report");
+    await until(receivedRetry, "Serve terminal attempt retry after lost acknowledgement");
+    assert.equal((await reports(child, "picnic-serve")).length, 1);
     await tablet.page.screenshot({ path: join(evidenceDir, "serve-complete.png") });
-    console.log("PASS Serve the Guests cleared four rounds, including a guest arrival and the variable empty-place finale.");
+    console.log("PASS Serve the Guests cleared four rounds and retried its offline finish with one live observation and one archive.");
     await tablet.context.close();
   }
 
@@ -323,7 +387,9 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     }
     await until(async () => await completedBoards(child, mode.activity) === 21, "three replayed boards to sync");
     assert.equal((await reports(child, mode.activity)).length, 1);
-    console.log(`PASS ${mode.title} cleared all six levels including offline final drop; replayed Level 6 without another archive.`);
+    await hunt.getByRole("button", { name: "↻ Play activity again", exact: true }).tap();
+    await hunt.locator('[aria-current="step"][aria-label="Level 1"]').waitFor();
+    console.log(`PASS ${mode.title} cleared all six levels including offline final drop; replayed Level 6 without another archive, then restarted at Level 1.`);
     await tablet.context.close();
   }
 
@@ -555,9 +621,30 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     await page.locator('[data-game="puzzle"]').tap();
     assert.equal(await puzzleOptions.count(), 12);
     await puzzleOptions.first().tap();
+    const joins = () => page.evaluate(() => [...BeachPilot.active.values()]
+      .find(row => row.activity === "puzzle" && row.outcome === "open").evidence.joins);
+    const field = await page.locator("#puzzle-field").boundingBox();
+    const cell = Number(await puzzlePiece(page, 0).locator("image").getAttribute("width")) / 3;
+    await dragPuzzlePiece(page, 0, field.x + 180, field.y + 35);
+    const anchor = await puzzlePiece(page, 0).boundingBox();
+    const loose = await puzzlePiece(page, 1).boundingBox();
+    const seatX = anchor.x + cell;
+    await dragPuzzlePiece(page, 1, seatX, anchor.y, { finish: "pointercancel" });
+    assert.deepEqual(await puzzlePiece(page, 1).boundingBox(), loose);
+    await dragPuzzlePiece(page, 1, seatX, anchor.y, { finish: "lostpointercapture" });
+    assert.deepEqual(await puzzlePiece(page, 1).boundingBox(), loose);
+    await dragPuzzlePiece(page, 1, seatX, anchor.y, { releaseX: seatX + cell / 3 + 2 });
+    assert.equal(await joins(), 0, "a release outside the snap radius leaves the piece separate");
+    await dragPuzzlePiece(page, 1, seatX + cell / 3 + 10, anchor.y + 10, { releaseX: seatX });
+    assert.equal(await joins(), 1);
+    const joined = await puzzlePiece(page, 1).boundingBox();
     await page.getByRole("button", { name: "finished picture", exact: true }).tap();
     await page.locator("#puzzle-peek-close").tap();
+    assert.deepEqual(await puzzlePiece(page, 1).boundingBox(), joined);
     await page.getByRole("button", { name: "Tidy", exact: true }).tap();
+    const [left, right] = await Promise.all([puzzlePiece(page, 0).boundingBox(), puzzlePiece(page, 1).boundingBox()]);
+    assert.equal(right.x - left.x, cell);
+    assert.equal(right.y, left.y);
     await context.setOffline(true);
     for (const side of [3, 4, 5]) {
       await assemblePuzzle(page, side);

@@ -98,6 +98,30 @@ async function main() {
   async function reports(childId) {
     return (await get(parent, "/api/parent/reports?childId=" + childId)).reports.filter(report => report.activity === "paint");
   }
+  async function localQueueKeys() {
+    return tablet.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open("snapdly-play-queue", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const read = db.transaction("records", "readonly").objectStore("records").getAllKeys();
+        read.onerror = () => { db.close(); reject(read.error); };
+        read.onsuccess = () => { db.close(); resolve(read.result); };
+      };
+    }));
+  }
+  async function revokeTablet() {
+    await parent.goto(origin);
+    await parent.locator('[data-view="devices"]').click();
+    await parent.locator("#devices-list li").filter({ hasText: "Snapdly tablet" }).getByRole("button", { name: /^Sign out/ }).click();
+    await parent.getByRole("button", { name: "Sign out device", exact: true }).click();
+  }
+  async function checkSignedOut() {
+    await tablet.getByRole("heading", { name: "Caregiver sign-in", exact: true }).waitFor();
+    assert.deepEqual(await localQueueKeys(), [], "the encrypted queue and key are removed");
+    assert.equal((await tabletContext.cookies(origin)).some(cookie => cookie.name === "beach_day_session"), false);
+    assert.equal((await reports(shelly.id)).length, 0);
+  }
   async function eventually(check, limit = 30000) {
     const started = Date.now();
     do {
@@ -200,18 +224,30 @@ async function main() {
     await openPaint();
     await tabletContext.setOffline(true);
     await fillPicture();
-    await parent.goto(origin);
-    await parent.locator('[data-view="devices"]').click();
-    await parent.locator("#devices-list li").filter({ hasText: "Snapdly tablet" }).getByRole("button", { name: /^Sign out/ }).click();
-    await parent.getByRole("button", { name: "Sign out device", exact: true }).click();
+    assert.ok((await localQueueKeys()).some(key => key !== "storage-key"));
+    await revokeTablet();
     let postRevokeUploads = 0;
     await tabletContext.route("**/api/player/sync", route => { postRevokeUploads++; return route.continue(); });
     await tabletContext.setOffline(false);
-    await tablet.getByRole("heading", { name: "Caregiver sign-in", exact: true }).waitFor();
+    await checkSignedOut();
     assert.equal(postRevokeUploads, 0);
-    assert.equal((await reports(shelly.id)).length, 0);
+
+    await signIn(tablet, "/?tablet=1");
+    await playAs(shelly);
+    await openPaint();
+    await tabletContext.setOffline(true);
+    await fillPicture();
+    assert.ok((await localQueueKeys()).some(key => key !== "storage-key"));
+    await tablet.close();
+    await revokeTablet();
+    tablet = await tabletContext.newPage();
+    trackErrors(tablet);
+    await tabletContext.setOffline(false);
+    await tablet.goto(origin + "/games");
+    await checkSignedOut();
+    assert.equal(postRevokeUploads, 0);
     assert.deepEqual(browserErrors, []);
-    notes.push("Remote tablet sign-out cleared access before any queued Shelly upload. No uncaught page errors.");
+    notes.push("Remote sign-out removed the local session, encrypted queue and key before any upload, both when reconnecting in game and after closing the app. No uncaught page errors.");
     await writeFile(join(evidenceDir, "paint-browser-result.txt"), notes.join("\n") + "\n");
     console.log(notes.join("\n"));
   } finally {

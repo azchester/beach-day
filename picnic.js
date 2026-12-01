@@ -171,7 +171,10 @@
     if (zone) {
       event.seatId = zone.seatId;
       event.zoneId = zone.id;
-      if (!zone.occupied) {
+      if (zone.occupied && board.activity === SERVE) {
+        event.completeSeat = board.seats.some(seat => seat.id === zone.seatId &&
+          seat.zones.every(target => target.occupied));
+      } else if (!zone.occupied) {
         zone.attempts++;
         event.response = zone.attempts;
         event.assisted = board.hinted.has(zone.id);

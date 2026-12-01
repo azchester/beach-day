@@ -80,7 +80,8 @@
     const practiceHint = practice ? { itemId: firstItem.id, poolId: pools.find(pool => allowed(pool.criteria, firstItem)).id } : null;
     return {
       ...circuit, roundIndex, attributes, items, pools, sandIds, practice, practiceHint, misses,
-      placed: Object.fromEntries(pools.map(pool => [pool.id, []])), hinted: [], cancellations: 0,
+      placed: Object.fromEntries(pools.map(pool => [pool.id, []])),
+      hinted: practiceHint ? [practiceHint.itemId] : [], cancellations: 0,
       complete: false, mistakes: 0, firstMismatch: null, matchup: {},
       circuitComplete: false, groupComplete: false
     };

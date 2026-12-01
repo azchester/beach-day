@@ -180,6 +180,7 @@
     const qualifies = new Set(session.moves).size === session.moves.length &&
       session.hintCount === 0 && !session.guided && session.obstacleTaps === 0 && session.moves.length - 1 <= session.shortest + 2;
     const streak = qualifies ? [...session.readiness.streak, attemptId].filter(Boolean).slice(-2) : [];
+    if (!streak.length && !session.readiness.streak.length) return session;
     return { ...session, readiness: { streak, pending: streak.length === 2 ? streak : false } };
   }
 

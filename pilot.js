@@ -88,13 +88,18 @@
       }
     },
     async clearStorage() {
-      await api.openStorage();
+      if (!api.db) api.db = await openQueue();
       await Promise.allSettled(api.writeChains.values());
       await queueRequest(api.db, "readwrite", store => store.clear());
-      await api.nativeCipher?.clear();
+      const nativeCipher = api.nativeCipher || (root.Capacitor?.getPlatform() === "ios" && root.Capacitor.Plugins.SnapdlyQueueCipher);
+      if (nativeCipher) await nativeCipher.clear();
       api.nativeCipher = null;
       api.key = null;
       api.device = null;
+      api.profile = null;
+      api.serverProgress = {};
+      api.eligibility = null;
+      api.sequence = 0;
       api.pending.clear();
       api.active.clear();
       api.writingPreferences.clear();
@@ -104,8 +109,11 @@
     },
     async invalidate() {
       api.blocked = true;
-      await api.clearStorage();
-      location.replace("/?tablet=1");
+      try {
+        await api.clearStorage();
+      } finally {
+        location.replace("/?tablet=1");
+      }
     },
     async loadDevice(state) {
       const eligible = new Set(state.children.filter(child => child.eligible).map(child => child.id));
@@ -129,6 +137,7 @@
       for (const encrypted of records) {
         if (encrypted.id === "storage-key") continue;
         const record = await api.readRecord(encrypted);
+        if (api.blocked) return;
         if (record.id === "__sequence__") {
           api.sequence = record.deviceId === api.device ? record.sequence : 0;
           continue;
@@ -148,10 +157,12 @@
       }
     },
     async probe() {
+      if (api.blocked) return false;
       if (!api.profile) return true;
-      if (api.blocked || (!api.key && !api.nativeCipher)) return false;
+      if (!api.key && !api.nativeCipher) return false;
       try {
         const response = await api.requestState();
+        if (api.blocked) return false;
         if (response.status === 401 || response.status === 403) {
           await api.invalidate();
           return false;
@@ -159,7 +170,9 @@
         if (!response.ok) throw new Error("Session check failed");
         const state = await response.json();
         if (!state.deviceId) throw new Error("Device enrollment missing");
+        if (api.blocked) return false;
         await api.loadDevice(state);
+        if (api.blocked) return false;
         if (state.childId !== api.profile.childId || !state.children.some(
           child => child.id === api.profile.childId && child.eligible
         )) {
@@ -243,7 +256,7 @@
       if (!progress) return;
       const current = api.serverProgress;
       const next = { ...progress };
-      for (const activity of ["paint", "puzzle"]) {
+      for (const activity of ["paint", "puzzle", "tidy"]) {
         if (next[activity]?.evidenceRevision < current[activity]?.evidenceRevision) next[activity] = current[activity];
       }
       for (const activity of Object.keys(next)) {
@@ -251,6 +264,10 @@
           const { roundPreference, selectedRound } = current[activity];
           next[activity] = { ...next[activity], roundPreference, selectedRound };
         }
+      }
+      if (next.path && laterPreference(current.path?.readinessPreference, next.path.readinessPreference)) {
+        const { readiness, readinessPreference } = current.path;
+        next.path = { ...next.path, readiness, readinessPreference };
       }
       api.serverProgress = next;
     },
@@ -282,17 +299,33 @@
         }
         return { ...server, counts, pieces };
       }
-      if (activity.startsWith("picnic-") || activity.startsWith("sound-")) {
-        let preference = server.roundPreference;
-        let selectedRound = server.selectedRound;
+      if (activity === "tidy") {
+        let group = server.group || 1;
+        const slotsByGroup = new Map([[group, new Set(server.creditedSlots)]]);
+        for (const { outcome, evidence } of pending) {
+          // A clean final round is only dealt after this tablet saves the earlier clears.
+          if (outcome !== "completed" || evidence.practice || evidence.mistakes || evidence.round !== 4
+            || evidence.group < group) continue;
+          if (!slotsByGroup.has(evidence.group)) slotsByGroup.set(evidence.group, new Set());
+          slotsByGroup.get(evidence.group).add(evidence.circuit);
+        }
+        while (slotsByGroup.get(group)?.size === 3) group++;
+        return { ...server, group, creditedSlots: [...(slotsByGroup.get(group) || [])].sort((a, b) => a - b) };
+      }
+      if (activity === "path" || activity.startsWith("picnic-") || activity.startsWith("sound-")) {
+        const field = activity === "path" ? "readiness" : "round";
+        const preferenceKey = field + "Preference";
+        const valueKey = activity === "path" ? "readiness" : "selectedRound";
+        let preference = server[preferenceKey];
+        let value = server[valueKey];
         for (const record of [...pending, ...api.writingPreferences.values()]) {
-          if (record.activity !== activity || record.childId !== api.profile?.childId || record.field !== "round") continue;
+          if (record.activity !== activity || record.childId !== api.profile?.childId || record.field !== field) continue;
           if (laterPreference(record, preference)) {
-            selectedRound = record.value;
+            value = record.value;
             preference = record;
           }
         }
-        return { ...server, selectedRound, roundPreference: preference };
+        return { ...server, [valueKey]: value, [preferenceKey]: preference };
       }
       return server;
     },
@@ -375,7 +408,7 @@
       return saved;
     },
     async preference(activity, field, value) {
-      if (!api.device || !api.profile) return false;
+      if (!api.device || !api.profile || api.blocked) return false;
       const record = {
         id: crypto.randomUUID(), deviceId: api.device, childId: api.profile.childId,
         activity, field, value, changedAt: Date.now(), sequence: ++api.sequence, outcome: "preference"

@@ -182,6 +182,10 @@ test("Two completed mismatch boards produce practice that includes the mismatche
   assert.equal(state.pools.length, 4);
   assert.ok(state.items.some(piece => piece.id === original[0].id));
   assert.ok(state.practiceHint);
+  const { itemId, poolId } = state.practiceHint;
+  const assisted = Tidy.drop(state, itemId, poolId);
+  assert.equal(assisted.assisted, true);
+  assert.equal(Tidy.evidence(assisted.session).firstAssisted, 1);
   state = Tidy.advance(tidyFinish(state, 1), () => 0);
   assert.equal(state.misses, 0);
   assert.deepEqual(state.items, original);

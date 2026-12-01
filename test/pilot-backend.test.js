@@ -556,8 +556,8 @@ test("Detailed gameplay expires while derived progress and immutable report stay
 });
 
 test("All nine activity keys archive only a qualifying finish through the sync API", async t => {
-  const { family } = await fixture(t);
-  const { profiles: [child], tablet, caregiver } = await family("completion-keys@example.test", ["June"]);
+  const { family, worker, inbox } = await fixture(t);
+  const { profiles: [child, sibling], tablet, caregiver } = await family("completion-keys@example.test", ["June", "Rowan"]);
   const player = await tablet(child);
   let time = terminal - 300_000;
   const board = (activity, evidence, logicalRun, outcome = "completed") => {
@@ -567,8 +567,13 @@ test("All nine activity keys archive only a qualifying finish through the sync A
       contentVersion: 1, startedAt: time, endedAt: (time += 200), events: [] };
   };
   const boards = [];
+  const incompleteBoards = [];
   const name = ["picnic-set", "picnic-serve", "sound-picture", "sound-letter"];
   for (const activity of name) {
+    const [interrupted] = ordinaryBoards(child.id, activity, 1, 1, time - 1000, 1);
+    interrupted.outcome = "interrupted";
+    Object.assign(interrupted.evidence, { accepted: 1, clean: false });
+    incompleteBoards.push(interrupted);
     const rounds = activity === "picnic-serve" ? 4 : 6;
     for (let round = 1; round <= rounds; round++) {
       const visit = ordinaryBoards(child.id, activity, 1, round, time);
@@ -579,26 +584,64 @@ test("All nine activity keys archive only a qualifying finish through the sync A
   const visit = board("crayon", { receipt: false, activeMs: 100 }, null, "left");
   const page = board("crayon", { receipt: true, visitId: visit.id, activeMs: 0 });
   const ninePieces = board("puzzle", { pieces: 9, hints: 0, activeMs: 200 });
+  const partialPuzzle = board("puzzle", { pieces: 25, hints: 0, activeMs: 200 }, null, "left");
   const twentyFive = board("puzzle", { pieces: 25, hints: 2, activeMs: 200 });
   const path = uid();
+  const partialPath = board("path", { round: 1 }, uid(), "left");
   const pathRounds = Array.from({ length: 9 }, (_, i) => board("path", { round: i + 1 }, path));
   const tidyRounds = [];
   for (let circuit = 1; circuit <= 3; circuit++) {
     const layout = uid();
     for (let round = 1; round <= 4; round++) tidyRounds.push(board("tidy", { circuit, round }, layout));
   }
+  const abandonedCircuit = uid();
+  const abandonedTidy = [
+    board("tidy", { circuit: 3, round: 1 }, abandonedCircuit),
+    board("tidy", { circuit: 3, round: 2 }, abandonedCircuit, "left")
+  ];
+  const partialPaint = paint(child.id, time, { complete: false });
+  const liveOnly = [...incompleteBoards, visit, ninePieces, partialPuzzle, partialPath, ...abandonedTidy, partialPaint];
   const partial = [...boards.filter(record => record.evidence.round < (record.activity === "picnic-serve" ? 4 : 6)),
-    visit, ninePieces, ...pathRounds.slice(0, 8), ...tidyRounds.slice(0, 11), paint(child.id, time, { complete: false })];
+    ...pathRounds.slice(0, 8), ...tidyRounds.slice(0, 11), ...liveOnly];
   assert.equal((await player.request("/api/player/sync", { attempts: partial })).result.accepted.length, partial.length);
   assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 0);
 
   const finish = [...boards.filter(record => !partial.includes(record)),
     page, twentyFive, pathRounds[8], tidyRounds[11], paint(child.id, time)];
-  assert.equal((await player.request("/api/player/sync", { attempts: finish })).result.accepted.length, finish.length);
+  assert.equal((await player.request("/api/player/select", { childId: sibling.id })).status, 200);
+  const { result: synced } = await player.request("/api/player/sync", { attempts: finish });
+  assert.equal(synced.accepted.length, finish.length);
+  assert.deepEqual(synced.progress.paint.counts, { one: 0, two: 0, random: 0 });
+  assert.equal(synced.progress.puzzle.pieces, 9);
+  assert.deepEqual((await caregiver.request("/api/parent/live/" + sibling.id)).result.activities, []);
   await player.request("/api/player/sync", { attempts: finish });
   const { result: { reports } } = await caregiver.request("/api/parent/reports");
   assert.deepEqual(reports.map(report => report.activity).sort(),
     [...name, "paint", "crayon", "puzzle", "path", "tidy"].sort());
+  const liveOnlyIds = new Set(liveOnly.map(record => record.id));
+  for (const report of reports) {
+    assert.equal(report.childId, child.id);
+    const { result: saved } = await caregiver.request("/api/parent/reports/" + report.id);
+    const observations = saved.snapshot.activities[0].observations;
+    assert.ok(observations.length, report.activity);
+    assert.ok(observations.every(observation => observation.outcome === "completed" && !liveOnlyIds.has(observation.id)),
+      `${report.activity} must exclude partial play from the saved report`);
+    assert.equal(report.to, localDate(finish.findLast(record => record.activity === report.activity).endedAt, "America/New_York"));
+  }
+  await worker.drain();
+  await worker.drain();
+  const messages = await inbox();
+  for (const report of reports) {
+    assert.equal(messages.filter(message => message.includes(`Sign in to view it at ${origin}/reports/${report.id}`)).length, 1,
+      `${report.activity} must email exactly one sign-in link`);
+  }
+  const tidyReport = reports.find(report => report.activity === "tidy");
+  const { result: { snapshot } } = await caregiver.request("/api/parent/reports/" + tidyReport.id);
+  assert.deepEqual(snapshot.activities[0].observations.map(observation => observation.id),
+    tidyRounds.map(record => record.id));
+  const { result: live } = await caregiver.request("/api/parent/live/" + child.id);
+  const liveIds = new Set(live.activities.flatMap(activity => activity.observations.map(observation => observation.id)));
+  assert.ok(liveOnly.every(record => liveIds.has(record.id)), "partial play remains visible in the live report");
 });
 
 test("Verified recovery opens the account and revokes its previous sessions", async t => {

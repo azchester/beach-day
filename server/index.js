@@ -295,7 +295,10 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     }
     if (req.method === "GET" && pathname === "/api/session") {
       const session = store.sessionFor(token);
-      if (!session) return json(res, 200, pilot ? { signedIn: false, pilot: true } : { signedIn: false });
+      if (!session) {
+        if (token) writeSession(res, null, secure);
+        return json(res, 200, pilot ? { signedIn: false, pilot: true } : { signedIn: false });
+      }
       const parent = session.parent_until > now();
       const children = store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
       if (pilot) return json(res, 200, {

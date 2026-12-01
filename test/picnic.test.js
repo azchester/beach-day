@@ -50,7 +50,13 @@ test("Serve creates distinct guests, a new arrival, and allows an empty host", (
   assert.equal(missing(allButOne)[0].seatId, "seat-0");
   const forks = missing(allEmpty).filter(zone => zone.item === "fork");
   assert.equal(Picnic.place(allEmpty, "fork", forks[1], "tap").result, "accepted");
-  assert.equal(Picnic.place(allEmpty, "fork", forks[1], "tap").result, "occupied");
+  const partialSeat = Picnic.place(allEmpty, "fork", forks[1], "tap");
+  assert.equal(partialSeat.result, "occupied");
+  assert.equal(partialSeat.completeSeat, false);
+  for (const zone of missing(allEmpty).filter(zone => zone.seatId === forks[1].seatId)) {
+    assert.equal(Picnic.place(allEmpty, zone.item, zone, "tap").result, "accepted");
+  }
+  assert.equal(Picnic.place(allEmpty, "fork", forks[1], "tap").completeSeat, true);
   assert.equal(Picnic.place(allEmpty, "cup", forks[0], "tap").result, "wrong-item");
   finish(allEmpty);
   assert.equal(Picnic.boardEvidence(allEmpty).clean, false);
@@ -59,12 +65,16 @@ test("Serve creates distinct guests, a new arrival, and allows an empty host", (
 
 test("Silhouette coverage enforces 75%, ignores transparent area and resolves canceled input", () => {
   const board = Picnic.createBoard(SET, 4);
-  const napkin = missing(board).find(zone => zone.item === "napkin");
+  const targets = missing(board);
+  const plate = targets.find(zone => zone.item === "plate");
+  const napkin = targets.find(zone => zone.item === "napkin");
   const edge = napkin.y + napkin.height / 2;
   assert.equal(Picnic.coverage("napkin", { x: napkin.x, y: edge - 10 }, napkin), 0.75);
   assert.ok(Math.abs(Picnic.coverage("napkin", { x: napkin.x, y: edge - 9.6 }, napkin) - 0.74) < 1e-10);
   assert.equal(Picnic.place(board, "napkin", null, "cancel").result, "canceled");
   assert.equal(board.mistakes, 0);
+  assert.equal(Picnic.coverage("napkin", plate, plate), 1);
+  assert.equal(Picnic.place(board, "napkin", plate, "drag").result, "wrong-item");
   assert.equal(Picnic.place(board, "napkin", { x: napkin.x, y: edge - 9.6 }, "drag").result, "insufficient-overlap");
   assert.equal(Picnic.place(board, "napkin", { x: napkin.x, y: edge - 10 }, "drag").result, "accepted");
   for (const zone of missing(board)) assert.equal(Picnic.coverage(zone.item, zone, zone), 1);

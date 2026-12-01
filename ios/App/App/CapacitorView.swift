@@ -14,6 +14,65 @@ public struct CapacitorView: UIViewControllerRepresentable {
 final class SnapdlyBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(SnapdlyQueueCipher())
+        bridge?.registerPluginInstance(SnapdlyDrawingExport())
+    }
+}
+
+@objc(SnapdlyDrawingExport)
+final class SnapdlyDrawingExport: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
+    let identifier = "SnapdlyDrawingExport"
+    let jsName = "SnapdlyDrawingExport"
+    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)]
+
+    private var pending: (call: CAPPluginCall, directory: URL)?
+
+    @objc func save(_ call: CAPPluginCall) {
+        let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
+        guard let name = call.getString("name"),
+              name.range(of: #"\ABeach-Day-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png\z"#,
+                         options: .regularExpression) != nil,
+              let png = call.getString("png"), let data = Data(base64Encoded: png),
+              data.starts(with: signature) else {
+            call.reject("The drawing is not a valid PNG.")
+            return
+        }
+        DispatchQueue.main.async { [self] in
+            guard pending == nil, let host = bridge?.viewController, host.presentedViewController == nil else {
+                call.reject("The drawing picker is unavailable.")
+                return
+            }
+            let files = FileManager.default
+            let directory = files.temporaryDirectory.appendingPathComponent("DrawingExport", isDirectory: true)
+            let file = directory.appendingPathComponent(name)
+            do {
+                if files.fileExists(atPath: directory.path) { try files.removeItem(at: directory) }
+                try files.createDirectory(at: directory, withIntermediateDirectories: true)
+                try data.write(to: file, options: [.atomic, .completeFileProtection])
+                let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+                picker.delegate = self
+                picker.isModalInPresentation = true
+                pending = (call, directory)
+                host.present(picker, animated: true)
+            } catch {
+                try? files.removeItem(at: directory)
+                call.reject("The drawing could not be prepared for export.")
+            }
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finish(saved: !urls.isEmpty)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finish(saved: false)
+    }
+
+    private func finish(saved: Bool) {
+        guard let export = pending else { return }
+        pending = nil
+        try? FileManager.default.removeItem(at: export.directory)
+        export.call.resolve(["saved": saved])
     }
 }
 

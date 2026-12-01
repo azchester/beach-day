@@ -111,7 +111,7 @@
     layout.append(el("h2", "Beach Picnic"), el("p", "Pick a picnic"));
     const choices = el("div", "", "picnic-choices");
     choices.append(pictureButton(SET, () => selectActivity(game, SET)), pictureButton(SERVE, () => selectActivity(game, SERVE)));
-    layout.append(choices, button("‹ Games", () => games(game), "picnic-button picnic-back"));
+    layout.append(choices, button("‹ Games", () => games(game), "picnic-button picnic-back games-home"));
     game.screen.replaceChildren(layout);
   }
 
@@ -238,7 +238,7 @@
     const heading = el("header", "", "picnic-heading");
     heading.append(button("‹ Picnic", () => picker(game)));
     heading.append(el("h2", activityName[game.activity]));
-    heading.append(button("‹ Games", () => games(game)));
+    heading.append(button("‹ Games", () => games(game), "picnic-button games-home"));
     if (game.board) {
       const hint = button("", () => showHint(game), "picnic-host");
       hint.setAttribute("aria-label", "Show a picnic hint");
@@ -323,13 +323,21 @@
       if (seat.character) {
         const isHost = seat.character === "host";
         const href = isHost ? game.avatar || defaultAvatar : pictures[seat.character];
-        const image = svg("image", { href, x: seat.x + 65, y: seat.y - 33, width: 50, height: 48, "aria-hidden": "true" });
+        const image = svg("image", { href, x: seat.x + 65, y: seat.y - 33, width: 50, height: 48 });
         if (isHost) {
           image.dataset.profileAvatar = "true";
           image.addEventListener("error", () => {
             if (image.getAttribute("href") !== defaultAvatar) image.setAttribute("href", defaultAvatar);
           });
         }
+        if (isHost && !board.complete) {
+          image.dataset.picnicHost = "true";
+          image.classList.add("picnic-part");
+          accessibleItem(image, "Ask the picnic host for a hint");
+          image.addEventListener("click", () => {
+            if (!game.pointer) showHint(game);
+          });
+        } else image.setAttribute("aria-hidden", "true");
         mat.append(image);
       }
       for (const zone of seat.zones) {
@@ -361,6 +369,7 @@
 
   function pointerDown(game, event) {
     if (game.board.complete || game.pointer || !event.isPrimary || event.button !== 0) return;
+    if (event.target.closest("[data-picnic-host]")) return;
     const point = location(game.svg, event);
     const item = event.target.closest("[data-item]")?.dataset.item;
     game.pointer = { id: event.pointerId, point, item };
@@ -403,6 +412,12 @@
 
   function keyboard(game, event) {
     if (!["Enter", " "].includes(event.key) || game.board.complete) return;
+    if (event.target.closest("[data-picnic-host]")) {
+      event.preventDefault();
+      showHint(game);
+      game.svg.querySelector("[data-picnic-host]")?.focus();
+      return;
+    }
     const item = event.target.closest("[data-item]")?.dataset.item;
     const zone = Model.zones(game.board).find(zone => zone.id === event.target.closest("[data-zone]")?.dataset.zone);
     if (item) selectItem(game, item);
@@ -494,10 +509,12 @@
     if (board.mode === "ordinary") {
       const evidence = Model.boardEvidence(board);
       const errors = board.events.flatMap(event => {
-        if (game.activity === SET && event.result === "wrong-item") return [`${event.item}/${event.zoneId}`];
-        const seat = board.seats.find(seat => seat.id === event.seatId);
-        if (game.activity === SERVE && ["reference", "occupied"].includes(event.result) && seat?.zones.every(zone => !zone.required)) return ["complete-seat"];
-        return [];
+        if (game.activity === SET) {
+          const wrongItem = event.result === "wrong-item" ||
+            (event.result === "occupied" && !event.zoneId.endsWith(`:${event.item}`));
+          return wrongItem ? [`${event.item}/${event.zoneId}`] : [];
+        }
+        return event.completeSeat ? ["complete-seat"] : [];
       });
       visit.recent.push({ ...evidence, errors });
     }
@@ -511,6 +528,7 @@
     const next = passed ? board.adaptive.to : credit.cleared && board.round < terminal ? board.round + 1 : visit.round;
     if (credit.finished) game.actions.append(button("↻ Play again from Round 1", () => playAgain(game)));
     else game.actions.append(button(next !== visit.round ? `→ Round ${next}` : "↻ Another turn", () => {
+      if (game.offer) visit.recent = [];
       if (next !== visit.round || credit.cleared) selectRound(game, next);
       else newBoard(game, next, "ordinary");
     }));
@@ -518,6 +536,7 @@
     if (candidate && game.recommend) {
       Promise.resolve(game.recommend(game.activity, candidate, visit.recent.slice(-2))).then(result => {
         if (result !== candidate.kind || current !== game || game.board !== board) return;
+        game.offer = candidate;
         game.actions.append(button(candidate.kind === "practice" ? "Try an example" : `Try Round ${candidate.to}`, () => {
           visit.recent = [];
           newBoard(game, candidate.to, candidate.kind, candidate);

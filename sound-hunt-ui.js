@@ -46,7 +46,10 @@
   }
 
   function visibilityObserver() {
-    if (document.hidden && current) stopSpeech(current);
+    if (document.hidden && current) {
+      stopSpeech(current);
+      stopDrag(current);
+    }
   }
 
   function record(game, event) {
@@ -99,7 +102,7 @@
     const pickerView = make("div", "", "hunt-picker");
     const choices = make("div", "", "hunt-choices");
     choices.append(activityCard(PICTURE, () => openActivity(game, PICTURE)), activityCard(LETTER, () => openActivity(game, LETTER)));
-    pickerView.append(make("h2", "Beach Sound Hunt"), choices, button("‹ Games", () => goGames(game)));
+    pickerView.append(make("h2", "Beach Sound Hunt"), choices, button("‹ Games", () => goGames(game), "hunt-button games-home"));
     game.screen.replaceChildren(pickerView);
   }
 
@@ -189,10 +192,17 @@
       }
     });
     render(game);
+    if (offer?.kind === "readiness") {
+      game.actions.append(button(`‹ Back to Level ${offer.from}`, () => {
+        end(game, "left");
+        nextBoard(game, offer.from);
+      }));
+    }
   }
 
   async function hear(game, entry, control) {
     const board = game.board;
+    stopDrag(game);
     stopSpeech(game);
     const info = { action: "listen", soundId: entry.rule ? `letter-${entry.id}` : `word-${entry.id}` };
     if (document.querySelector("[data-sound-toggle]")?.getAttribute("aria-pressed") === "false") {
@@ -334,7 +344,8 @@
       if (image.getAttribute("src") !== defaultAvatar) image.src = defaultAvatar;
     });
     avatar.append(image);
-    heading.append(button("‹ Sound Hunt", () => picker(game)), make("h2", titles[game.activity]), button("‹ Games", () => goGames(game)));
+    heading.append(button("‹ Sound Hunt", () => picker(game)), make("h2", titles[game.activity]),
+      button("‹ Games", () => goGames(game), "hunt-button games-home"));
     if (game.board) heading.append(avatar);
     const levels = make("nav", "", "hunt-levels");
     levels.setAttribute("aria-label", "Sound Hunt levels");
@@ -417,8 +428,8 @@
     end(game, "completed", complete ? run.id : undefined);
     render(game);
     game.status.textContent = complete ? "Sound Hunt complete!" : "You found the matches!";
-    if (complete) game.actions.append(button("↻ Play activity again", () => newRun(game)));
-    else game.actions.append(button(next !== visit.level ? `→ Level ${next}` : "↻ Another board", () => {
+    if (run.done) game.actions.append(button("↻ Play activity again", () => newRun(game)));
+    if (!complete) game.actions.append(button(next !== visit.level ? `→ Level ${next}` : "↻ Another board", () => {
       if (resetVisit) selectLevel(game, next);
       else nextBoard(game, next);
     }));

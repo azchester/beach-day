@@ -174,6 +174,7 @@
 
   function openPuzzlePeek() {
     if (!puzzleSession || !puzzlePeek || !puzzlePeekImg) return;
+    cancelPuzzleDrag();
     puzzlePeekImg.src = Puzzle.pictureSrc(puzzleSession);
     if (puzzleAttempt) puzzleAttempt.evidence.previews++;
     BeachPilot.event(puzzleAttempt, { action: "preview" });
@@ -994,19 +995,21 @@
     BeachSound.stopEffects();
     hideCheer();
     if (activeGame === "path") {
-      pathSession = pathRules.playAgain(pathSession);
       if (pilot) {
-        pathRun = crypto.randomUUID();
-        beginPathBoard();
+        startPath();
+        return;
       }
+      pathSession = pathRules.playAgain(pathSession);
       renderPath();
     } else {
       selectedId = null;
-      session = tidyRules.playAgain(session);
       if (pilot) {
+        session = tidyRules.createSession({
+          childId: profile.childId, ...BeachPilot.progress("tidy"), previousCollection: session.collectionIndex
+        });
         tidyRun = crypto.randomUUID();
         beginTidyBoard();
-      }
+      } else session = tidyRules.playAgain(session);
       renderTidy();
     }
   });
@@ -1034,6 +1037,11 @@
       runId: tidyRun, contentId: "tidy-" + session.circuit + "-" + (session.roundIndex + 1),
       evidence: tidyRules.evidence(session)
     });
+    if (session.practiceHint) {
+      BeachPilot.event(tidyAttempt, {
+        action: "hint", itemId: session.practiceHint.itemId, targetId: session.practiceHint.poolId, outcome: "automatic"
+      });
+    }
   }
 
   function poolCriteria(pool) {
@@ -1094,7 +1102,7 @@
     roundProgress.textContent = (session.roundIndex + 1) + "/" + tidyRules.ROUND_COUNT;
     renderSand();
     renderPools();
-    if (session.practiceHint) {
+    if (session.practiceHint && session.sandIds.includes(session.practiceHint.itemId)) {
       var item = sandEl.querySelector('[data-id="' + session.practiceHint.itemId + '"]');
       var pool = poolsEl.querySelector('[data-pool="' + session.practiceHint.poolId + '"]');
       [item, pool].filter(Boolean).forEach(function (el) { el.classList.add("kid-hint-target"); });
@@ -1158,6 +1166,7 @@
 
     btn.addEventListener("pointerup", finishPointer);
     btn.addEventListener("pointercancel", finishPointer);
+    btn.addEventListener("lostpointercapture", finishPointer);
   }
 
   function tryDrop(itemId, poolEl) {
@@ -1197,7 +1206,7 @@
     var btn = drag.btn;
     var id = drag.id;
     var moved = drag.moved;
-    var canceled = event.type === "pointercancel";
+    var canceled = event.type !== "pointerup";
     var poolEl = canceled ? null : poolFromPoint(event.clientX, event.clientY);
     drag = null;
     btn.classList.remove("dragging");
@@ -1220,7 +1229,7 @@
   }
 
   poolsEl.addEventListener("click", function (event) {
-    if (!selectedId) return;
+    if (drag || !selectedId) return;
     var poolEl = event.target.closest ? event.target.closest("[data-pool]") : null;
     tryDrop(selectedId, poolEl);
   });
@@ -1232,8 +1241,9 @@
       if (tidyAttempt !== attempt || activeGame !== "tidy") return;
       if (!saved) return;
       if (session.circuitComplete) {
-        cheerWords.textContent = session.groupComplete ? "All tidy!" : "Ready for another collection?";
-        playAgainLabel.textContent = session.groupComplete ? "Play again" : "Continue";
+        var groupComplete = BeachPilot.progress("tidy").group > session.group;
+        cheerWords.textContent = groupComplete ? "All tidy!" : "Ready for another collection?";
+        playAgainLabel.textContent = groupComplete ? "Play again" : "Continue";
         show(cheerEl);
         celebrateKid();
         show(playAgainBtn);
@@ -1342,7 +1352,10 @@
         targetKind: result.targetKind, adjacent: result.adjacent, mode: result.mode,
         guidanceCount: result.guidanceCount, revisit: result.revisit, followedCue: result.followedCue
       }, pathSession.complete);
-      if (guidedChanged) renderPath();
+      if (guidedChanged) {
+        renderPath();
+        tile = pathBoard.querySelector('[data-x="' + x + '"][data-y="' + y + '"]');
+      }
     }
     if (!result.ok) {
       BeachSound.play("retry");
@@ -1364,8 +1377,9 @@
       var attempt = pathAttempt;
       var saved = await BeachPilot.finish(attempt, "completed", {}, pathSession.levelIndex === 8 ? pathRun : undefined);
       if (!saved || pathAttempt !== attempt || activeGame !== "path") return;
-      pathSession = pathRules.recordDetour(pathSession, attempt.id);
-      void BeachPilot.preference("path", "readiness", pathSession.readiness);
+      var finished = pathSession;
+      pathSession = pathRules.recordDetour(finished, attempt.id);
+      if (pathSession !== finished) void BeachPilot.preference("path", "readiness", pathSession.readiness);
     }
     celebrateKid();
     pathScreen.querySelector(".path-kid").classList.add("is-cheering");
@@ -1486,7 +1500,7 @@
     var field = puzzleField.getBoundingClientRect();
     if (!field.width || !field.height || (field.width === puzzleSize.w && field.height === puzzleSize.h)) return;
 
-    if (drag && drag.kind === "jig") finishJig({ pointerId: drag.pointerId, type: "pointercancel" });
+    cancelPuzzleDrag();
     var resized = PuzzleLayout.resizePieces(
       puzzlePos, puzzleSize, fieldSize(field), puzzleSession.rows, puzzleDealCell
     );
@@ -1529,6 +1543,7 @@
 
   function tidyPuzzle() {
     if (!puzzleSession || puzzleSession.complete || peekOpen()) return;
+    cancelPuzzleDrag();
     if (puzzleAttempt) puzzleAttempt.evidence.tidyUses++;
     BeachPilot.event(puzzleAttempt, { action: "tidy" });
     BeachSound.play("sweep");
@@ -1687,6 +1702,7 @@
   }
 
   function closePuzzleAttempt(outcome) {
+    cancelPuzzleDrag();
     if (puzzleAttempt?.outcome === "open") void BeachPilot.finish(puzzleAttempt, outcome);
     puzzleAttempt = null;
     puzzleCue = null;
@@ -1717,6 +1733,7 @@
       drag = {
         kind: "jig",
         pointerId: event.pointerId,
+        button: btn,
         ids: ids,
         starts: starts,
         unclamped: unclamped,
@@ -1734,37 +1751,52 @@
       } catch (err) {}
     });
 
-    btn.addEventListener("pointermove", function (event) {
-      if (peekOpen()) return;
-      if (!drag || drag.kind !== "jig" || drag.pointerId !== event.pointerId) return;
-      var dx = event.clientX - drag.x;
-      var dy = event.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-      drag.moved = true;
-      drag.ids.forEach(function (pid) {
-        drag.unclamped[pid] = { x: drag.starts[pid].x + dx, y: drag.starts[pid].y + dy };
-        puzzlePos[pid] = { x: drag.unclamped[pid].x, y: drag.unclamped[pid].y };
-      });
-      var size = fieldSize();
-      puzzlePos = PuzzleLayout.clampGroup(puzzlePos, drag.ids, size.box, size.w, size.h);
-      applyPuzzlePos();
-    });
-
+    btn.addEventListener("pointermove", moveJig);
     btn.addEventListener("pointerup", finishJig);
     btn.addEventListener("pointercancel", finishJig);
+    btn.addEventListener("lostpointercapture", finishJig);
+  }
+
+  function cancelPuzzleDrag() {
+    if (drag?.kind === "jig") finishJig({ pointerId: drag.pointerId, type: "pointercancel" });
+  }
+
+  function moveJig(event) {
+    if (peekOpen() || drag?.kind !== "jig" || drag.pointerId !== event.pointerId) return;
+    var dx = event.clientX - drag.x;
+    var dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    drag.ids.forEach(function (id) {
+      drag.unclamped[id] = { x: drag.starts[id].x + dx, y: drag.starts[id].y + dy };
+      puzzlePos[id] = drag.unclamped[id];
+    });
+    var size = fieldSize();
+    puzzlePos = PuzzleLayout.clampGroup(puzzlePos, drag.ids, size.box, size.w, size.h);
+    applyPuzzlePos();
   }
 
   function finishJig(event) {
     if (!drag || drag.kind !== "jig" || drag.pointerId !== event.pointerId) return;
+    var canceled = event.type !== "pointerup";
+    if (!canceled) moveJig(event);
     var ids = drag.ids;
     var unclamped = drag.unclamped;
     var moved = drag.moved;
+    var starts = drag.starts;
+    var button = drag.button;
     drag = null;
+    if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
     ids.forEach(function (pid) {
       var el = puzzleField.querySelector('[data-id="' + pid + '"]');
       if (el) el.classList.remove("dragging");
+      if (canceled) puzzlePos[pid] = starts[pid];
     });
-    if (!moved || event.type === "pointercancel") return;
+    if (canceled) {
+      if (moved) applyPuzzlePos();
+      return;
+    }
+    if (!moved) return;
     var snapped = trySnapGroup(ids, unclamped);
     if (snapped) {
       reactKid("nod", { won: puzzleSession.complete });
@@ -2075,7 +2107,9 @@
   });
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) {
+      if (activeGame === "tidy" && drag) finishPointer({ pointerId: drag.pointerId, type: "pointercancel" });
       BeachPilot.pause(paintAttempt);
+      cancelPuzzleDrag();
       BeachPilot.pause(puzzleAttempt);
       BeachPilot.pause(pathAttempt);
       BeachPilot.pause(tidyAttempt);
@@ -2257,6 +2291,11 @@
     if (crayonPointer === null || (event && crayonPointer !== event.pointerId)) return;
     if (event) event.preventDefault();
     crayonPointer = null;
+    if (event?.type === "pointercancel" || event?.type === "lostpointercapture") {
+      crayonStrokes.pop();
+      redrawCrayon();
+      updateCrayonTools();
+    }
   }
 
   crayonEraser.addEventListener("click", function () {
