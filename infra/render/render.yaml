@@ -1,0 +1,61 @@
+services:
+  - name: snapdly-family-pilot
+    type: web
+    runtime: docker
+    branch: main
+    region: virginia
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: "off"
+    dockerContext: .
+    dockerfilePath: ./infra/render/Dockerfile
+    healthCheckPath: /api/session
+    domains:
+      - beta.snapdly.com
+    disk:
+      name: family-pilot-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: SNAPDLY_PILOT
+        value: "1"
+      - key: SNAPDLY_ORIGIN
+        value: https://beta.snapdly.com
+      - key: SNAPDLY_DB
+        value: /var/data/households.sqlite
+      - key: SNAPDLY_AVATARS
+        value: "off"
+      - key: SNAPDLY_CONSENT_METHOD
+        value: signed-form
+      - key: SNAPDLY_MAIL_ORIGIN
+        value: http://127.0.0.1:8770
+      - key: SNAPDLY_REMOVAL_ORIGIN
+        value: http://127.0.0.1:8771
+      - key: SNAPDLY_ACCOUNT_MAIL_KEY
+        sync: false
+      - key: SNAPDLY_MAIL_TOKEN
+        sync: false
+      - key: SNAPDLY_REMOVAL_ID
+        sync: false
+      - key: SNAPDLY_REMOVAL_READ_TOKEN
+        sync: false
+      - key: SNAPDLY_MAIL_SSH_HOST
+        sync: false
+      - key: SNAPDLY_MAIL_SSH_USER
+        sync: false
+      - key: SNAPDLY_MAIL_SSH_PRIVATE_KEY
+        sync: false
+      - key: SNAPDLY_MAIL_SSH_KNOWN_HOSTS
+        sync: false
+      - key: SNAPDLY_REMOVAL_SSH_HOST
+        sync: false
+      - key: SNAPDLY_REMOVAL_SSH_USER
+        sync: false
+      - key: SNAPDLY_REMOVAL_SSH_PRIVATE_KEY
+        sync: false
+      - key: SNAPDLY_REMOVAL_SSH_KNOWN_HOSTS
+        sync: false
