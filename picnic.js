@@ -11,7 +11,7 @@
   const SERVE = "picnic-serve";
   const LAST = { [SET]: 6, [SERVE]: 4 };
   const GUESTS = ["crab", "shell", "castle", "starfish"];
-  const PALETTE = { plate: "#fbcd57", cup: "#7cbeec", fork: "#e48e78", napkin: "#a6d686" };
+  const PALETTE = { plate: "#ffd56a", cup: "#49bac1", fork: "#e9e5d6", napkin: "#ed826e" };
   const MAT = { width: 180, height: 105 };
   const setItems = {
     plate: { x: 103, y: 59, width: 54, height: 54 },
