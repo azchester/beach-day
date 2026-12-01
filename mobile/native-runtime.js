@@ -20,13 +20,17 @@
     }));
     const headers = Object.fromEntries(new Headers(options.headers));
     headers.Origin = backend.origin;
+    if (url.pathname === "/api/register" || url.pathname === "/api/login") {
+      // The native HTTP client's default agent can omit the tablet platform.
+      headers["User-Agent"] = navigator.userAgent;
+    }
     const method = options.method || "GET";
     const binary = method === "GET" && /^\/api\/(player\/avatar|avatars\/[^/]+\/(saved|preview))\//.test(url.pathname);
     if (options.body instanceof Blob) throw new Error("Use the caregiver website to upload photos.");
     const request = client.request({
       url: new URL(url.pathname + url.search, backend).href,
       method, headers, data: options.body, disableRedirects: true,
-      connectTimeout: 5000, readTimeout: 5000,
+      connectTimeout: 5000, readTimeout: url.pathname === "/api/player/attempt" ? 120_000 : 5000,
       responseType: binary ? "arraybuffer" : "json"
     });
     const result = await request;

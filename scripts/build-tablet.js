@@ -3,6 +3,7 @@
 const { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
+require("./check-sound-approvals").checkSoundApprovals();
 const root = resolve(__dirname, "..");
 const out = join(root, "mobile", "www");
 const backend = new URL(process.env.SNAPDLY_API_ORIGIN || "https://pilot.example.test");

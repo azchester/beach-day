@@ -1372,13 +1372,24 @@ body {
 }
 
 .puzzle-peek {
-  position: absolute;
+  position: fixed;
   inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  background: transparent;
   z-index: 40;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 1.2rem;
+}
+
+.puzzle-peek:not([open]) {
+  display: none;
 }
 
 .puzzle-peek-dim {
@@ -1788,7 +1799,7 @@ body {
   object-fit: contain;
 }
 
-#crayon-retry-save, #paint-retry {
+#crayon-retry-save, #paint-retry, #puzzle-retry, #tidy-retry, #path-retry {
   position: absolute;
   z-index: 8;
   right: 1rem;

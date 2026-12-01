@@ -176,6 +176,7 @@
         </div>
         <div class="surf" aria-hidden="true"></div>
         <div class="tide" id="pools" aria-label="tide pools"></div>
+        <button id="tidy-retry" type="button" hidden>Retry finish</button>
       </section>
 
       <section id="path-screen" class="screen path-screen hidden" hidden>
@@ -195,6 +196,7 @@
             <p class="kid-hint" role="status"></p>
           </div>
         </div>
+        <button id="path-retry" type="button" hidden>Retry finish</button>
       </section>
 
       <section id="puzzle-screen" class="screen path-screen puzzle-screen hidden" hidden>
@@ -209,6 +211,7 @@
           </button>
           <button type="button" class="difficulty-toggle" data-change-difficulty aria-haspopup="dialog" aria-label="Change difficulty"></button>
         </div>
+        <button id="puzzle-retry" type="button" hidden>Retry finish</button>
         <div class="puzzle-stage">
           <button type="button" id="puzzle-preview" class="puzzle-preview" aria-label="finished picture">
             <img id="puzzle-preview-img" alt="" draggable="false" />
@@ -230,13 +233,13 @@
             </button>
             <span class="kid-hint" role="status"></span>
           </div>
-          <div id="puzzle-peek" class="puzzle-peek hidden" hidden>
+          <dialog id="puzzle-peek" class="puzzle-peek" aria-label="Finished picture">
             <button type="button" id="puzzle-peek-dim" class="puzzle-peek-dim" aria-label="close picture"></button>
             <div class="puzzle-peek-frame">
               <img id="puzzle-peek-img" alt="" draggable="false" />
-              <button type="button" id="puzzle-peek-close" class="puzzle-peek-close" aria-label="close picture">X</button>
+              <button type="button" id="puzzle-peek-close" class="puzzle-peek-close" aria-label="close picture" autofocus>X</button>
             </div>
-          </div>
+          </dialog>
         </div>
       </section>
 
@@ -279,7 +282,12 @@
             <img src="assets/icon-gallery.svg" alt="" width="36" height="36" />
           </button>
           <img class="sun small" src="assets/sun.png" alt="" aria-hidden="true" />
-          <button type="button" class="done-btn" id="crayon-done"><span aria-hidden="true">✓</span> Done</button>
+          <button type="button" class="done-btn" id="crayon-done">
+            <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+              <path d="M3 3h15l3 3v15H3z M7 3v6h9V3 M7 21v-8h10v8"/>
+            </svg>
+            <span>Done</span>
+          </button>
         </div>
         <div class="paint-stage">
           <div class="paint-page crayon-page" id="crayon-page">
@@ -354,6 +362,7 @@
     <script src="pilot.js"></script>
     <script src="picnic.js"></script>
     <script src="picnic-ui.js"></script>
+    <script src="sound-hunt-approvals.js"></script>
     <script src="sound-hunt-content.js"></script>
     <script src="sound-hunt.js"></script>
     <script src="sound-hunt-ui.js"></script>

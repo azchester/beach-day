@@ -26,6 +26,14 @@
           <button id="existing-account" type="button" class="family-link" hidden>Already have an account? Sign in</button>
         </form>
         <button id="open-recovery" type="button" class="family-link" hidden>Forgot your password?</button>
+        <details id="tablet-invitation" hidden>
+          <summary>Use an invitation</summary>
+          <form id="tablet-invite-form" class="family-form" method="post">
+            <label for="tablet-invite-link">Paste the invitation link from your email</label>
+            <input id="tablet-invite-link" type="url" autocapitalize="none" autocomplete="off" spellcheck="false" required />
+            <button type="submit" class="btn family-secondary">Continue with invitation</button>
+          </form>
+        </details>
       </section>
 
       <section id="recovery-panel" class="family-panel" aria-labelledby="recovery-title" hidden>
@@ -157,6 +165,10 @@
             <button type="submit" class="btn family-secondary">Save time zone</button>
           </form>
           <p><a class="family-link" href="/privacy">Privacy and retention policy</a></p>
+          <div id="account-consents" hidden>
+            <h3>Child permissions</h3>
+            <ul id="account-consent-list" class="portal-list"></ul>
+          </div>
           <form id="privacy-form" method="post" class="family-form">
             <h3>Privacy requests</h3>
             <label for="privacy-scope">Whose data?</label>
@@ -207,12 +219,13 @@
         <p><a href="/privacy" class="family-link" target="_blank" rel="noopener">Read the pilot privacy notice</a></p>
         <form id="consent-form" method="post" class="family-form">
           <label class="family-checkbox"><input type="checkbox" name="attested" required /> I’m the child’s parent or legal guardian, and I consent to the uses described for this scope.</label>
-          <label for="consent-file">Signed consent form (PDF)</label>
+          <label id="consent-file-label" for="consent-file">Signed consent form (PDF)</label>
           <input id="consent-file" type="file" accept="application/pdf,.pdf" required />
+          <p id="consent-email-note" class="family-note" hidden>We’ll send the confirmation to your verified caregiver email after a delay. This permission stays pending until the mail service accepts the confirmation.</p>
           <p id="consent-status" class="family-note" role="status"></p>
           <div class="family-actions">
             <button id="consent-cancel" type="button" class="btn family-secondary">Cancel</button>
-            <button type="submit" class="btn">Submit for review</button>
+            <button id="consent-submit" type="submit" class="btn">Submit for review</button>
           </div>
         </form>
       </dialog>

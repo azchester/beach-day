@@ -33,13 +33,6 @@
   const avatarStatus = byId("avatar-status");
   const portal = window.SnapdlyPortal?.createPortal({ api, run, refresh, message, childName, action });
   const nativeBackend = window.SnapdlyNative && document.querySelector('meta[name="snapdly-backend"]')?.content;
-  if (nativeBackend) {
-    document.querySelectorAll('a[href="/privacy"], a[href="/account-deletion"]').forEach(link => {
-      link.href = new URL(link.getAttribute("href"), nativeBackend);
-      link.target = "_blank";
-      link.rel = "noopener";
-    });
-  }
 
   function isTablet() {
     return window.SnapdlyNative === true || query.get("tablet") === "1" || state.kind === "tablet";
@@ -383,6 +376,7 @@
             ["photo", child.photoConsent, "Optional photo consent"]
           ]) {
             if (["confirmed", "approved"].includes(status)) continue;
+            if (status === "pending" && child[scope + "ConsentMethod"] === "email-plus") continue;
             const label = status === "pending" ? "Update signed " + scope + " form" : initial;
             const button = action(label, "family-link", () => portal.openConsent(child, scope));
             button.setAttribute("aria-label", label + " for " + childName(child));
@@ -393,7 +387,14 @@
       const photoAllowed = !pilot || ["confirmed", "approved"].includes(child.photoConsent);
       if (eligible && (child.hasAvatar || (photoAllowed && state.avatarMode !== "off"))) {
         const avatarLabel = child.hasAvatar ? "Manage avatar" : "Create avatar";
-        const avatarButton = action(avatarLabel, "family-link", () => openAvatar(child));
+        const avatarButton = nativeBackend ? document.createElement("a") : action(avatarLabel, "family-link", () => openAvatar(child));
+        if (nativeBackend) {
+          avatarButton.className = "family-link";
+          avatarButton.textContent = avatarLabel + " on the caregiver website";
+          avatarButton.href = new URL("/?view=children", nativeBackend).href;
+          avatarButton.target = "_blank";
+          avatarButton.rel = "noopener";
+        }
         avatarButton.setAttribute("aria-label", `${avatarLabel} for ${childName(child)}`);
         controls.append(avatarButton);
       }
@@ -457,6 +458,7 @@
       byId("account-submit").textContent = invite ? "Create caregiver account" : "Sign in";
       byId("invite-note").hidden = !invite;
       byId("existing-account").hidden = !invite;
+      byId("tablet-invitation").hidden = !state.pilot || !isTablet() || Boolean(invite);
       byId("report-sign-in-note").hidden = !window.SnapdlyPortal?.reportPath();
       byId("open-recovery").hidden = !state.pilot || Boolean(invite);
       byId("account-password").autocomplete = invite ? "new-password" : "current-password";
@@ -526,6 +528,25 @@
     clearInvite();
     await refresh();
   }));
+
+  byId("tablet-invite-form").addEventListener("submit", event => {
+    event.preventDefault();
+    run(event.submitter, async () => {
+      const input = byId("tablet-invite-link");
+      const link = URL.canParse(input.value.trim()) ? new URL(input.value.trim()) : null;
+      const token = link && new URLSearchParams(link.hash.slice(1)).get("invite");
+      if (!link || link.origin !== (nativeBackend || location.origin) || link.pathname !== "/" ||
+          link.username || link.password || !/^[A-Za-z0-9_-]{43}$/.test(token || "")) {
+        input.focus();
+        throw new Error("Paste the complete snapdly invitation link from your email.");
+      }
+      invite = token;
+      input.value = "";
+      byId("tablet-invitation").open = false;
+      await refresh(state);
+      byId("account-email").focus();
+    });
+  });
 
   byId("open-caregiver").addEventListener("click", () => {
     message("");

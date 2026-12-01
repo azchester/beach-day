@@ -76,6 +76,40 @@ function migratePilot(db, now) {
       WHERE report_id IS NULL AND lower(subject) IN ('verify your snapdly email address', 'reset your snapdly password')`).run(now + DAY);
     db.exec("UPDATE pilot_consents SET form = NULL, reference = NULL WHERE state != 'pending'");
   }
+  if (!info("pilot_consents").some(column => column.name === "method")) {
+    db.exec(`
+      ALTER TABLE pilot_consents ADD COLUMN method TEXT NOT NULL DEFAULT 'signed-form' CHECK(method IN ('signed-form','email-plus'));
+      ALTER TABLE pilot_consents ADD COLUMN delivery_id TEXT;
+      ALTER TABLE pilot_consents ADD COLUMN dispatched_at INTEGER;
+      ALTER TABLE pilot_consents ADD COLUMN bounced_at INTEGER;
+      CREATE UNIQUE INDEX pilot_consent_delivery ON pilot_consents(delivery_id) WHERE delivery_id IS NOT NULL;
+      CREATE TRIGGER pilot_consent_mail_deleted AFTER DELETE ON pilot_consents WHEN OLD.delivery_id IS NOT NULL BEGIN
+        DELETE FROM pilot_deliveries WHERE id = OLD.delivery_id;
+      END;
+      CREATE TRIGGER pilot_consent_mail_replaced AFTER UPDATE OF delivery_id ON pilot_consents
+        WHEN OLD.delivery_id IS NOT NULL AND NEW.delivery_id IS NOT OLD.delivery_id BEGIN
+        DELETE FROM pilot_deliveries WHERE id = OLD.delivery_id;
+      END;
+    `);
+  }
+  if (!info("pilot_consents").some(column => column.name === "authorized_uses")) {
+    db.exec("ALTER TABLE pilot_consents ADD COLUMN authorized_uses TEXT");
+  }
+  if (!info("pilot_inactivity").some(column => column.name === "notice_delivery_id")) {
+    db.exec(`
+      ALTER TABLE pilot_inactivity ADD COLUMN notice_delivery_id TEXT;
+      CREATE UNIQUE INDEX pilot_inactivity_delivery ON pilot_inactivity(notice_delivery_id) WHERE notice_delivery_id IS NOT NULL;
+      CREATE TRIGGER pilot_inactivity_mail_deleted AFTER DELETE ON pilot_inactivity WHEN OLD.notice_delivery_id IS NOT NULL BEGIN
+        DELETE FROM pilot_deliveries WHERE id = OLD.notice_delivery_id;
+      END;
+      CREATE TRIGGER pilot_inactivity_mail_replaced AFTER UPDATE OF notice_delivery_id ON pilot_inactivity
+        WHEN OLD.notice_delivery_id IS NOT NULL AND NEW.notice_delivery_id IS NOT OLD.notice_delivery_id BEGIN
+        DELETE FROM pilot_deliveries WHERE id = OLD.notice_delivery_id;
+      END;
+      UPDATE pilot_inactivity SET notice_at = NULL WHERE notice_at IS NOT NULL;
+      DELETE FROM pilot_deliveries WHERE state != 'sent' AND report_id IS NULL AND lower(subject) = 'a snapdly profile is scheduled to expire';
+    `);
+  }
   const duplicateReports = sql("SELECT report_id FROM pilot_deliveries WHERE report_id IS NOT NULL GROUP BY report_id HAVING count(*) > 1").all();
   for (const { report_id: report } of duplicateReports) {
     const [keep, ...duplicates] = sql(`SELECT id, state FROM pilot_deliveries WHERE report_id = ?

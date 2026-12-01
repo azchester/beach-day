@@ -115,6 +115,7 @@ Use the web caregiver portal for photo upload. The tablet supports account setup
 | Variable | Purpose |
 | --- | --- |
 | `SNAPDLY_PILOT` | Set to `1` to enable the pilot accounts, sync, reports, and consent rules. |
+| `SNAPDLY_CONSENT_METHOD`, `SNAPDLY_EMAIL_PLUS_DELAY_HOURS` | Consent defaults to `signed-form`. Select `email-plus` and set the approved positive delay in hours to enable delayed caregiver confirmations. |
 | `SNAPDLY_SYNTHETIC` | Set to `1` for a synthetic fixture with preview mail. It disables production relay settings. |
 | `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` | Exact private HTTPS origin for installed synthetic tests through a reverse proxy. The backend must bind to loopback. |
 | `PORT`, `HOST`, `SNAPDLY_ORIGIN` | Local bind and browser origin. Use HTTPS for a hosted service and set the exact public origin. |
@@ -157,6 +158,8 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 3. Reconnect. Within 60 seconds of backend acceptance, Sunny’s brief shows the original play date, the correction and the hint. Open the new saved report in the archive or use the link in the local preview inbox.
 4. Disconnect and reconnect once more, then reload the caregiver archive and preview inbox. The same report and one email remain. To replay an actual lost acknowledgement with the exact original attempt, use the browser acceptance command above. It interrupts the first response after server acceptance and verifies the retried upload.
 
+The tablet sends ordinary sync batches of up to 512 KiB. A larger individual board goes in a single authenticated JSON upload, with a 12 MiB UTF-8 request limit and up to 10,000 events. The server checks the byte limit as it reads, then validates the complete attempt and commits its events, progress, report and delivery intent atomically. It stores no temporary upload. A lost acknowledgement retries the same attempt and event IDs. An over-limit request stays on the tablet while other records continue to sync.
+
 ## Acceptance matrix
 
 **Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise touch input and separate sessions. The baseline at the prototype was 12 passing tests. The integrated unit and API suite has 55 passing tests.
@@ -179,4 +182,4 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 | iPad debug app | Passed, iPadOS 27.2 Simulator | Xcode 27.2 built and launched the iPad Pro 11-inch (M5) simulator app. The WebKit Inspector run covered landscape sign-in, a Paint correction and hint, offline finish, process termination, and reconnection to one immutable saved report and preview delivery. Physical-device and store distribution checks are unverified. |
 | Local inference, avatars and mail | Passed, synthetic integration | The authenticated services ran a real local text model and an image-model benchmark using fictional art. The [operations suite](../test/pilot-operations.test.js) checks payload validation, draft expiry, failed replacement and restart-safe delivery. Approved avatar weights, production host and provider, consent eligibility and store checks remain release gates. |
 
-Use only synthetic families until all release gates are verified and invitations are authorized.
+Use the [store listing drafts and reviewer walkthrough](store-review.md) to prepare a signed candidate for review. Use only synthetic families until all release gates are verified and invitations are authorized.

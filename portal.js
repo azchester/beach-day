@@ -136,7 +136,7 @@
       firstResponses(earlier) + " to " + firstResponses(latest) + ".";
   }
 
-  function evidenceNodes(report) {
+  function evidenceNodes(report, savedActivity) {
     const nodes = [];
     if (report.summary) nodes.push(element("p", report.summary));
     const activities = report.activities || [];
@@ -149,8 +149,9 @@
         const minutes = (activity.activeMs ?? observations.reduce((total, item) => total + (item.evidence?.foregroundMs || item.evidence?.activeMs || 0), 0)) / 60_000;
         const totalVisits = activity.visits ?? observations.length;
         const duration = minutes > 0 && minutes < 1 ? "under 1 minute" : count(Math.round(minutes), "minute");
-        card.append(element("p", count(totalVisits, "visit") + " · " + duration + " of foreground time"));
-        if (activity.completed) card.append(element("p", "Finished " + count(activity.completed, "page") + "."));
+        const finished = activity.finishedPage || (savedActivity === "crayon" && activity.completed > 0);
+        if (!finished || totalVisits || minutes) card.append(element("p", count(totalVisits, "visit") + " · " + duration + " of foreground time"));
+        if (finished) card.append(element("p", "Finished a page."));
       } else {
         if (activity.skill || activity.activity === "paint") labelAndValue(card, "Practiced", activity.skill || "Visually matching identical marks");
         const history = element("ul", "", "observations");
@@ -164,7 +165,7 @@
           history.append(item);
         }
         card.append(history);
-        const trend = activity.trend || (activity.activity === "paint" && paintTrend(observations));
+        const trend = Object.hasOwn(activity, "trend") ? activity.trend : activity.activity === "paint" && paintTrend(observations);
         if (observations.length) card.append(element("p", trend || "More practice needed to show a trend.", "family-note"));
       }
       if (activity.nextStep) labelAndValue(card, "Try together", activity.nextStep);
@@ -345,9 +346,12 @@
         if (recheck && !byId("saved-evidence").hidden && byId("saved-evidence").childElementCount) return;
         byId("saved-report-title").textContent = reportTitle(report) + (name ? " · " + name : "");
         byId("saved-report-meta").textContent = periodLabel(report.from, report.to) + " · Generated " + timeLabel(report.generatedAt, snapshot.timeZone);
-        byId("saved-evidence").replaceChildren(...evidenceNodes(snapshot));
+        byId("saved-evidence").replaceChildren(...evidenceNodes(snapshot, report.kind === "activity" && report.activity));
         message("", byId("saved-report-status"));
-        if (!archiveProfiles.some(child => child.id === report.childId)) archiveProfiles.push({ id: report.childId, label: name || "Archived child" });
+        if (!archiveProfiles.some(child => child.id === report.childId)) {
+          archiveProfiles.push({ id: report.childId, label: name || "Archived child" });
+          syncChildren();
+        }
         byId("archive-privacy").dataset.childId = report.childId;
         byId("archive-privacy").hidden = false;
       } catch (error) {
@@ -469,8 +473,8 @@
         const rows = requests.map(request => {
           const row = element("li");
           row.append(element("strong", privacyActions[request.action] || "Privacy request"));
-          const target = [...byId("privacy-scope").options].find(option => option.value === request.childId)?.textContent;
-          row.append(element("p", (target || (request.scope === "household" ? "Household account" : "Child profile")) + " · " + privacyStatus(request)));
+          const target = [...byId("privacy-scope").options].find(option => option.value === (request.childId || ""))?.textContent;
+          row.append(element("p", (target || "Child profile") + " · " + privacyStatus(request)));
           const when = request.closedAt
             ? " · Closed " + timeLabel(request.closedAt, state.timeZone)
             : request.expectedBy ? " · Expected by " + timeLabel(request.expectedBy, state.timeZone) : "";
@@ -494,12 +498,13 @@
       const selected = [...byId("privacy-scope").options].find(option => option.value === target);
       if (!selected) return;
       const scope = target ? "child" : "household";
+      const requestId = crypto.randomUUID();
       buildConfirmation({
         title: privacyActions[privacyAction] + "?",
         detail: "This request applies to " + selected.textContent + ". The pilot operator will verify the request before fulfilling it.",
         label: "Send request",
         work: async () => {
-          const result = await api("parent/privacy", { scope, childId: target || undefined, action: privacyAction });
+          const result = await api("parent/privacy", { requestId, scope, childId: target || undefined, action: privacyAction });
           const request = result.request || result;
           const timing = request.expectedBy ? " Expected by " + timeLabel(request.expectedBy, state.timeZone) + "." : " The operator will confirm the timing after verification.";
           message("Request received. Reference " + request.id + "." + timing);
@@ -509,12 +514,19 @@
     }
 
     function openConsent(child, scope) {
-      consentTarget = { childId: child.id, scope };
+      const method = child[scope + "ConsentMethod"] || "signed-form";
+      const byEmail = method === "email-plus";
+      consentTarget = { childId: child.id, scope, method };
       byId("consent-title").textContent = (scope === "core" ? "Core play consent" : "Optional photo consent") + " for " + childName(child);
       byId("consent-purpose").textContent = scope === "core"
         ? "Allow snapdly to record play for this profile, remember progress, and share learning reports with your caregiver account."
         : "Allow snapdly to use a supplied photo to create an illustrated avatar. With confirmed core consent, your child can play with the default character.";
       byId("consent-form").reset();
+      byId("consent-file").required = !byEmail;
+      byId("consent-file").hidden = byEmail;
+      byId("consent-file-label").hidden = byEmail;
+      byId("consent-email-note").hidden = !byEmail;
+      byId("consent-submit").textContent = byEmail ? "Give permission" : "Submit for review";
       message("", byId("consent-status"));
       byId("consent-dialog").showModal();
     }
@@ -542,6 +554,12 @@
         updateDevices();
       }
       if (view === "account") {
+        byId("account-consents").hidden = !state.children.length;
+        byId("account-consent-list").replaceChildren(...state.children.map(child => {
+          const row = element("li");
+          row.append(element("strong", childName(child)), element("p", consentSummary(child)));
+          return row;
+        }));
         byId("household-zone").value = state.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
         byId("privacy-scope").value = requestedTarget;
         requestedTarget = "";
@@ -575,6 +593,7 @@
         byId("privacy-action").replaceChildren();
         byId("devices-list").replaceChildren();
         byId("privacy-list").replaceChildren();
+        byId("account-consent-list").replaceChildren();
         if (byId("portal-confirm").open) byId("portal-confirm").close();
         if (byId("consent-dialog").open) byId("consent-dialog").close();
         byId("consent-form").reset();
@@ -673,26 +692,29 @@
     byId("consent-cancel").addEventListener("click", () => consentDialog.close());
     byId("consent-form").addEventListener("submit", async event => {
       event.preventDefault();
+      const target = consentTarget;
+      const byEmail = target?.method === "email-plus";
       const file = byId("consent-file").files[0];
-      if (!file) return;
-      if (file.size > 5 * 1024 * 1024) {
+      if (!target || (!byEmail && !file)) return;
+      if (!byEmail && file.size > 5 * 1024 * 1024) {
         message("Choose a signed PDF smaller than 5 MB.", byId("consent-status"));
         return;
       }
       const button = event.submitter;
       button.disabled = true;
-      message("Submitting signed form…", byId("consent-status"));
+      message(byEmail ? "Submitting permission…" : "Submitting signed form…", byId("consent-status"));
       try {
-        const form = await new Promise((resolve, reject) => {
+        const form = byEmail ? undefined : await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.addEventListener("load", () => resolve(reader.result.split(",")[1]), { once: true });
           reader.addEventListener("error", () => reject(new Error("The selected file couldn’t be read.")), { once: true });
           reader.readAsDataURL(file);
         });
-        await api("parent/consent", { ...consentTarget, form, attested: true });
+        await api("parent/consent", { ...target, form, attested: true });
         consentDialog.close();
         await refresh();
-        message("Signed form submitted. Check setup status after the pilot operator reviews it.");
+        message(byEmail ? "Permission submitted. Check setup status after the confirmation email is sent."
+          : "Signed form submitted. Check setup status after the pilot operator reviews it.");
       } catch (error) {
         message(error.message, byId("consent-status"));
         reportSessionProblem(error);

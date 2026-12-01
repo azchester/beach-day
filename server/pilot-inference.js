@@ -51,9 +51,10 @@ function localBriefInterpreter(origin, fetchModel = fetch, token) {
   if (!origin) return null;
   const cache = new Map();
   return function interpret(report) {
-    if (!report.activities.length) return report;
-    const facts = report.activities.map(factsFor);
-    const choices = report.activities.map((activity, i) => sentences(activity.title, facts[i]));
+    const assessed = report.activities.filter(activity => activity.activity !== "crayon");
+    if (!assessed.length) return report;
+    const facts = assessed.map(factsFor);
+    const choices = assessed.map((activity, i) => sentences(activity.title, facts[i]));
     const input = facts.map((item, i) => ({ ...item, options: Object.keys(choices[i]) }));
     const key = createHash("sha256").update(JSON.stringify(input)).digest("hex");
     const existing = cache.get(key);

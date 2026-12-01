@@ -108,6 +108,7 @@
 
   function visibility() {
     if (!current?.clock) return;
+    if (document.hidden) cancelGesture(current);
     current.clock = { total: visibleTime(current), since: performance.now(), paused: document.hidden };
   }
 
@@ -123,6 +124,7 @@
 
   function close() {
     if (!current) return;
+    cancelGesture(current);
     submitBoard(current, "left");
     clearTimeout(current.hintTimer);
     document.removeEventListener("visibilitychange", visibility);
@@ -137,8 +139,10 @@
   }
 
   function picker(game) {
+    cancelGesture(game);
     submitBoard(game, "left");
     game.visit = null;
+    game.activity = null;
     game.board = null;
     game.clock = null;
     const layout = el("div", "", "picnic-picker");
@@ -174,6 +178,7 @@
   }
 
   function selectRound(game, round) {
+    cancelGesture(game);
     submitBoard(game, "left");
     game.run.selected = round;
     game.pilot?.preference?.(game.activity, "round", round);
@@ -182,6 +187,7 @@
   }
 
   async function selectActivity(game, activity) {
+    cancelGesture(game);
     submitBoard(game, "left");
     game.activity = activity;
     try {
@@ -238,8 +244,9 @@
     };
     if (offer) Object.assign(evidence, { adaptiveFrom: offer.from, adaptiveTo: offer.to });
     game.attempt = game.pilot?.begin(game.activity, {
-      runId: game.run.id, contentId: `round-${round}`, contentVersion: 1, evidence
+      runId: game.run.id, contentId: `round-${round}`, contentVersion: 2, evidence
     });
+    game.pilot?.checkpointRun?.(game.attempt, game.run);
     game.clock = { total: 0, since: performance.now(), paused: document.hidden };
     game.openingGuide = game.activity === SERVE && round === 1 && mode === "ordinary";
     renderControls(game);
@@ -286,10 +293,18 @@
       hint.append(image);
       heading.append(hint);
     }
+    const other = game.activity === SET ? SERVE : SET;
+    const switchActivity = pictureButton(other, () => selectActivity(game, other));
+    switchActivity.classList.add("picnic-switch");
+    heading.append(switchActivity);
     const rounds = el("nav", "", "picnic-rounds");
     rounds.setAttribute("aria-label", "Picnic rounds");
     for (const round of [...game.run.unlocked].sort((a, b) => a - b)) {
       const control = button(String(round), () => selectRound(game, round));
+      const dots = el("span", "", "picnic-round-dots");
+      dots.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < round; i++) dots.append(el("i"));
+      control.prepend(dots);
       control.setAttribute("aria-label", `Round ${round}`);
       if (game.board?.round === round) control.setAttribute("aria-current", "step");
       rounds.append(control);
@@ -298,7 +313,6 @@
     if (returning) {
       const finish = el("div", "", "picnic-actions");
       finish.append(el("p", "You finished this picnic!"), button("↻ Play again from Round 1", () => playAgain(game)));
-      finish.append(pictureButton(game.activity === SET ? SERVE : SET, () => selectActivity(game, game.activity === SET ? SERVE : SET)));
       game.screen.append(finish);
       return;
     }
@@ -445,7 +459,10 @@
   }
 
   function cancelPointer(game, event) {
-    if (!game.pointer || game.pointer.id !== event.pointerId) return;
+    if (game.pointer?.id === event.pointerId) cancelGesture(game);
+  }
+
+  function cancelGesture(game) {
     const item = game.drag?.item;
     game.pointer = null;
     game.drag = null;
@@ -476,7 +493,7 @@
   }
 
   function showHint(game) {
-    if (game.board.complete) return;
+    if (game.board.complete || game.pointer) return;
     activityClock(game);
     const event = Model.hint(game.board, game.selected);
     record(game, event);
@@ -536,6 +553,7 @@
 
   function finishBoard(game) {
     const { board, visit, run } = game;
+    const cleanBefore = visit.clean;
     const credit = Model.applyBoard(run, visit, board);
     let passed = false;
     if (board.mode === "readiness") {
@@ -559,8 +577,11 @@
         return event.completeSeat ? ["complete-seat"] : [];
       });
       visit.recent.push({ ...evidence, errors });
+      if (visit.recent.length > 2) visit.recent.shift();
     }
-    submitBoard(game, "completed", { roundCleared: credit.cleared, adaptivePassed: passed }, credit.finished ? run.id : undefined);
+    game.pilot?.checkpointRun?.(game.attempt, run);
+    submitBoard(game, "completed", { cleanBefore, cleanAfter: visit.clean, roundCleared: credit.cleared,
+      ...(board.mode === "readiness" ? { adaptivePassed: passed } : {}) }, credit.finished ? run.id : undefined);
     renderControls(game);
     game.statusNode.textContent = credit.finished ? "Picnic complete!" : "Every place is ready!";
     game.screen.classList.add("picnic-celebrate");
@@ -585,8 +606,13 @@
         }));
       }).catch(() => {});
     }
-    const other = game.activity === SET ? SERVE : SET;
-    game.actions.append(button(activityName[other], () => selectActivity(game, other)));
+    const nextTurn = game.actions.querySelector("button");
+    if (nextTurn) {
+      const arrow = el("img");
+      arrow.src = "assets/icon-replay-arrow.png";
+      arrow.alt = "";
+      nextTurn.prepend(arrow);
+    }
   }
 
   function open(screen, { onExit, pilot, avatar, childId, recommend } = {}) {

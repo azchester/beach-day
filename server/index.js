@@ -31,7 +31,7 @@ const staticFiles = new Set([
   "styles.css", "family.css", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
   "puzzle-layout.js", "menu.js", "paint-layouts.js", "paint.js", "crayon.js", "kid.js", "sound.js", "favicon.ico",
   "pilot.js", "paint-progress.js", "portal.js", "picnic.js", "picnic-ui.js", "picnic.css", "sound-hunt.js",
-  "sound-hunt-ui.js", "sound-hunt-content.js", "sound-hunt.css", "pilot-games.js", "crayon-downloads.js",
+  "sound-hunt-ui.js", "sound-hunt-approvals.js", "sound-hunt-content.js", "sound-hunt.css", "pilot-games.js", "crayon-downloads.js",
   "crab-boards.js", "crab-pilot.js", "tidy-pilot.js"
 ]);
 const contentTypes = {
@@ -147,6 +147,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
   now = Date.now, pilotProvider, interpretBrief, recommendGame, runPilotJobs = true }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
+  if (pilot && !pilot.allowSoundFixtures) require("../scripts/check-sound-approvals").checkSoundApprovals();
   const avatars = renderAvatar ? createAvatarDrafts({
     render: renderAvatar, now, draftLifetime: pilot ? 24 * 60 * 60 * 1000 : undefined,
     canUse: pilot && (async childId => {
@@ -344,7 +345,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         throttle(`register:${ip}`, 12);
         const email = emailAddress(body.email);
         const password = credentialPassword(body.password, true);
-        if (!store.inviteAvailable(body.invite, pilot ? email : undefined)) throw new HttpError(400, "This invitation is invalid, expired, or already used.");
+        if (!store.inviteAvailable(body.invite, pilot ? email : undefined)) throw new HttpError(400, "This invitation is invalid, expired, or already used. Sign in if you have an account, or ask the organizer for a fresh invitation.");
         if (pilot && body.timeZone && !validZone(body.timeZone)) throw new HttpError(400, "Choose a valid time zone.");
         const householdId = store.redeemInvite(body.invite, email, await passwordHash(password), pilot ? email : undefined);
         if (!householdId) throw new HttpError(409, "This invite could not be used. If you already have an account, sign in.");
@@ -404,6 +405,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
           throw new HttpError(400, "Choose a picture and enter a nickname of up to 32 characters.");
         }
         if (pilot && body.ageConfirmed !== true) throw new HttpError(400, "Confirm the child is four at enrollment.");
+        if (pilot && body.nickname.trim()) throw new HttpError(400, "Start with a profile picture. Add the child's nickname after core consent is confirmed.");
         return json(res, 201, store.addChild(session.household_id, body.nickname.trim(), body.icon));
       }
       case "/api/player/select": {

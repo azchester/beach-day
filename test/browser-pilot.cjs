@@ -26,6 +26,19 @@ async function main() {
 
   // Start with an existing queue encryption key, as on a returning browser tablet.
   await tablet.goto(origin + "/?tablet=1");
+  const invitation = tablet.locator("#tablet-invitation");
+  await invitation.locator("summary").click();
+  const token = "t".repeat(43);
+  const linkField = tablet.getByLabel("Paste the invitation link from your email");
+  await linkField.fill("https://unrelated.example.test/#invite=" + token);
+  await tablet.getByRole("button", { name: "Continue with invitation" }).click();
+  await tablet.getByText("Paste the complete snapdly invitation link from your email.").waitFor();
+  await linkField.fill(origin + "/#invite=" + token);
+  await tablet.getByRole("button", { name: "Continue with invitation" }).click();
+  await tablet.getByRole("heading", { name: "Set up your household" }).waitFor();
+  assert.ok(!tablet.url().includes(token), "Pasting an invitation does not put the token in browser history");
+  await tablet.getByRole("button", { name: "Already have an account? Sign in" }).click();
+  await tablet.getByRole("heading", { name: "Caregiver sign-in" }).waitFor();
   await tablet.evaluate(async () => {
     const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
     const database = await new Promise((resolve, reject) => {

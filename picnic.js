@@ -199,6 +199,10 @@
       clean: board.complete && board.mistakes === 0, guidance: board.guidance,
       independent: placements.filter(event => event.response === 1 && !event.assisted).length,
       requiredZones: required.map(zone => zone.id),
+      seats: board.seats.map(seat => ({
+        id: seat.id, character: seat.character || "practice", arrival: seat.arrival,
+        startsComplete: !seat.zones.some(zone => zone.required)
+      })),
       guests: board.seats.map(seat => seat.character).filter(Boolean),
       guestExemplar: firstGuest?.character, guestSeatId: firstGuest?.id, basketOrder: [...board.order],
       seatsCompleted: board.seats.filter(seat => seat.zones.some(zone => zone.required) && seat.zones.every(zone => zone.occupied)).map(seat => seat.id)

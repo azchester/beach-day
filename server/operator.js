@@ -9,17 +9,17 @@ const { operatorIdentity, openAudit } = require("./operator-audit");
 
 const staffRoles = new Map([
   ["invite", "invites"],
-  ["consent-queue", "consent"], ["export-form", "consent"], ["approve", "consent"], ["needs-correction", "consent"],
+  ["consent-queue", "consent"], ["export-form", "consent"], ["approve", "consent"], ["needs-correction", "consent"], ["consent-bounce", "consent"],
   ["privacy-queue", "privacy"], ["export-data", "privacy"], ["fulfill", "privacy"]
 ]);
 
 async function operatorAction({ store, identity, audit, origin, output = process.stdout }, action, args) {
   const role = staffRoles.get(action);
-  if (!role) throw new Error("Choose invite, consent-queue, export-form, approve, needs-correction, privacy-queue, export-data, or fulfill.");
+  if (!role) throw new Error("Choose invite, consent-queue, consent-bounce, export-form, approve, needs-correction, privacy-queue, export-data, or fulfill.");
   const pilot = store.pilot;
   const [subject, scope, reference] = args;
   const consentScope = role === "consent" && ["core", "photo"].includes(scope) ? scope : null;
-  const auditReference = role === "privacy" ? subject : role === "consent" ? reference : scope;
+  const auditReference = role === "privacy" ? subject : role === "consent" && action !== "consent-bounce" ? reference : scope;
   const id = audit.begin({
     actor: identity.actor, action, scope: consentScope || (role === "invites" ? "household" : role),
     reference: isUuid(auditReference) ? auditReference : null
@@ -39,6 +39,12 @@ async function operatorAction({ store, identity, audit, origin, output = process
     if (action === "invite") {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(subject || "") || !isUuid(scope)) throw new Error("Provide a caregiver email and an opaque case UUID.");
       response = `${origin}/#invite=${store.issueInvite(subject)}\n`;
+    } else if (action === "consent-bounce") {
+      if (!isUuid(subject) || !isUuid(scope)) throw new Error("Provide the bounced delivery UUID and an opaque case UUID.");
+      const restricted = await pilot.restrictBouncedConsent(subject);
+      if (!restricted) throw new Error("No current consent matches the bounced delivery.");
+      audit.setScope(id, restricted);
+      response = "Restricted the affected permission. Ask the caregiver to confirm through signed-form review.\n";
     } else if (action === "approve" || action === "needs-correction") {
       if (!isUuid(subject) || !consentScope || !isUuid(reference)) throw new Error("Provide CHILD_UUID core|photo CASE_UUID.");
       const decision = action === "approve" ? "confirmed" : "needs-correction";
