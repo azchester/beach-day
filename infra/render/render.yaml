@@ -31,31 +31,11 @@ services:
         value: "off"
       - key: SNAPDLY_CONSENT_METHOD
         value: signed-form
-      - key: SNAPDLY_MAIL_ORIGIN
-        value: http://127.0.0.1:8770
-      - key: SNAPDLY_REMOVAL_ORIGIN
-        value: http://127.0.0.1:8771
+      - key: SNAPDLY_LOCAL_REMOVALS
+        value: "1"
+      - key: SNAPDLY_RESEND_FROM
+        value: "Snapdly <pilot@notify.snapdly.com>"
       - key: SNAPDLY_ACCOUNT_MAIL_KEY
         sync: false
-      - key: SNAPDLY_MAIL_TOKEN
-        sync: false
-      - key: SNAPDLY_REMOVAL_ID
-        sync: false
-      - key: SNAPDLY_REMOVAL_READ_TOKEN
-        sync: false
-      - key: SNAPDLY_MAIL_SSH_HOST
-        sync: false
-      - key: SNAPDLY_MAIL_SSH_USER
-        sync: false
-      - key: SNAPDLY_MAIL_SSH_PRIVATE_KEY
-        sync: false
-      - key: SNAPDLY_MAIL_SSH_KNOWN_HOSTS
-        sync: false
-      - key: SNAPDLY_REMOVAL_SSH_HOST
-        sync: false
-      - key: SNAPDLY_REMOVAL_SSH_USER
-        sync: false
-      - key: SNAPDLY_REMOVAL_SSH_PRIVATE_KEY
-        sync: false
-      - key: SNAPDLY_REMOVAL_SSH_KNOWN_HOSTS
+      - key: RESEND_API_KEY
         sync: false

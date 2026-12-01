@@ -56,11 +56,14 @@ function openReceipts(path) {
   }
 }
 
-function createResendAdapter({ secret, database, apiKey, from, webhookSecret, requestEmail = fetch, now = Date.now }) {
-  const webhook = new Webhook(webhookSecret);
+function createResendProvider({ database, apiKey, from, requestEmail = fetch, now = Date.now }) {
+  if (!from?.trim() || /[\x00-\x1f\x7f]/.test(from)) throw new Error("Set SNAPDLY_RESEND_FROM to the verified sender.");
   const receipts = openReceipts(database);
 
-  async function send(payload, digest) {
+  async function send({ id: deliveryId, ...messageFields }) {
+    if (!isUuid(deliveryId)) throw new ServiceError(400, "Invalid delivery ID.");
+    const payload = deliveryPayload(deliveryId, messageFields, false);
+    const digest = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
     const { id, recipient, subject, message } = payload;
     if (!receipts.register(id, digest)) {
       const receipt = receipts.read(id);
@@ -90,6 +93,25 @@ function createResendAdapter({ secret, database, apiKey, from, webhookSecret, re
     receipts.accept(id, accepted.id, now(), false);
   }
 
+  return {
+    send,
+    async lookup(id) {
+      const receipt = receipts.read(id);
+      if (!receipt) return false;
+      if (!receipt.provider_id) throw new ServiceError(503, "Delivery is awaiting verified acceptance.");
+      return true;
+    },
+    acceptEvent(id, providerId, time, bounced) {
+      if (receipts.read(id)) receipts.accept(id, providerId, time, bounced);
+    },
+    close: receipts.close
+  };
+}
+
+function createResendAdapter({ secret, webhookSecret, ...options }) {
+  const webhook = new Webhook(webhookSecret);
+  const provider = createResendProvider(options);
+
   async function receive(request) {
     expectType(request, "application/json");
     const body = await readBytes(request, 64 * 1024);
@@ -104,10 +126,10 @@ function createResendAdapter({ secret, database, apiKey, from, webhookSecret, re
     }
     const id = event?.data?.tags?.[deliveryTag];
     if (!["email.sent", "email.delivered", "email.bounced"].includes(event?.type) ||
-        !isUuid(id) || !isUuid(event.data.email_id) || !receipts.read(id)) return;
+        !isUuid(id) || !isUuid(event.data.email_id)) return;
     const timestamp = Date.parse(event.created_at);
     if (!Number.isFinite(timestamp)) throw new ServiceError(400, "Invalid webhook timestamp.");
-    receipts.accept(id, event.data.email_id, timestamp, event.type === "email.bounced");
+    provider.acceptEvent(id, event.data.email_id, timestamp, event.type === "email.bounced");
   }
 
   const server = createServer(async (request, response) => {
@@ -121,14 +143,10 @@ function createResendAdapter({ secret, database, apiKey, from, webhookSecret, re
       const id = /^\/v1\/mail\/([a-f0-9-]{36})$/.exec(path)?.[1];
       if (!isUuid(id) || !["GET", "PUT"].includes(request.method)) throw new ServiceError(404, "Route unavailable.");
       if (request.method === "GET") {
-        const receipt = receipts.read(id);
-        if (!receipt) throw new ServiceError(404, "No accepted delivery.");
-        if (!receipt.provider_id) throw new ServiceError(503, "Delivery is awaiting verified acceptance.");
+        if (!await provider.lookup(id)) throw new ServiceError(404, "No accepted delivery.");
       } else {
         expectType(request, "application/json");
-        const payload = deliveryPayload(id, await readJson(request, 64 * 1024), false);
-        const digest = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
-        await send(payload, digest);
+        await provider.send({ ...await readJson(request, 64 * 1024), id });
       }
       return reply(response, 200, { accepted: true });
     } catch (error) {
@@ -136,7 +154,7 @@ function createResendAdapter({ secret, database, apiKey, from, webhookSecret, re
       return fail(response, error);
     }
   });
-  server.once("close", () => receipts.close());
+  server.once("close", () => provider.close());
   return server;
 }
 
@@ -160,7 +178,6 @@ if (require.main === module) {
   } else {
     if (process.argv.length !== 2) throw new Error("Choose initialize, bounces, or start without an argument.");
     const from = env.SNAPDLY_RESEND_FROM;
-    if (!from?.trim() || /[\x00-\x1f\x7f]/.test(from)) throw new Error("Set SNAPDLY_RESEND_FROM to the verified sender.");
     const bind = address(env.SNAPDLY_RESEND_HOST, env.SNAPDLY_RESEND_PORT, 8774);
     createResendAdapter({
       secret: token(env.SNAPDLY_RELAY_UPSTREAM_TOKEN, "SNAPDLY_RELAY_UPSTREAM_TOKEN"),
@@ -172,4 +189,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { createResendAdapter, initializeReceipts };
+module.exports = { createResendAdapter, createResendProvider, initializeReceipts };

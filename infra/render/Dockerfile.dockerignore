@@ -16,8 +16,6 @@
 !/scripts/
 !/scripts/check-sound-approvals.js
 !/infra/
-!/infra/pilot-host/
-!/infra/pilot-host/check.js
 !/infra/render/
 !/infra/render/Dockerfile
 !/infra/render/nginx.conf.template

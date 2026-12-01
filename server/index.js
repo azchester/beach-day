@@ -15,6 +15,7 @@ const { validZone } = require("./pilot-store");
 const { UUID } = require("./pilot-evidence");
 const { makePilotApi, deviceMetadata } = require("./pilot-http");
 const { previewProvider, localMailProvider, createDeliveryWorker } = require("./pilot-mail");
+const { createResendProvider } = require("../services/resend-mail");
 const { localBriefInterpreter, localGameRecommender } = require("./pilot-inference");
 
 const root = resolve(__dirname, "..");
@@ -603,11 +604,13 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
 async function main() {
   process.umask(0o077);
   const config = settings();
+  const resend = config.mail.resend && createResendProvider(config.mail.resend);
   const store = openStore(config.database, Date.now, config.pilot);
   try {
     await store.pilot?.reconcile();
   } catch (error) {
     store.close();
+    resend?.close();
     throw error;
   }
   const server = makeServer({
@@ -620,13 +623,16 @@ async function main() {
     renderAvatar: avatarRenderer(config.avatar),
     interpretBrief: localBriefInterpreter(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
     recommendGame: localGameRecommender(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
-    pilotProvider: config.pilot && (
+    pilotProvider: config.pilot && (resend || (
       config.mail.previewDir ? previewProvider(config.mail.previewDir)
         : config.mail.localOrigin && localMailProvider(config.mail.localOrigin, config.mail.localToken)
-    )
+    ))
   });
   server.listen(config.port, config.host, () => console.log(`snapdly is ready at ${config.origin}`));
-  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => store.close()));
+  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => {
+    store.close();
+    resend?.close();
+  }));
 }
 
 if (require.main === module) main().catch(error => {
