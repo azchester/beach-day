@@ -1,0 +1,27 @@
+[Unit]
+Description=Snapdly Resend mail adapter
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/snapdly-mail
+StartLimitIntervalSec=0
+
+[Service]
+User=snapdly-resend
+Group=snapdly-resend
+WorkingDirectory=/opt/snapdly/app
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/snapdly/resend.env
+ExecStartPre=/usr/bin/mountpoint -q /srv/snapdly-mail
+ExecStart=/usr/bin/env node services/resend-mail.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/snapdly-mail/resend
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

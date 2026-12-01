@@ -7,10 +7,10 @@ Render terminates HTTPS for `beta.snapdly.com` and forwards to nginx on the publ
 ## Prepare the two private services
 
 1. **Removal authority.** On an independently operated host, install the approved revision, give the ledger and checkpoint witness separate durable volumes, and provision distinct read and write tokens. With writers paused, initialize the authority once and record its UUID and checkpoint. Start the authority on `127.0.0.1:8771`. Preserve the live witness through restores. [Authority setup](../pilot-host/README.md) · [Initialization and recovery](../../docs/pilot-operations.md#establish-the-removal-authority)
-2. **Mail.** Run the relay on `127.0.0.1:8770` with its own durable receipt database. Connect its upstream to an approved provider adapter that can look up acceptance by delivery UUID after retries and restarts. Test delivery to a reserved recipient, acceptance lookup and bounce handling. Keep SMTP/provider credentials on the mail host. [Relay configuration](../pilot-host/mail.env.example) · [Provider contract](../../docs/pilot-operations.md#connect-an-approved-mail-provider)
+2. **Mail.** Run the relay on `127.0.0.1:8770` with its own durable receipt database. The Resend adapter records acceptance by delivery UUID and reconciles signed events. Test delivery to a reserved recipient, acceptance lookup and bounce handling. Keep provider credentials on the mail host. [Resend setup](../pilot-host/resend.md) · [Provider contract](../../docs/pilot-operations.md#connect-an-approved-mail-provider)
 3. **SSH.** Give each forward its own key and restricted account. On each SSH server, allow local forwarding only to the matching loopback port. Disable sessions, remote forwarding, and agent and X11 forwarding for that account. Allow inbound TCP 22 from the Render service's applicable outbound addresses. Verify the server key through an independent trusted channel before recording its OpenSSH `known_hosts` entry. Confirm each destination is reachable from Render.
 
-Enter these values in Render's secret fields. Keep private keys and tokens out of commits, tickets, and chat.
+The [AWS dependency stack](../aws/pilot-dependencies/README.md) can provision the two private-service hosts. Enter these values in Render's secret fields. Keep private keys and tokens out of commits, tickets, and chat.
 
 | Input | Source |
 | --- | --- |
