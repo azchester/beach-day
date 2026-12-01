@@ -1,16 +1,9 @@
 /**
- * Menu helpers: crab offset and game ids from the exhibit cards.
+ * Game ids from the menu cards.
  * Works in Node (tests) and the browser (window.BeachMenu).
  */
 (function (root) {
   "use strict";
-
-  function crabOffsetPx(menuRect, cardRect) {
-    if (!menuRect || !cardRect) return 0;
-    var menuMid = menuRect.left + menuRect.width / 2;
-    var cardMid = cardRect.left + cardRect.width / 2;
-    return cardMid - menuMid;
-  }
 
   function gameIds(cards) {
     var ids = [];
@@ -24,7 +17,6 @@
   }
 
   var BeachMenu = {
-    crabOffsetPx: crabOffsetPx,
     gameIds: gameIds
   };
 
