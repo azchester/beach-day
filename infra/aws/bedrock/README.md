@@ -20,7 +20,19 @@ If root is your only login, enable root MFA. In **IAM → Users**, create a name
 
 ## Provision the authoring project
 
-Use AWS CloudShell in US East (N. Virginia), or AWS CLI 2.42.0 or newer with a signed-in deployment profile. On a workstation, select that profile with `AWS_PROFILE`. CloudShell uses your console identity. The deployment identity needs permission to create a Bedrock project, read its regional invocation logging configuration and deploy a CloudFormation stack containing an IAM role with an inline policy. Run the examples from the repository root.
+Bedrock projects require AWS CLI 2.42.0 or newer, including in CloudShell. Check support with `aws bedrock create-project --generate-cli-skeleton input`. This only prints the local request format. If it reports an invalid command, install the current AWS CLI in a temporary directory for this CloudShell session. [AWS CLI Linux installer](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+
+```sh
+cli_dir=$(mktemp -d) &&
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o "$cli_dir/cli.zip" &&
+  unzip -q "$cli_dir/cli.zip" -d "$cli_dir" &&
+  "$cli_dir/aws/install" --install-dir "$cli_dir/install" --bin-dir "$cli_dir/bin" &&
+  export PATH="$cli_dir/bin:$PATH" &&
+  aws --version &&
+  aws bedrock create-project --generate-cli-skeleton input >/dev/null
+```
+
+Use CloudShell in US East (N. Virginia) with your console identity. On a workstation, select a signed-in deployment profile with `AWS_PROFILE`. The deployment identity needs permission to create a Bedrock project, read its regional invocation logging configuration and deploy a CloudFormation stack containing an IAM role with an inline policy. Run the examples from the repository root.
 
 ```sh
 export AWS_REGION=us-east-1
