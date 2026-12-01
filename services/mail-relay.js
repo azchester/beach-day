@@ -132,4 +132,4 @@ if (require.main === module) {
   createMailRelay({ secret, database, provider, synthetic }).listen(bind, () => console.log("Local mail relay is ready."));
 }
 
-module.exports = { createMailRelay };
+module.exports = { createMailRelay, deliveryPayload };
