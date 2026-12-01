@@ -26,6 +26,14 @@ final class SnapdlyDrawingExport: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerD
 
     private var pending: (call: CAPPluginCall, directory: URL)?
 
+    private static var stagingDirectory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("DrawingExport", isDirectory: true)
+    }
+
+    static func clearAbandonedExport() {
+        try? FileManager.default.removeItem(at: stagingDirectory)
+    }
+
     @objc func save(_ call: CAPPluginCall) {
         let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
         guard let name = call.getString("name"),
@@ -42,7 +50,7 @@ final class SnapdlyDrawingExport: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerD
                 return
             }
             let files = FileManager.default
-            let directory = files.temporaryDirectory.appendingPathComponent("DrawingExport", isDirectory: true)
+            let directory = Self.stagingDirectory
             let file = directory.appendingPathComponent(name)
             do {
                 if files.fileExists(atPath: directory.path) { try files.removeItem(at: directory) }

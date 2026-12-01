@@ -725,13 +725,28 @@
     }
   });
 
-  const load = () => refresh().catch(() => message("snapdly couldn’t load your profiles. Refresh to try again."));
+  const retryEntry = byId("retry-entry");
+  async function load() {
+    if (retryEntry.disabled) return;
+    retryEntry.disabled = true;
+    try {
+      if (!retryEntry.hidden) message("");
+      await refresh();
+      retryEntry.hidden = true;
+    } catch {
+      message("Reconnect to load your profiles.");
+      retryEntry.hidden = false;
+    } finally {
+      retryEntry.disabled = false;
+    }
+  }
+  retryEntry.addEventListener("click", load);
   window.addEventListener("hashchange", () => {
     invite = new URLSearchParams(location.hash.slice(1)).get("invite");
     load();
   });
   window.addEventListener("pageshow", event => { if (event.persisted) load(); });
-  window.addEventListener("online", checkSession);
+  window.addEventListener("online", () => retryEntry.hidden ? checkSession() : load());
   document.addEventListener("visibilitychange", checkSession);
   window.setInterval(checkSession, 15_000);
   load();

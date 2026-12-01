@@ -25,7 +25,11 @@ async function main() {
   const notes = [];
 
   // Start with an existing queue encryption key, as on a returning browser tablet.
+  await tablet.route("**/api/session", route => route.abort("internetdisconnected"));
   await tablet.goto(origin + "/?tablet=1");
+  await tablet.getByText("Reconnect to load your profiles.").waitFor();
+  await tablet.unroute("**/api/session");
+  await tablet.getByRole("button", { name: "Try again", exact: true }).click();
   const invitation = tablet.locator("#tablet-invitation");
   await invitation.locator("summary").click();
   const token = "t".repeat(43);

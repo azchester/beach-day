@@ -25,11 +25,12 @@
       if (isPreference) delete wire.outcome;
       else if (wire.outcome === "open") wire.endedAt = lastAt;
       const group = isPreference ? preferences : attempts;
-      const size = encoder.encode(JSON.stringify(wire)).byteLength + (group.length ? 1 : 0);
+      const json = JSON.stringify(wire);
+      const size = encoder.encode(json).byteLength + (group.length ? 1 : 0);
       if (bytes + size > MAX_SYNC_BYTES) {
         if (records.length) break;
         if (!isPreference) {
-          return { records: [record], body: JSON.stringify(wire), path: "/api/player/attempt" };
+          return { records: [record], body: json, path: "/api/player/attempt" };
         }
       }
       records.push(record);
@@ -125,6 +126,7 @@
       api.profile = null;
       api.serverProgress = {};
       api.eligibility = null;
+      api.eligibleChildren = null;
       api.sequence = 0;
       api.pending.clear();
       api.active.clear();
@@ -143,6 +145,7 @@
     },
     async loadDevice(state) {
       const eligible = new Set(state.children.filter(child => child.eligible).map(child => child.id));
+      api.eligibleChildren = eligible;
       if (api.device === state.deviceId) {
         for (const record of api.pending.values()) {
           if (!eligible.has(record.childId)) await api.discard(record);
@@ -270,10 +273,17 @@
       }
     },
     async saveDrawing(attempt, png) {
-      return api.persist({
+      const authorized = () => !api.blocked && api.device === attempt.deviceId && api.eligibleChildren?.has(attempt.childId);
+      if (!authorized()) return false;
+      const drawing = {
         id: "drawing:" + attempt.id, outcome: "drawing", childId: attempt.childId, deviceId: attempt.deviceId,
         createdAt: attempt.endedAt, png
-      });
+      };
+      if (!await api.persist(drawing)) return false;
+      if (authorized()) return true;
+      // A slow PNG conversion or encrypted write may overlap a child's removal.
+      await api.discard(drawing);
+      return false;
     },
     async discard(record) {
       if (!api.db) return;

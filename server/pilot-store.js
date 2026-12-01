@@ -572,13 +572,16 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
     const accepted = [], rejected = [], acceptedPreferences = [], rejectedPreferences = [];
     const affected = new Map();
     transaction(() => {
+      const knownEvent = sql("SELECT 1 FROM pilot_events WHERE id = ?");
+      const saveEvent = sql("INSERT INTO pilot_events VALUES (?, ?, ?, ?, ?)");
       for (const raw of attempts) {
         if (!raw || !isUuid(raw.id)) continue;
+        if (!isUuid(raw.childId) || !childAllowed(session, raw.childId)) { rejected.push(raw.id); continue; }
         const existing = sql("SELECT device_id, signature, accepted_at FROM pilot_attempts WHERE id = ?").get(raw.id);
         const current = validatedAttempt(raw, now());
         // A lost acknowledgement can outlive the detailed-event retention window.
         const attempt = current || (existing && validatedAttempt(raw, existing.accepted_at));
-        if (!attempt || !childAllowed(session, attempt.childId)) { rejected.push(raw.id); continue; }
+        if (!attempt) { rejected.push(raw.id); continue; }
         const { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events } = attempt;
         const signature = attemptSignature(attempt);
         const visit = activity === "crayon" && contentId === "visit";
@@ -592,7 +595,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
           else rejected.push(id);
           continue;
         }
-        if (events.some(event => sql("SELECT 1 FROM pilot_events WHERE id = ?").get(event.id))) { rejected.push(id); continue; }
+        if (events.some(event => knownEvent.get(event.id))) { rejected.push(id); continue; }
         if (activity === "paint") {
           if (evidence.previousAttemptId && !sql(`SELECT 1 FROM pilot_attempts WHERE id = ? AND child_id = ?
             AND activity = 'paint' AND content_id = ? AND outcome = 'completed'`).get(evidence.previousAttemptId, childId, contentId)) {
@@ -618,8 +621,8 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
         sql("INSERT INTO pilot_attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(id, childId, session.device_id, activity, runId, outcome, contentId, contentVersion, startedAt, endedAt,
             playDate, now(), JSON.stringify(evidence), signature);
-        for (const [sequence, event] of events.entries()) {
-          if (endedAt > now() - 90 * DAY) sql("INSERT INTO pilot_events VALUES (?, ?, ?, ?, ?)").run(event.id, id, endedAt, sequence, JSON.stringify(event));
+        if (endedAt > now() - 90 * DAY) {
+          for (const [sequence, event] of events.entries()) saveEvent.run(event.id, id, endedAt, sequence, JSON.stringify(event));
         }
         noteAccess(childId, Math.min(now(), endedAt));
         accepted.push(id);

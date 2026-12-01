@@ -201,6 +201,23 @@ test("Crayon checkpoints join adjacent foreground ranges and exclude background 
   });
 });
 
+test("A local drawing cannot reappear after its profile is removed during the save", async () => {
+  const api = client();
+  const attempt = { id: "page", childId: api.profile.childId, deviceId: api.device, endedAt: 20 };
+  api.eligibleChildren = new Set([attempt.childId]);
+  const writing = Promise.withResolvers();
+  const removed = [];
+  api.persist = () => writing.promise;
+  api.discard = async drawing => removed.push(drawing.id);
+  const saving = api.saveDrawing(attempt, "test PNG");
+  api.eligibleChildren.delete(attempt.childId);
+  writing.resolve(true);
+  assert.equal(await saving, false);
+  assert.deepEqual(removed, ["drawing:page"]);
+  api.persist = () => assert.fail("A delayed PNG from a removed profile was saved");
+  assert.equal(await api.saveDrawing(attempt, "test PNG"), false);
+});
+
 test("A queued round choice wins only when its preference tuple is newer", () => {
   const api = client();
   const activity = "picnic-set";

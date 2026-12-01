@@ -693,6 +693,77 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
   key.fill(0);
 });
 
+test("Large offline boards sync atomically, retain original event order and survive a lost acknowledgement", async t => {
+  const { runInNewContext } = require("node:vm");
+  const { family, file, client, worker, inbox } = await fixture(t);
+  const { caregiver, profiles: [child, sibling], tablet } = await family("large-board@example.test");
+  const player = await tablet(child);
+  const state = (await player.request("/api/player/state")).result;
+  const long = paint(child.id, terminal - 1000);
+  const wrongPot = (Paint.layout(0)[0].color % 8) + 1;
+  const retries = Array.from({ length: 6800 }, () => ({
+    id: uid(), action: "response", regionId: 0, potId: wrongPot
+  }));
+  long.events.unshift(...retries);
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) > 512 * 1024);
+  assert.equal((await player.request("/api/player/sync", { attempts: [long] })).status, 413);
+  assert.equal((await client().request("/api/player/attempt", long)).status, 401);
+  assert.deepEqual((await caregiver.request("/api/player/attempt", long)).result.rejected, [long.id]);
+  assert.deepEqual((await player.request("/api/player/attempt", { ...long, childId: sibling.id })).result.rejected, [long.id]);
+  const brokenEvents = [...long.events.slice(0, -1), long.events[0]];
+  assert.deepEqual((await player.request("/api/player/attempt", { ...long, events: brokenEvents })).result.rejected, [long.id]);
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pilot_attempts").get().n, 0);
+
+  // The sibling now holds the tablet. Both queued finishes must still reach the original profile.
+  assert.equal((await player.request("/api/player/select", { childId: sibling.id })).status, 200);
+  const smaller = paint(child.id, terminal);
+  const window = {};
+  const calls = [];
+  runInNewContext(await readFile(require.resolve("../pilot"), "utf8"), {
+    window, TextEncoder, AbortSignal,
+    fetch: async (path, { body }) => {
+      calls.push(path);
+      const response = await player.request(path, JSON.parse(body));
+      assert.equal(response.status, 200);
+      // The service committed the first request but the tablet never got its receipt.
+      if (calls.length === 1) throw new Error("Connection dropped");
+      return { ok: true, json: async () => response.result };
+    }
+  });
+  const pilot = window.BeachPilot;
+  pilot.probe = async () => true;
+  pilot.profile = { childId: sibling.id };
+  pilot.status = () => {};
+  pilot.db = { transaction() {
+    const transaction = { objectStore: () => ({ delete: () => ({}) }) };
+    queueMicrotask(() => transaction.oncomplete());
+    return transaction;
+  } };
+  for (const attempt of [long, smaller]) pilot.pending.set(attempt.id, { ...attempt, deviceId: state.deviceId });
+  await pilot.flush();
+  assert.equal(pilot.pending.size, 2);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM pilot_reports").get().n, 1);
+  await pilot.flush();
+  assert.deepEqual(calls, ["/api/player/attempt", "/api/player/attempt", "/api/player/sync"]);
+  assert.equal(pilot.pending.size, 0);
+  const ordered = db.prepare("SELECT id FROM pilot_events WHERE attempt_id = ? ORDER BY sequence").all(long.id);
+  assert.deepEqual(ordered.map(row => row.id), long.events.map(event => event.id));
+  assert.equal((await caregiver.request("/api/parent/live/" + sibling.id)).result.activities.length, 0);
+  const observed = (await caregiver.request("/api/parent/live/" + child.id)).result.activities[0].observations;
+  assert.equal(observed.length, 2);
+  assert.equal(observed[0].evidence.mistakes, retries.length);
+  assert.equal(observed[0].evidence.filled, Paint.layout(0).length);
+  const reports = (await caregiver.request("/api/parent/reports")).result.reports;
+  assert.equal(reports.length, 2);
+  await worker.drain();
+  const messages = await inbox();
+  for (const report of reports) assert.equal(messages.filter(message => message.includes("/reports/" + report.id)).length, 1);
+  await caregiver.request("/api/parent/devices/revoke", { deviceId: state.deviceId });
+  assert.equal((await player.request("/api/player/attempt", long)).status, 401);
+});
+
 test("Longitudinal comparisons retain comparable observed play after event expiry", async t => {
   let time = terminal;
   const { family, store, file } = await fixture(t, { now: () => time });

@@ -18,9 +18,9 @@ function checkSoundApprovals(reviews = approvals, fullRelease = false) {
         if (digest !== review[asset + "Sha256"]) throw new Error(`Sound Hunt ${id} ${asset} has changed since review`);
       }
     }
-    if (fullRelease && available[kind].length !== content[kind].length) {
-      throw new Error(`Family release requires ${content[kind].length} reviewed ${kind}; found ${available[kind].length}`);
-    }
+  }
+  if (fullRelease && (available.words.length !== content.words.length || available.letters.length !== content.letters.length)) {
+    throw new Error(`Sound Hunt review is incomplete. Approved ${available.words.length}/${content.words.length} picture/name pairs and ${available.letters.length}/${content.letters.length} letter cues.`);
   }
   return available;
 }

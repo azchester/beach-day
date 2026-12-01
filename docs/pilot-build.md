@@ -151,6 +151,8 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 - An activity report has a unique child, activity, and completion key. A weekly report has a child and household-local week start. The archive and delivery intent are created together. The report UUID in an email opens the saved version after caregiver sign-in. Delivery retries keep the same delivery ID.
 - Original UTC play and preference timestamps travel with the queue. Preference ties use device UUID and per-device sequence. The server checks timestamp bounds and assigns the play date using the applicable household time zone. Weekly close uses Monday through Sunday in civil time. Late evidence updates the live brief without changing a saved week.
 
+The tablet sends ordinary sync batches of up to 512 KiB. A larger individual board goes in a single authenticated JSON upload, with a 12 MiB UTF-8 request limit and up to 10,000 events. The server checks the byte limit as it reads, then validates the complete attempt and commits its events, progress, report and delivery intent atomically. It stores no temporary upload. A lost acknowledgement retries the same attempt and event IDs. A request exceeding the byte limit stays on the tablet while other records continue to sync. Attempts exceeding the event limit are rejected by validation.
+
 ## Demo in under two minutes of play
 
 1. On the tablet entry, sign in to a fresh synthetic household, choose **Play with default** for Sunny, then open **Paint by Number** and choose **Sun**. Keep the caregiver portal open to Sunny’s **Reports** on a separate browser or device.
@@ -158,11 +160,9 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 3. Reconnect. Within 60 seconds of backend acceptance, Sunny’s brief shows the original play date, the correction and the hint. Open the new saved report in the archive or use the link in the local preview inbox.
 4. Disconnect and reconnect once more, then reload the caregiver archive and preview inbox. The same report and one email remain. To replay an actual lost acknowledgement with the exact original attempt, use the browser acceptance command above. It interrupts the first response after server acceptance and verifies the retried upload.
 
-The tablet sends ordinary sync batches of up to 512 KiB. A larger individual board goes in a single authenticated JSON upload, with a 12 MiB UTF-8 request limit and up to 10,000 events. The server checks the byte limit as it reads, then validates the complete attempt and commits its events, progress, report and delivery intent atomically. It stores no temporary upload. A lost acknowledgement retries the same attempt and event IDs. An over-limit request stays on the tablet while other records continue to sync.
-
 ## Acceptance matrix
 
-**Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise touch input and separate sessions. The baseline at the prototype was 12 passing tests. The integrated unit and API suite has 55 passing tests.
+**Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise touch input and separate sessions. Run `npm test` for the current unit and API results.
 
 | Activity or workflow | Result | Evidence and remaining gate |
 | --- | --- | --- |

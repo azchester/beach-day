@@ -80,8 +80,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
     if (path === "/api/player/attempt") {
       // Authenticate before consuming a large body and recheck after the upload.
-      const initial = sessionRequired(store.sessionFor(token));
-      if (initial.device_kind !== "tablet") throw new HttpError(403, "Use an enrolled tablet to sync play.");
+      sessionRequired(store.sessionFor(token));
       const attempt = await jsonBody(req, 12 * 1024 * 1024);
       await reconcileRemovals?.();
       const active = sessionRequired(store.sessionFor(token));

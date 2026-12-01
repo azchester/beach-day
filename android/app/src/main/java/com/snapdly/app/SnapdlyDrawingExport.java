@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.util.Base64;
 import androidx.activity.result.ActivityResult;
@@ -20,8 +21,24 @@ import java.nio.file.Files;
 
 @CapacitorPlugin(name = "SnapdlyDrawingExport")
 public class SnapdlyDrawingExport extends Plugin {
+    private boolean cleanOnFirstStart = true;
+
     private File exportCache() {
         return new File(getContext().getCacheDir(), "crayon-export.png");
+    }
+
+    @Override
+    protected void restoreState(Bundle state) {
+        // Capacitor restored a pending document picker. Its callback still needs the file.
+        cleanOnFirstStart = false;
+    }
+
+    @Override
+    protected void handleOnStart() {
+        if (cleanOnFirstStart) {
+            exportCache().delete();
+            cleanOnFirstStart = false;
+        }
     }
 
     @PluginMethod
@@ -51,8 +68,11 @@ public class SnapdlyDrawingExport extends Plugin {
 
     @ActivityCallback
     private void saveDrawing(PluginCall call, ActivityResult result) {
-        if (call == null) return;
         File cache = exportCache();
+        if (call == null) {
+            cache.delete();
+            return;
+        }
         Uri destination = result.getData() == null ? null : result.getData().getData();
         if (result.getResultCode() != Activity.RESULT_OK || destination == null) {
             cache.delete();
