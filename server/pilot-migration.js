@@ -1,6 +1,7 @@
 "use strict";
 
 const { DAY } = require("./pilot-evidence");
+const { randomUUID } = require("node:crypto");
 
 function ownershipTriggers(db, table, columns, invalid, message, name = table) {
   for (const [suffix, event] of [["insert", "INSERT"], ["update", `UPDATE OF ${columns}`]]) {
@@ -28,6 +29,23 @@ function migrateSessionScope(db) {
 function migratePilot(db, now) {
   const sql = statement => db.prepare(statement);
   const info = table => sql(`PRAGMA table_info(${table})`).all();
+  if (!info("pilot_consents").some(column => column.name === "submission_id")) {
+    db.exec(`ALTER TABLE pilot_consents ADD COLUMN submission_id TEXT;
+      CREATE TABLE pilot_pending_profiles (
+        child_id TEXT PRIMARY KEY REFERENCES children(id) ON DELETE CASCADE,
+        last_setup INTEGER NOT NULL
+      ) STRICT;`);
+    const update = sql("UPDATE pilot_consents SET submission_id = ? WHERE rowid = ?");
+    for (const row of sql("SELECT rowid FROM pilot_consents WHERE state = 'pending'").all()) {
+      update.run(randomUUID(), row.rowid);
+    }
+    sql(`INSERT INTO pilot_pending_profiles SELECT c.id, ? FROM children c WHERE NOT EXISTS
+      (SELECT 1 FROM pilot_consents p WHERE p.child_id = c.id AND p.scope = 'core' AND p.state = 'confirmed')`).run(now);
+    // Older releases sent bearer tokens in query strings. Previously delivered links
+    // cannot be recalled or distinguished after mail acceptance, so expire them once.
+    db.exec("DELETE FROM pilot_account_tokens");
+    db.exec("UPDATE children SET nickname = '' WHERE id IN (SELECT child_id FROM pilot_pending_profiles)");
+  }
   if (!info("sessions").some(column => column.name === "device_id")) {
     db.exec("ALTER TABLE sessions ADD COLUMN device_id TEXT REFERENCES pilot_devices(id) ON DELETE CASCADE");
   }

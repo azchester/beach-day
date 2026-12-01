@@ -55,11 +55,13 @@ async function action(name, args, confirmed = false) {
   if (["export-form", "export-data"].includes(name)) {
     const data = await response.blob();
     if (!authenticated || authenticated !== key) throw new Error("Session ended.");
+    const revision = response.headers.get("X-Reviewed-Submission");
+    if (name === "export-form" && !revision) throw new Error("Download the current form again to review it.");
     const url = URL.createObjectURL(data);
     const link = document.createElement("a");
     link.href = url; link.download = name === "export-form" ? "consent-form.pdf" : "verified-review.json";
     link.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
-    return;
+    return revision;
   }
   const result = (await response.json()).result;
   if (!authenticated || authenticated !== key) throw new Error("Session ended.");
@@ -155,14 +157,29 @@ async function queue(role) {
     if (consent) {
       const label = element("label", "Review case UUID"), field = document.createElement("input");
       field.required = true; label.append(field); controls.append(label);
-      for (const [name, caption] of [["export-form", "Download form"], ["approve", "Approve"], ["needs-correction", "Request correction"]]) {
-        controls.append(button(caption, async () => {
-          if (!field.reportValidity()) return;
-          if (name !== "export-form" && !confirm(caption + " for this child’s " + item.scope + " consent after reviewing the signed form?")) return;
-          await action(name, [item.childId, item.scope, field.value.trim()], true);
-          if (name !== "export-form") { await queue(role); status("Review decision recorded."); }
+      let revision;
+      const decisions = [["approve", "Approve"], ["needs-correction", "Request correction"]].map(([name, caption]) =>
+        button(caption, async () => {
+          if (!revision || !field.reportValidity() || !confirm(caption + " for this child’s " + item.scope + " consent after reviewing the signed form?")) return;
+          await action(name, [item.childId, item.scope, field.value.trim(), revision], true);
+          await queue(role);
+          status("Review decision recorded.");
         }));
+      function clearReview() {
+        revision = null;
+        for (const decision of decisions) decision.disabled = true;
       }
+      clearReview();
+      field.addEventListener("input", clearReview);
+      controls.append(button("Download form", async () => {
+        if (!field.reportValidity()) return;
+        clearReview();
+        const caseId = field.value.trim();
+        const exported = await action("export-form", [item.childId, item.scope, caseId]);
+        if (field.value.trim() !== caseId) return;
+        revision = exported;
+        for (const decision of decisions) decision.disabled = false;
+      }), ...decisions);
     } else {
       if (item.action === "review") controls.append(button("Download review data", async () => {
         if (confirm("Have you verified who requested this data and matched the request scope?")) await action("export-data", [item.id], true);

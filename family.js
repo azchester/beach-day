@@ -5,9 +5,9 @@
   const panels = ["account", "recovery", "verify", "picker", "unlock", "caregiver", "policy", "public-remove"];
   const query = new URLSearchParams(location.search);
   const fragment = new URLSearchParams(location.hash.slice(1));
-  let verificationToken = fragment.get("verify") || query.get("verify");
-  let resetToken = fragment.get("reset") || query.get("reset");
-  let recovering = Boolean(resetToken || query.get("recover") === "1");
+  let verificationToken = fragment.get("verify");
+  let resetToken = fragment.get("reset");
+  let recovering = Boolean(resetToken || query.has("reset") || query.get("recover") === "1");
   const pictures = {
     crab: ["Crab", "crab.png"],
     shell: ["Shell", "shell-scallop-peach.png"],
@@ -17,6 +17,7 @@
     hut: ["Beach hut", "icon-beach-hut.png"]
   };
   let invite = fragment.get("invite");
+  if (verificationToken || resetToken || query.has("verify") || query.has("reset")) clearAccountLink();
   let state = { signedIn: false };
   let busy = false;
   let removal = null;
@@ -28,6 +29,7 @@
   let sessionCheck;
   let sessionEpoch = 0;
   let downloadsRequest = 0;
+  let unlockTimer;
   const signedInMarker = "snapdly-tablet-authorized";
   const avatarDialog = byId("avatar-dialog");
   const avatarStatus = byId("avatar-status");
@@ -58,6 +60,38 @@
     message("", byId("tablet-download-status"));
   }
 
+  function caregiverActive() {
+    return state.parent && !document.hidden && navigator.onLine &&
+      Date.now() < state.unlockWallDeadline && performance.now() < state.unlockMonotonicDeadline;
+  }
+
+  function clearCaregiverDetails() {
+    closeDownloads();
+    clearFamilyPicnic();
+    if (avatarDialog.open) closeAvatar();
+    if (nicknameDialog.open) nicknameDialog.close();
+    if (removeDialog.open) removeDialog.close();
+    nicknameChild = null;
+    removal = null;
+    byId("child-form").reset();
+    byId("nickname-form").reset();
+    byId("nickname-title").textContent = "Edit nickname";
+    byId("avatar-title").textContent = "snapdly avatar";
+    byId("remove-title").textContent = "Request deletion";
+    for (const id of ["nickname-status", "remove-status", "family-status"]) message("", byId(id));
+    byId("child-list").replaceChildren();
+  }
+
+  function lockLocalCaregiver() {
+    if (!state.pilot || !state.parent) return;
+    ++sessionEpoch;
+    clearTimeout(unlockTimer);
+    state = { ...state, parent: false, children: [] };
+    clearCaregiverDetails();
+    portal?.update(state, isTablet());
+    showUnlock();
+  }
+
   async function checkSession() {
     if (!state.pilot || !state.signedIn || document.hidden || sessionCheck || busy) return;
     const epoch = sessionEpoch;
@@ -68,7 +102,7 @@
         if (!next.signedIn || next.deviceId !== state.deviceId || next.parent !== state.parent ||
             next.emailVerified !== state.emailVerified || changed) return refresh(next);
       })
-      .catch(() => { /* Resume checking once the connection returns. */ })
+      .catch(() => { if (epoch === sessionEpoch) lockLocalCaregiver(); })
       .finally(() => { sessionCheck = null; });
     await sessionCheck;
   }
@@ -85,12 +119,18 @@
       headers: { "Content-Type": photo ? data.type : "application/json" },
       body: photo ? data : JSON.stringify(data)
     } : {};
+    const requestedAt = Date.now(), monotonicStart = performance.now();
     const response = await fetch(`/api/${path}`, options);
     const result = await response.json();
     if (!response.ok) {
       const error = new Error(result.error || "Something went wrong. Try again.");
       error.status = response.status;
       throw error;
+    }
+    if (path === "session" && result.pilot && result.parent) {
+      const remaining = result.parentUntil - result.serverTime;
+      result.unlockWallDeadline = requestedAt + remaining;
+      result.unlockMonotonicDeadline = monotonicStart + remaining;
     }
     return result;
   }
@@ -157,6 +197,9 @@
 
   function play(child, button) {
     run(button, async () => {
+      if (state.pilot && BeachPilot.loadedDevice !== state.deviceId) {
+        await window.CrayonDownloads.reconcile(state.deviceId);
+      }
       await api("player/select", { childId: child.id });
       location.assign("/games");
     });
@@ -288,13 +331,14 @@
   async function avatarAction(action, data, confirmation = "") {
     if (avatarBusy || !avatarChild || !avatarState) return;
     avatarBusy = true;
-    ++avatarRequest;
+    const request = ++avatarRequest;
     clearTimeout(avatarPoll);
     message(action === "photo" ? "Uploading photo…" : "", avatarStatus);
     const controls = avatarDialog.querySelectorAll("button, input");
     controls.forEach(control => { control.disabled = true; });
     try {
       const next = await api(avatarPath(action), data);
+      if (request !== avatarRequest || !avatarDialog.open) return;
       byId("confirm-remove-avatar").hidden = true;
       paintAvatar(next);
       if (confirmation) {
@@ -303,13 +347,17 @@
         if (!state.parent && avatarDialog.open) closeAvatar();
       }
     } catch (error) {
+      if (request !== avatarRequest || !avatarDialog.open) return;
       if (error.status === 401 || error.status === 403) {
         closeAvatar();
         await refresh();
         message(error.message);
       } else {
-        try { paintAvatar(await api(avatarPath())); } catch { /* Keep the current view when offline. */ }
-        message(error.message, avatarStatus);
+        try {
+          const next = await api(avatarPath());
+          if (request === avatarRequest && avatarDialog.open) paintAvatar(next);
+        } catch { /* Keep the current view when offline. */ }
+        if (request === avatarRequest && avatarDialog.open) message(error.message, avatarStatus);
       }
     } finally {
       if (action === "photo" || action === "approve" || action === "discard" || action === "delete") byId("avatar-photo-form").reset();
@@ -319,12 +367,25 @@
   }
 
   let familyPicnicView;
+  function clearFamilyPicnic() {
+    familyPicnicView = null;
+    const dialog = byId("family-picnic-manage");
+    if (dialog.open) dialog.close();
+    byId("family-picnic-title").textContent = "Family picnic";
+    byId("family-picnic-info").replaceChildren();
+    const link = byId("family-picnic-link");
+    link.value = "";
+    link.hidden = true;
+    byId("family-picnic-invite").onclick = null;
+    byId("family-picnic-end").onclick = null;
+  }
+
   function manageFamilyPicnic(child) {
     const view = { childId: child.id };
     familyPicnicView = view;
     const dialog = byId("family-picnic-manage");
     const link = byId("family-picnic-link");
-    dialog.onclose = () => { familyPicnicView = null; link.value = ""; link.hidden = true; };
+    dialog.onclose = () => { if (!dialog.open) clearFamilyPicnic(); };
     const status = byId("family-picnic-info");
     const invite = byId("family-picnic-invite");
     const end = byId("family-picnic-end");
@@ -462,21 +523,19 @@
     const sessionChanged = Boolean(state.deviceId && next.deviceId !== state.deviceId);
     if (sessionChanged || JSON.stringify(next.children) !== JSON.stringify(state.children)) closeDownloads();
     state = next;
-    if (familyPicnicView && (sessionChanged || !state.parent || !state.familyPicnic ||
-        !state.children?.some(child => child.id === familyPicnicView.childId && child.eligible))) {
-      familyPicnicView = null;
-      const link = byId("family-picnic-link");
-      link.value = "";
-      link.hidden = true;
-      byId("family-picnic-manage").close();
+    clearTimeout(unlockTimer);
+    if (state.pilot && state.parent) {
+      const remaining = Math.min(state.unlockWallDeadline - Date.now(), state.unlockMonotonicDeadline - performance.now());
+      if (!caregiverActive()) { lockLocalCaregiver(); return; }
+      unlockTimer = setTimeout(lockLocalCaregiver, remaining);
     }
     document.querySelector(".portal-footer").hidden = !state.pilot;
     if (!state.signedIn || !state.parent || sessionChanged) {
-      closeDownloads();
-      if (avatarDialog.open) closeAvatar();
-      if (nicknameDialog.open) nicknameDialog.close();
-      byId("nickname-form").reset();
-      byId("child-list").replaceChildren();
+      clearCaregiverDetails();
+      portal?.update(state, isTablet());
+    } else if (familyPicnicView && (!state.familyPicnic ||
+        !state.children.some(child => child.id === familyPicnicView.childId && child.eligible))) {
+      clearFamilyPicnic();
     }
     if (clear) {
       try {
@@ -489,7 +548,7 @@
     if (isTablet() && state.signedIn && state.pilot) {
       markTablet(true);
       try {
-        await window.CrayonDownloads?.reconcile?.(state.deviceId, state.children);
+        await window.CrayonDownloads?.reconcile?.(state.deviceId);
       } catch {
         message("This tablet couldn’t refresh its saved drawings. Reopen snapdly to try again.");
       }
@@ -716,15 +775,16 @@
     });
   });
   byId("tablet-downloads").addEventListener("toggle", async event => {
-    if (!event.currentTarget.open || !state.parent || !state.pilot || !isTablet()) return;
+    if (!event.currentTarget.open || !state.pilot || !caregiverActive() || !isTablet()) return;
     const request = ++downloadsRequest;
     const list = byId("tablet-download-list");
     const status = byId("tablet-download-status");
     message("Loading drawings…", status);
     try {
-      const { deviceId, children } = state.deviceId ? state : await api("player/state");
-      if (request !== downloadsRequest || !state.parent || !byId("tablet-downloads").open) return;
-      await window.CrayonDownloads.open(list, { deviceId, children });
+      const active = () => request === downloadsRequest && caregiverActive() && byId("tablet-downloads").open;
+      const { deviceId, unlockWallDeadline, unlockMonotonicDeadline } = state;
+      const remaining = () => Math.floor(Math.min(unlockWallDeadline - Date.now(), unlockMonotonicDeadline - performance.now()));
+      await window.CrayonDownloads.open(list, { deviceId, active, remaining });
       if (request !== downloadsRequest) list.replaceChildren();
       else message("", status);
     } catch {
@@ -805,7 +865,12 @@
   });
   window.addEventListener("pageshow", event => { if (event.persisted) load(); });
   window.addEventListener("online", () => retryEntry.hidden ? checkSession() : load());
-  document.addEventListener("visibilitychange", checkSession);
+  window.addEventListener("offline", lockLocalCaregiver);
+  window.addEventListener("pagehide", lockLocalCaregiver);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) lockLocalCaregiver();
+    else void checkSession();
+  });
   window.setInterval(checkSession, 15_000);
   load();
 })();

@@ -2,10 +2,12 @@
 
 const { createServer } = require("node:http");
 const { promisify } = require("node:util");
-const { randomBytes, scrypt, timingSafeEqual } = require("node:crypto");
+const { createHmac, randomBytes, scrypt, timingSafeEqual } = require("node:crypto");
+const { setTimeout: delay } = require("node:timers/promises");
 const { readFile } = require("node:fs/promises");
 const { join, resolve } = require("node:path");
 const { settings } = require("./settings");
+const { forwardedClient, socketPeer } = require("./client-address");
 const { openStore, CHILD_ICONS, SESSION_LIFETIME } = require("./store");
 const { deletionMailer } = require("./mail");
 const { AvatarError, MAX_PHOTO_BYTES, PHOTO_TYPES, normalizePhoto, avatarRenderer, createAvatarDrafts } = require("./avatars");
@@ -145,7 +147,7 @@ function sendPng(res, image) {
   res.end(Buffer.from(image));
 }
 
-function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar,
+function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar,
   now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, runPilotJobs = true }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
@@ -159,9 +161,23 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
   }) : null;
   const worker = pilot && pilotProvider && createDeliveryWorker(pilot, pilotProvider);
   const attempts = new Map();
+  const counterSecret = randomBytes(32);
   let nextCleanup = 0;
+  let passwordJobs = 0;
+  let verificationTime = 300;
 
-  function throttle(key, limit) {
+  async function checkPasswordCapacity(operation, ...args) {
+    if (passwordJobs >= 4) throw new HttpError(429, "Sign-in is busy. Try again shortly.");
+    passwordJobs++;
+    try { return await operation(...args); } finally { passwordJobs--; }
+  }
+
+  function throttleClient(req, operation, limit) {
+    const client = forwardedClient(req, trustedProxies);
+    if (client) throttle(`client:${operation}:${client}`, limit);
+  }
+
+  function takeAttempt(key, limit) {
     const time = now();
     if (time >= nextCleanup) {
       for (const [id, entry] of attempts) if (entry.expires <= time) attempts.delete(id);
@@ -172,12 +188,46 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       entry = { count: 0, expires: time + 15 * 60 * 1000 };
       attempts.set(key, entry);
     }
-    if (++entry.count > limit) throw new HttpError(429, "Too many attempts. Try again in a few minutes.");
+    return ++entry.count <= limit;
+  }
+
+  function throttle(key, limit) {
+    if (!takeAttempt(key, limit)) throw new HttpError(429, "Too many attempts. Try again in a few minutes.");
   }
 
   function sessionRequired(session) {
     if (!session) throw new HttpError(401, "Sign in to continue.");
     return session;
+  }
+
+  // Limit the number of anonymous counters and prevent clients from choosing colliding addresses.
+  function counterKey(operation, address) {
+    const bucket = createHmac("sha256", counterSecret).update(address).digest().readUInt16BE();
+    return `${operation}:${bucket}`;
+  }
+
+  async function verifyLogin(req, email, password, household) {
+    if (passwordJobs >= 4) throw new HttpError(429, "Sign-in is busy. Try again shortly.");
+    const key = household ? `login:household:${household.id}` : counterKey("login:missing", email);
+    const accountAllowed = takeAttempt(key, 12);
+    const client = forwardedClient(req, trustedProxies);
+    const peer = socketPeer(req) || "unknown";
+    // A shared ingress has no reliable client identity. Budget dummy work on the actual
+    // connection peer, while preserving access for households behind that same ingress.
+    const withinBudget = client || takeAttempt(counterKey("direct-login", peer), 12);
+    const allowDummy = withinBudget && passwordJobs < 2;
+    const start = performance.now();
+    const minimumTime = verificationTime;
+    let matches = false;
+    if (accountAllowed && (household?.password_hash || allowDummy)) {
+      matches = await checkPasswordCapacity(passwordMatches, password, household?.password_hash);
+      verificationTime = Math.min(1000, Math.ceil(performance.now() - start));
+    }
+    if (matches) return key;
+    // Keep rejected credentials on a comparable response schedule when dummy work is shed.
+    const remaining = minimumTime - (performance.now() - start);
+    if (remaining > 0) await delay(remaining);
+    throw new HttpError(401, "Email or password is incorrect.");
   }
 
   function parentRequired(session) {
@@ -198,7 +248,9 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
   const pilotApi = pilot && makePilotApi({
     familyPicnicOffer: coPlay ? coPlay.offer : undefined,
     store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
-    passwordHash, credentialPassword, emailAddress, reconcileRemovals, interpretBrief, recommendGame
+    passwordHash: password => checkPasswordCapacity(passwordHash, password), credentialPassword, emailAddress,
+    throttleClient, allowRecovery: householdId => takeAttempt(`recovery:${householdId}`, 4),
+    reconcileRemovals, interpretBrief, recommendGame
   });
 
   pilot?.onRemovals(rows => {
@@ -330,15 +382,14 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         return json(res, 200, pilot ? { signedIn: false, pilot: true } : { signedIn: false });
       }
       const parent = session.parent_until > now();
-      const children = store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
+      const children = pilot && !parent ? pilot.pickerChildren(session.household_id)
+        : store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
       if (pilot) return json(res, 200, {
-        signedIn: true, pilot: true, parent, familyPicnic: Boolean(coPlay), avatarMode: parent ? avatarMode : "off",
+        signedIn: true, pilot: true, parent, familyPicnic: Boolean(coPlay),
+        ...(parent ? { parentUntil: session.parent_until, serverTime: now() } : {}), avatarMode: parent ? avatarMode : "off",
         childId: session.child_id, deviceId: session.device_id, kind: session.device_kind,
         ...pilot.account(session.household_id),
-        children: children.map(pilot.describeChild).map(child => parent ? child : {
-          id: child.id, nickname: child.eligible ? child.nickname : "", icon: child.icon,
-          eligible: child.eligible, hasAvatar: child.hasAvatar, coreConsent: child.coreConsent, photoConsent: child.photoConsent
-        })
+        children: parent ? children.map(pilot.describeChild) : children
       });
       return json(res, 200, { signedIn: true, parent, avatarMode: parent ? avatarMode : "off", children });
     }
@@ -348,16 +399,16 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     const body = await jsonBody(req);
     await reconcileRemovals();
     const session = store.sessionFor(token);
-    const ip = req.socket.remoteAddress;
 
     switch (pathname) {
       case "/api/register": {
-        throttle(`register:${ip}`, 12);
+        throttleClient(req, "register", 12);
         const email = emailAddress(body.email);
         const password = credentialPassword(body.password, true);
         if (!store.inviteAvailable(body.invite, pilot ? email : undefined)) throw new HttpError(400, "This invitation is invalid, expired, or already used. Sign in if you have an account, or ask the organizer for a fresh invitation.");
+        throttle(`register:${email}`, 12);
         if (pilot && body.timeZone && !validZone(body.timeZone)) throw new HttpError(400, "Choose a valid time zone.");
-        const householdId = store.redeemInvite(body.invite, email, await passwordHash(password), pilot ? email : undefined);
+        const householdId = store.redeemInvite(body.invite, email, await checkPasswordCapacity(passwordHash, password), pilot ? email : undefined);
         if (!householdId) throw new HttpError(409, "This invite could not be used. If you already have an account, sign in.");
         if (pilot) {
           pilot.registerHousehold(householdId, body.timeZone || "UTC");
@@ -367,20 +418,20 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         return json(res, 201, { ok: true });
       }
       case "/api/login": {
-        throttle(`login:${ip}`, 30);
+        throttleClient(req, "login", 30);
         const email = emailAddress(body.email);
         const password = credentialPassword(body.password);
-        const key = `login:email:${email}`;
-        throttle(key, 12);
         const household = store.householdByEmail(email);
-        const matches = await passwordMatches(password, household?.password_hash);
+        const key = await verifyLogin(req, email, password, household);
         if (pilot) await reconcileRemovals();
         const current = store.householdByEmail(email);
-        if (!matches || !current || current.id !== household.id || current.password_hash !== household.password_hash
+        if (!current || current.id !== household.id || current.password_hash !== household.password_hash
           || pilot?.recoveryRequired(current.id)) throw new HttpError(401, "Email or password is incorrect.");
-        attempts.delete(key);
         if (pilot) pilot.registerHousehold(household.id, "UTC");
-        writeSession(res, store.startSession(household.id, pilot ? now() + unlockLifetime : 0, token, deviceMetadata(req, body)), secure);
+        const newToken = store.startSession(household.id, pilot ? now() + unlockLifetime : 0, token, deviceMetadata(req, body), household.password_hash);
+        if (!newToken) throw new HttpError(401, "Email or password is incorrect.");
+        attempts.delete(key);
+        writeSession(res, newToken, secure);
         return json(res, 200, { ok: true });
       }
       case "/api/logout": {
@@ -394,7 +445,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         throttle(key, 12);
         const password = credentialPassword(body.password);
         const household = store.householdByEmail(session.email);
-        if (!await passwordMatches(password, household?.password_hash)) throw new HttpError(403, "The caregiver password is incorrect.");
+        if (!await checkPasswordCapacity(passwordMatches, password, household?.password_hash)) throw new HttpError(403, "The caregiver password is incorrect.");
         await reconcileRemovals();
         const newToken = store.switchSession(session, null, now() + unlockLifetime);
         if (!newToken) throw new HttpError(401, "Sign in to continue.");
@@ -416,7 +467,9 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         }
         if (pilot && body.ageConfirmed !== true) throw new HttpError(400, "Confirm the child is four at enrollment.");
         if (pilot && body.nickname.trim()) throw new HttpError(400, "Start with a profile picture. Add the child's nickname after core consent is confirmed.");
-        return json(res, 201, store.addChild(session.household_id, body.nickname.trim(), body.icon));
+        const child = store.addChild(session.household_id, body.nickname.trim(), body.icon);
+        if (!child) throw new HttpError(409, "Finish or remove an existing child setup before starting another.");
+        return json(res, 201, child);
       }
       case "/api/player/select": {
         sessionRequired(session);
@@ -528,6 +581,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       active = true;
       try {
         await reconcileRemovals();
+        pilot.advanceProgress(origin);
         if (now() >= nextMaintenance) {
           pilot.closeWeeks(origin);
           pilot.expire(origin);
@@ -559,6 +613,7 @@ async function main() {
   const server = makeServer({
     store, familyPicnic: config.familyPicnic,
     origin: config.origin,
+    trustedProxies: config.trustedProxies,
     sendDeletionRequest: deletionMailer(config.mail),
     mailPreview: Boolean(config.mail.previewDir),
     avatarMode: config.avatar.mode,

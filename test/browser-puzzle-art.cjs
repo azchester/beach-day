@@ -25,8 +25,8 @@ async function main() {
     for (const [index, name] of ["kid-think.png", "kid-cele-3.png"].entries()) {
       const { id } = fixture.children[index];
       assert.ok(!store.avatarVersion(id) && store.pilot.consent(id, "photo") !== "confirmed");
-      store.pilot.submitConsent(id, "photo", Buffer.from("%PDF-synthetic"));
-      store.pilot.approveConsent(id, "photo");
+      const revision = store.pilot.submitConsent(id, "photo", Buffer.from("%PDF-synthetic"));
+      assert.ok(store.pilot.approveConsent(id, "photo", revision));
       store.saveAvatar(id, randomUUID(), await readFile(join(__dirname, "../assets", name)));
     }
     const tablet = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });

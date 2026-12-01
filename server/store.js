@@ -82,6 +82,9 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
   let pilot;
   try {
     pilot = transaction(() => {
+      if (!pilotOptions && db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pilot_accounts'").get()) {
+        throw new Error("This is a pilot database. Enable SNAPDLY_PILOT and configure its removal authority before opening it.");
+      }
       migrateSessionScope(db);
       return pilotOptions && require("./pilot-store").openPilot({
         ...pilotOptions, db, transaction, now,
@@ -123,9 +126,13 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
     });
   }
 
-  function startSession(householdId, parentUntil, oldToken, metadata = null) {
+  function startSession(householdId, parentUntil, oldToken, metadata = null, verifiedPasswordHash = null) {
     const token = newToken();
-    transaction(() => {
+    return transaction(() => {
+      if (verifiedPasswordHash !== null) {
+        const current = db.prepare("SELECT password_hash FROM households WHERE id = ?").get(householdId);
+        if (current?.password_hash !== verifiedPasswordHash || pilot?.recoveryRequired(householdId)) return null;
+      }
       endSession(oldToken);
       db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now());
       db.prepare("INSERT INTO sessions (token_hash, household_id, child_id, parent_until, expires_at) VALUES (?, ?, NULL, ?, ?)").run(
@@ -135,8 +142,8 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
         const id = pilot.device(householdId, metadata.kind, metadata.platform);
         db.prepare("UPDATE sessions SET device_id = ? WHERE token_hash = ?").run(id, hashToken(token));
       }
+      return token;
     });
-    return token;
   }
 
   function sessionFor(token) {
@@ -190,12 +197,16 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
 
   function addChild(householdId, nickname, icon) {
     const id = randomUUID();
+    if (pilot) return pilot.enrollChild(householdId, id, icon);
     db.prepare("INSERT INTO children VALUES (?, ?, ?, ?)").run(id, householdId, nickname, icon);
     return { id, nickname, icon };
   }
 
   function renameChild(householdId, childId, nickname) {
-    db.prepare("UPDATE children SET nickname = ? WHERE household_id = ? AND id = ?").run(nickname, householdId, childId);
+    const consentCheck = pilot ? ` AND EXISTS (SELECT 1 FROM pilot_consents WHERE child_id = children.id
+      AND scope = 'core' AND state = 'confirmed')` : "";
+    return db.prepare("UPDATE children SET nickname = ? WHERE household_id = ? AND id = ?" + consentCheck)
+      .run(nickname, householdId, childId).changes > 0;
   }
 
   function preferences(childId) {

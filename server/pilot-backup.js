@@ -1,8 +1,8 @@
 "use strict";
 
 const { createCipheriv, createDecipheriv, randomBytes } = require("node:crypto");
-const { access, link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require("node:fs/promises");
-const { dirname, join, resolve } = require("node:path");
+const { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } = require("node:fs/promises");
+const { dirname, isAbsolute, join, relative, resolve, sep } = require("node:path");
 const { DatabaseSync, backup } = require("node:sqlite");
 const { openStore } = require("./store");
 const { settings } = require("./settings");
@@ -51,13 +51,40 @@ async function withTemporary(directory, work) {
   try { return await work(temporary); } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 
+async function appDirectoryOutsideBackups(appDirectory, backupDirectory) {
+  const appPath = await realpath(appDirectory);
+  const backupPath = await realpath(backupDirectory);
+  const fromBackup = relative(backupPath, appPath);
+  if (!isAbsolute(fromBackup) && fromBackup !== ".." && !fromBackup.startsWith(".." + sep)) {
+    throw new Error("Keep the application database and plaintext staging outside the backup directory.");
+  }
+  return appPath;
+}
+
+function requireBoundSnapshot(path) {
+  const snapshot = new DatabaseSync(path, { readOnly: true });
+  try {
+    const hasRecovery = snapshot.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pilot_recovery'").get();
+    const binding = hasRecovery && snapshot.prepare("SELECT * FROM pilot_recovery WHERE singleton = 1").get();
+    if (!isUuid(binding?.ledger_id) || !Number.isSafeInteger(binding.removal_sequence) || binding.removal_sequence < 0 ||
+      !/^[a-f0-9]{64}$/.test(binding.removal_head)) {
+      throw new Error("The snapshot lacks a verified removal ledger checkpoint. Reconcile the live pilot before taking a new backup.");
+    }
+  } finally {
+    snapshot.close();
+  }
+}
+
 async function createBackup({ database, directory, key, now = Date.now }) {
-  await access(database);
+  const databasePath = await realpath(database);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const appDirectory = await appDirectoryOutsideBackups(dirname(databasePath), directory);
   // The raw SQLite snapshot stays on the app volume. Only the sealed bytes leave it.
-  return withTemporary(dirname(database), async temporary => {
-    const source = new DatabaseSync(database, { readOnly: true });
+  return withTemporary(appDirectory, async temporary => {
+    const source = new DatabaseSync(databasePath, { readOnly: true });
     const snapshot = join(temporary, "snapshot.sqlite");
     try { await backup(source, snapshot); } finally { source.close(); }
+    requireBoundSnapshot(snapshot);
     const bytes = await readFile(snapshot);
     const time = now();
     try {
@@ -87,10 +114,13 @@ async function restoreBackup({ input, output, pilotOptions, removalCheckpoint, p
   if (!provider || (!pilotOptions.synthetic && !isUuid(receiptCanary))) {
     throw new Error("Restore requires the authoritative mail acceptance lookup and a known accepted receipt canary.");
   }
-  return withTemporary(dirname(output), async temporary => {
+  await mkdir(dirname(output), { recursive: true, mode: 0o700 });
+  const appDirectory = await appDirectoryOutsideBackups(dirname(output), dirname(await realpath(input)));
+  return withTemporary(appDirectory, async temporary => {
     const plaintext = open(await readFile(input), key, now());
     const candidate = join(temporary, "restored.sqlite");
     try { await writeFile(candidate, plaintext, { mode: 0o600, flag: "wx" }); } finally { plaintext.fill(0); }
+    requireBoundSnapshot(candidate);
     const store = openStore(candidate, now, { ...pilotOptions, requireExistingLedger: true });
     try {
       // Verify before replay, then remove restored bearer credentials and account mail before any delivery can run.

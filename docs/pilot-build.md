@@ -6,7 +6,7 @@ The implementation is based on approved plan commit `efed2891eb1abfccecb2b6a7adc
 
 Connect this GitHub repository to a private Codex Cloud environment with Node.js 24 and `npm ci`. Start pilot tasks from `main`. Open the original cloud task on mobile to pick up its work. Commit and push changes to GitHub so they are available to other tasks. [Codex Cloud environments](https://developers.openai.com/codex/environments/cloud-environments)
 
-The [Development checks workflow](../.github/workflows/development.yml) runs the Node suite, a synthetic Chromium test of tablet-to-caregiver sync, the Android debug build, and the unsigned iPad simulator build. Review the results in the pull request’s Checks tab. Use the device steps below for installed-app acceptance.
+The [Development checks workflow](../.github/workflows/development.yml) runs the Node suite, synthetic Chromium tests of tablet-to-caregiver sync and caregiver-only drawing export, the Android debug build, and the unsigned iPad simulator build. Review the results in the pull request’s Checks tab. Use the device steps below for installed-app acceptance.
 
 For a private web preview, start a synthetic pilot and forward port `8767` using HTTP Previews. For sign-in from the preview URL, set both `SNAPDLY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to its exact HTTPS origin, with `HOST=127.0.0.1`. Account creation through the HTTPS preview uses the invitation and file-only mail flow below. The loopback browser test uses its own fresh database and origin.
 
@@ -35,7 +35,8 @@ Open the [caregiver portal](http://127.0.0.1:8767/) and [tablet browser entry](h
 
 ```sh
 node --env-file-if-exists=.env server/operator.js consent-queue
-node --env-file-if-exists=.env server/operator.js approve CHILD_UUID core CASE_UUID
+node --env-file-if-exists=.env server/operator.js export-form CHILD_UUID core CASE_UUID > private-form.pdf
+node --env-file-if-exists=.env server/operator.js approve CHILD_UUID core CASE_UUID REVIEWED_SUBMISSION_UUID
 npm test
 npx playwright install chromium
 npm run test:browser -- "$SNAPDLY_DEMO_DIR/household.json" "$SNAPDLY_DEMO_DIR/evidence"
@@ -62,7 +63,7 @@ See the [operations runbook](pilot-operations.md) for the authenticated local mo
 
 ## Build the tablet apps
 
-The app bundles the activity engine, fonts, art and Sound Hunt clips inside each Capacitor project. The native bridge sends API requests to the configured HTTPS origin. iPad keeps its session and queue encryption key in the device-only Keychain. Browser and Android packages use a non-exportable Web Crypto key for queue records and local drawings. For a physical synthetic check, bind the backend to loopback behind a private HTTPS reverse proxy that uses a certificate trusted by both devices. Set `SNAPDLY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to that exact origin, leave mail in preview mode, and generate a fresh synthetic household there. The default `pilot.example.test` bundle is for source and asset inspection.
+The app bundles the activity engine, fonts, art and Sound Hunt clips inside each Capacitor project. The native bridge sends API requests to the configured HTTPS origin. iPad keeps its session and queue encryption key in the device-only Keychain. Browser and Android packages use a non-exportable Web Crypto key for queued gameplay. Completed drawings stay encrypted on the tablet. Gameplay uses a public encryption key scoped to the child and device. Export and deletion require a live caregiver unlock. Opening a drawing releases an individual key to that enrollment. During native export, the app asks for a destination first. On iPad, choose a writable folder. After selection the app rechecks the original unlock deadline and obtains a fresh online authorization before decrypting the PNG. The completed copy belongs to its selected destination. Eligible drawings saved by earlier versions are re-encrypted locally before child handoff. Close older browser tabs if they hold the storage upgrade open. Clearing site storage, uninstalling the app, or deleting its data through device administration erases the only copy of its drawings. A browser process with direct access to the origin’s IndexedDB can likewise erase ciphertext. Decrypting it requires the separate caregiver authorization. For a physical synthetic check, bind the backend to loopback behind a private HTTPS reverse proxy that uses a certificate trusted by both devices. Set `SNAPDLY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to that exact origin, leave mail in preview mode, and generate a fresh synthetic household there. The default `pilot.example.test` bundle is for source and asset inspection.
 
 The `com.snapdly.app` build installs separately from earlier development builds. Sign in after installing it. Sync pending play in the earlier build before retiring it. Drawings stay in the app installation where they were created.
 

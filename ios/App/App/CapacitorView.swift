@@ -2,6 +2,7 @@ import SwiftUI
 import Capacitor
 import CryptoKit
 import Security
+import UniformTypeIdentifiers
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -22,65 +23,94 @@ final class SnapdlyBridgeViewController: CAPBridgeViewController {
 final class SnapdlyDrawingExport: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
     let identifier = "SnapdlyDrawingExport"
     let jsName = "SnapdlyDrawingExport"
-    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)]
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "pick", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)
+    ]
 
-    private var pending: (call: CAPPluginCall, directory: URL)?
-
-    private static var stagingDirectory: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("DrawingExport", isDirectory: true)
-    }
+    private var pickerRequest: (call: CAPPluginCall, name: String, deadline: ContinuousClock.Instant)?
+    private var selection: (token: String, folder: URL, name: String, deadline: ContinuousClock.Instant)?
 
     static func clearAbandonedExport() {
-        try? FileManager.default.removeItem(at: stagingDirectory)
+        // Remove plaintext left by the file-based picker in earlier releases.
+        let files = FileManager.default
+        try? files.removeItem(at: files.temporaryDirectory.appendingPathComponent("DrawingExport", isDirectory: true))
     }
 
-    @objc func save(_ call: CAPPluginCall) {
-        let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
+    @objc func pick(_ call: CAPPluginCall) {
         guard let name = call.getString("name"),
               name.range(of: #"\Asnapdly-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png\z"#,
                          options: .regularExpression) != nil,
-              let png = call.getString("png"), let data = Data(base64Encoded: png),
-              data.starts(with: signature) else {
-            call.reject("The drawing is not a valid PNG.")
+              let validFor = call.getInt("validFor"), (1...900_000).contains(validFor) else {
+            call.reject("The drawing picker is unavailable.")
             return
         }
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(validFor))
         DispatchQueue.main.async { [self] in
-            guard pending == nil, let host = bridge?.viewController, host.presentedViewController == nil else {
+            guard pickerRequest == nil, let host = bridge?.viewController, host.presentedViewController == nil else {
                 call.reject("The drawing picker is unavailable.")
                 return
             }
-            let files = FileManager.default
-            let directory = Self.stagingDirectory
-            let file = directory.appendingPathComponent(name)
-            do {
-                if files.fileExists(atPath: directory.path) { try files.removeItem(at: directory) }
-                try files.createDirectory(at: directory, withIntermediateDirectories: true)
-                try data.write(to: file, options: [.atomic, .completeFileProtection])
-                let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
-                picker.delegate = self
-                picker.isModalInPresentation = true
-                pending = (call, directory)
-                host.present(picker, animated: true)
-            } catch {
-                try? files.removeItem(at: directory)
-                call.reject("The drawing could not be prepared for export.")
-            }
+            selection = nil
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+            picker.delegate = self
+            picker.isModalInPresentation = true
+            pickerRequest = (call, name, deadline)
+            host.present(picker, animated: true)
         }
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        finish(saved: !urls.isEmpty)
+        guard let request = pickerRequest else { return }
+        pickerRequest = nil
+        guard let folder = urls.first else { request.call.resolve(); return }
+        guard ContinuousClock.now < request.deadline else {
+            request.call.reject("Unlock caregiver access to save this drawing.")
+            return
+        }
+        let token = UUID().uuidString
+        selection = (token, folder, request.name, request.deadline)
+        request.call.resolve(["token": token])
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        finish(saved: false)
+        let call = pickerRequest?.call
+        pickerRequest = nil
+        call?.resolve()
     }
 
-    private func finish(saved: Bool) {
-        guard let export = pending else { return }
-        pending = nil
-        try? FileManager.default.removeItem(at: export.directory)
-        export.call.resolve(["saved": saved])
+    @objc func save(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [self] in
+            guard let destination = selection, call.getString("token") == destination.token,
+                  ContinuousClock.now < destination.deadline else {
+                call.reject("Unlock caregiver access to save this drawing.")
+                return
+            }
+            selection = nil
+            DispatchQueue.global(qos: .userInitiated).async {
+                let signature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
+                guard let png = call.getString("png"), let bytes = Data(base64Encoded: png),
+                      bytes.starts(with: signature) else {
+                    call.reject("The drawing is not a valid PNG.")
+                    return
+                }
+                let folder = destination.folder
+                let granted = folder.startAccessingSecurityScopedResource()
+                defer { if granted { folder.stopAccessingSecurityScopedResource() } }
+                var coordinationError: NSError?
+                var saved = false
+                NSFileCoordinator().coordinate(writingItemAt: folder, options: .forMerging, error: &coordinationError) { directory in
+                    guard ContinuousClock.now < destination.deadline else { return }
+                    let file = directory.appendingPathComponent(destination.name)
+                    do {
+                        try bytes.write(to: file, options: .withoutOverwriting)
+                        saved = true
+                    } catch { /* Report the failed export to the caregiver. */ }
+                }
+                if saved && coordinationError == nil { call.resolve(["saved": true]) }
+                else { call.reject("Reopen the drawing and choose a writable folder that does not already contain it.") }
+            }
+        }
     }
 }
 

@@ -256,10 +256,12 @@ test("Approved avatar survives an unsuccessful replacement and an expiring draft
   assert.equal((await request("account/verify", { token: verification })).status, 200);
   const { result: child, status } = await request("children", { nickname: "", icon: "shell", ageConfirmed: true });
   assert.equal(status, 201);
-  assert(db.pilot.approveConsent(child.id, "core"));
+  const coreRevision = db.pilot.submitConsent(child.id, "core", Buffer.from("%PDF-core fixture"));
+  assert(db.pilot.approveConsent(child.id, "core", coreRevision));
   const path = `avatars/${child.id}`;
   assert.equal((await request(path + "/photo", await fixtureImage())).status, 403);
-  assert(db.pilot.approveConsent(child.id, "photo"));
+  const photoRevision = db.pilot.submitConsent(child.id, "photo", Buffer.from("%PDF-photo fixture"));
+  assert(db.pilot.approveConsent(child.id, "photo", photoRevision));
 
   const startedAt = performance.now();
   assert.equal((await request(path + "/photo", await fixtureImage())).status, 202);

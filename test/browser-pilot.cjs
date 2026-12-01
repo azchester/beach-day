@@ -26,6 +26,19 @@ async function main() {
   trackErrors(tablet);
   const notes = [];
 
+  const linkPage = await parentContext.newPage();
+  const sentURLs = [];
+  linkPage.on("request", request => sentURLs.push(request.url()));
+  const marker = "synthetic-account-link";
+  await linkPage.goto(origin + "/#reset=" + marker);
+  await linkPage.getByRole("heading", { name: "Choose a new password" }).waitFor();
+  assert.ok(!linkPage.url().includes(marker), "remove the link secret from the current history entry");
+  assert.ok(sentURLs.every(url => !url.includes(marker)), "the fragment secret stays out of HTTP requests");
+  await linkPage.goto(origin + "/?reset=" + marker);
+  await linkPage.getByRole("heading", { name: "Recover access", exact: true }).waitFor();
+  assert.ok(!linkPage.url().includes(marker), "retire historical query links and offer fresh recovery");
+  await linkPage.close();
+
   // Start with an existing queue encryption key, as on a returning browser tablet.
   await tablet.route("**/api/session", route => route.abort("internetdisconnected"));
   await tablet.goto(origin + "/?tablet=1");
@@ -126,7 +139,7 @@ async function main() {
   }
   async function localQueueKeys() {
     return tablet.evaluate(() => new Promise((resolve, reject) => {
-      const open = indexedDB.open("snapdly-play-queue", 1);
+      const open = indexedDB.open("snapdly-play-queue");
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;

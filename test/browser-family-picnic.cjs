@@ -76,6 +76,16 @@ async function run() {
     await revoked.getByText(/picnic has ended or its invitation is unavailable/).waitFor();
     await controls.getByRole("button", { name: "Create invitation" }).click();
     await link.waitFor();
+    await adult.setOffline(true);
+    await controls.waitFor({ state: "hidden" });
+    assert.equal(await link.inputValue(), "");
+    assert.equal(await parent.locator("#family-picnic-title").textContent(), "Family picnic");
+    assert.equal(await parent.locator("#family-picnic-info").textContent(), "");
+    await adult.setOffline(false);
+    await parent.getByRole("button", { name: "Children", exact: true }).click();
+    await parent.getByRole("button", { name: "Family picnic for " + name }).click();
+    await controls.getByRole("button", { name: "Create invitation" }).click();
+    await link.waitFor();
     const locked = await adult.request.post(fixture.origin + "/api/parent/lock", {
       headers: { Origin: fixture.origin }, data: {}
     });

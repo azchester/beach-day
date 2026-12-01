@@ -43,9 +43,24 @@
 
   function openQueue() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("snapdly-play-queue", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("records", { keyPath: "id" });
-      request.onsuccess = () => resolve(request.result);
+      // Version 2 prevents older tabs from continuing to write queue-key-encrypted drawings.
+      const request = indexedDB.open("snapdly-play-queue", 2);
+      let blocked = false;
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains("records")) {
+          request.result.createObjectStore("records", { keyPath: "id" });
+        }
+      };
+      request.onblocked = () => {
+        blocked = true;
+        reject(new Error("Close other snapdly tabs to upgrade protected tablet storage."));
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (blocked) { db.close(); return; }
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
       request.onerror = () => reject(request.error);
     });
   }
@@ -73,6 +88,46 @@
       if (!winningKey) throw error;
       return winningKey.key;
     }
+  }
+
+  const drawingCurve = { name: "ECDH", namedCurve: "P-256" };
+  const base64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const unbase64 = text => Uint8Array.from(atob(text), byte => byte.charCodeAt(0));
+  function drawingContext({ deviceId, childId, id, createdAt }) {
+    return new TextEncoder().encode(JSON.stringify(["snapdly-drawing-v1", deviceId, childId, id.slice(8), createdAt]));
+  }
+
+  async function sealDrawing(record, publicKey) {
+    const { id, deviceId, childId, createdAt, png } = record;
+    const recipient = await crypto.subtle.importKey("raw", unbase64(publicKey), drawingCurve, false, []);
+    const pair = await crypto.subtle.generateKey(drawingCurve, false, ["deriveBits"]);
+    const secret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: recipient }, pair.privateKey, 256));
+    let material;
+    try { material = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]); }
+    finally { secret.fill(0); }
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const info = drawingContext(record);
+    const key = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: nonce, info }, material,
+      { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: info }, key,
+      new TextEncoder().encode(png));
+    const ephemeral = base64(await crypto.subtle.exportKey("raw", pair.publicKey));
+    return { id, deviceId, childId, createdAt, ephemeral, nonce: base64(nonce), ciphertext };
+  }
+
+  function storeDrawing(db, envelope, migrating = false) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("records", "readwrite");
+      const store = tx.objectStore("records");
+      const lookup = store.get(envelope.id);
+      lookup.onsuccess = () => {
+        if (!lookup.result) store.add(envelope);
+        else if (migrating && !lookup.result.ciphertext) store.put(envelope);
+        // A retried save leaves an existing completed drawing untouched.
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
   }
 
   const api = {
@@ -123,17 +178,20 @@
       api.nativeCipher = null;
       api.key = null;
       api.device = null;
+      api.loadedDevice = null;
       api.profile = null;
       api.serverProgress = {};
       api.eligibility = null;
+      api.drawingRecipients = null;
       api.eligibleChildren = null;
       api.sequence = 0;
       api.pending.clear();
       api.active.clear();
       api.writingPreferences.clear();
     },
-    async requestState() {
-      return fetch("/api/player/state", { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    async requestState(receiptIds = []) {
+      const query = receiptIds.map(id => "receipt=" + encodeURIComponent(id)).join("&");
+      return fetch("/api/player/state" + (query ? "?" + query : ""), { cache: "no-store", signal: AbortSignal.timeout(5000) });
     },
     async invalidate() {
       api.blocked = true;
@@ -146,7 +204,9 @@
     async loadDevice(state) {
       const eligible = new Set(state.children.filter(child => child.eligible).map(child => child.id));
       api.eligibleChildren = eligible;
-      if (api.device === state.deviceId) {
+      const recipients = new Map(state.children.filter(child => child.eligible).map(child => [child.id, child.drawingPublicKey]));
+      api.drawingRecipients = recipients;
+      if (api.loadedDevice === state.deviceId) {
         for (const record of api.pending.values()) {
           if (!eligible.has(record.childId)) await api.discard(record);
         }
@@ -158,13 +218,21 @@
         api.eligibility = eligibility;
         return;
       }
+      api.loadedDevice = null;
       api.device = state.deviceId;
+      api.eligibility = [...eligible].sort().join(",");
       api.pending.clear();
       api.active.clear();
       api.writingPreferences.clear();
       const records = await queueRequest(api.db, "readonly", store => store.getAll());
       for (const encrypted of records) {
         if (encrypted.id === "storage-key") continue;
+        if (encrypted.id.startsWith("drawing:") && encrypted.ciphertext) {
+          if (encrypted.deviceId !== api.device || !eligible.has(encrypted.childId)) {
+            await queueRequest(api.db, "readwrite", store => store.delete(encrypted.id));
+          }
+          continue;
+        }
         const record = await api.readRecord(encrypted);
         if (api.blocked) return;
         if (record.id === "__sequence__") {
@@ -181,9 +249,23 @@
           record.evidence.activeMs = Math.min(Math.floor(record.evidence.activeMs), record.endedAt - record.startedAt);
           await api.writeRecord(record);
         }
-        if (record.outcome === "drawing") continue;
+        if (record.outcome === "drawing") {
+          // Replace legacy queue-key encryption atomically before handing off play.
+          const migrate = (async () => {
+            const envelope = await sealDrawing(record, recipients.get(record.childId));
+            if (api.blocked || api.device !== record.deviceId || !api.drawingRecipients?.has(record.childId)) {
+              throw new Error("The tablet session changed during drawing migration.");
+            }
+            await storeDrawing(api.db, envelope, true);
+          })();
+          api.writeChains.set(record.id, migrate);
+          try { await migrate; }
+          finally { if (api.writeChains.get(record.id) === migrate) api.writeChains.delete(record.id); }
+          continue;
+        }
         api.pending.set(record.id, record);
       }
+      api.loadedDevice = state.deviceId;
     },
     async probe() {
       if (api.blocked) return false;
@@ -209,8 +291,31 @@
           location.replace("/?tablet=1");
           return false;
         }
+        // Most retries are in the recent receipt window. Query older queued IDs in bounded
+        // pages when this installation has accumulated more accepted play since a lost reply.
+        const recent = new Set([...(state.progress?.paint?.acceptedAttemptIds || []), ...(state.progress?.puzzle?.acceptedAttemptIds || [])]);
+        const pending = [...api.pending.values()].filter(record => record.childId === state.childId &&
+          ["paint", "puzzle"].includes(record.activity) && record.outcome === "completed" && !recent.has(record.id));
         api.allowSoundFixtures = state.allowSoundFixtures === true;
         api.applyServerProgress(state.progress);
+        for (let i = 0; i < pending.length; i += 100) {
+          const receipts = await api.requestState(pending.slice(i, i + 100).map(record => record.id));
+          if (api.blocked) return false;
+          if (receipts.status === 401 || receipts.status === 403) {
+            await api.invalidate();
+            return false;
+          }
+          if (!receipts.ok) throw new Error("Receipt check failed");
+          const latest = await receipts.json();
+          if (api.blocked) return false;
+          if (latest.deviceId !== state.deviceId || latest.childId !== state.childId) {
+            api.blocked = true;
+            location.replace("/?tablet=1");
+            return false;
+          }
+          api.applyServerProgress(latest.progress);
+        }
+        state.progress = api.serverProgress;
         document.dispatchEvent(new CustomEvent("pilot-player-state", { detail: state }));
         return true;
       } catch {
@@ -237,6 +342,17 @@
       const previous = api.writeChains.get(record.id);
       const write = (async () => {
         await previous?.catch(() => {});
+        if (record.id.startsWith("drawing:") || record.outcome === "drawing") {
+          if (!record.id.startsWith("drawing:") || record.outcome !== "drawing") throw new Error("Invalid drawing record.");
+          const publicKey = api.drawingRecipients?.get(record.childId);
+          if (!publicKey || record.deviceId !== api.device) throw new Error("Drawing setup is unavailable.");
+          const envelope = await sealDrawing(record, publicKey);
+          if (api.blocked || api.device !== record.deviceId || !api.drawingRecipients?.has(record.childId)) {
+            throw new Error("Drawing access has ended.");
+          }
+          await storeDrawing(api.db, envelope);
+          return;
+        }
         if (api.nativeCipher) {
           const { sealed } = await api.nativeCipher.seal({ text: JSON.stringify(record) });
           await queueRequest(api.db, "readwrite", store => store.put({ id: record.id, nativeSealed: sealed }));
@@ -254,6 +370,7 @@
       }
     },
     async readRecord(stored) {
+      if (stored.ciphertext) throw new Error("Caregiver access is required for drawings.");
       if (stored.nativeSealed) {
         const { text } = await api.nativeCipher.open({ sealed: stored.nativeSealed });
         return JSON.parse(text);
@@ -262,14 +379,16 @@
       const bytes = await crypto.subtle.decrypt({ name: "AES-GCM", iv: stored.nonce }, api.key, stored.sealed);
       return JSON.parse(new TextDecoder().decode(bytes));
     },
-    async drawings() {
+    async drawingEnvelopes() {
       if (!api.db) return [];
       const records = await queueRequest(api.db, "readonly", store => store.getAll());
-      return (await Promise.all(records.filter(record => record.id.startsWith("drawing:")).map(api.readRecord)));
+      return records.filter(record => record.id.startsWith("drawing:") && record.ciphertext);
     },
     async purgeDrawings(eligible) {
-      for (const drawing of await api.drawings()) {
-        if (!eligible.has(drawing.childId) || drawing.deviceId !== api.device) await api.discard(drawing);
+      for (const drawing of await api.drawingEnvelopes()) {
+        if (!eligible.has(drawing.childId) || drawing.deviceId !== api.device) {
+          await queueRequest(api.db, "readwrite", store => store.delete(drawing.id));
+        }
       }
     },
     async saveDrawing(attempt, png) {
@@ -281,12 +400,12 @@
       };
       if (!await api.persist(drawing)) return false;
       if (authorized()) return true;
-      // A slow PNG conversion or encrypted write may overlap a child's removal.
-      await api.discard(drawing);
+      // Only trusted eligibility reconciliation removes a drawing after a delayed write.
+      await api.purgeDrawings(api.blocked ? new Set() : api.eligibleChildren || new Set());
       return false;
     },
     async discard(record) {
-      if (!api.db) return;
+      if (!api.db || record.id.startsWith("drawing:")) return;
       await api.writeChains.get(record.id)?.catch(() => {});
       await queueRequest(api.db, "readwrite", store => store.delete(record.id));
       api.pending.delete(record.id);
@@ -296,6 +415,11 @@
       if (!progress) return;
       const current = api.serverProgress;
       const next = { ...progress };
+      for (const activity of ["paint", "puzzle"]) {
+        if (!next[activity] || !current[activity]?.acceptedAttemptIds) continue;
+        const pendingReceipts = current[activity].acceptedAttemptIds.filter(id => api.pending.has(id));
+        next[activity] = { ...next[activity], acceptedAttemptIds: [...new Set([...pendingReceipts, ...(next[activity].acceptedAttemptIds || [])])] };
+      }
       for (const activity of Object.keys(next)) {
         const incoming = next[activity];
         const previous = current[activity];

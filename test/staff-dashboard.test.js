@@ -52,7 +52,8 @@ test("Named staff use a single-use code, scoped actions and case audit separatel
   const household = store.redeemInvite(new URL(invitation).hash.slice(8), email, "private hash", email);
   assert.ok(household);
   store.pilot.registerHousehold(household, "America/New_York");
-  const child = store.addChild(household, "Private child", "shell");
+  const child = store.addChild(household, "", "shell");
+  assert.equal(store.renameChild(household, child.id, "Private child"), false);
   const caregiverToken = store.startSession(household, time + 15000, null, { kind: "tablet", platform: "iPad" });
   const info = await (await run("household", [email, caseId])).json();
   assert.equal(info.result.timeZone, "America/New_York");
@@ -74,7 +75,19 @@ test("Named staff use a single-use code, scoped actions and case audit separatel
   const download = await run("export-form", [child.id, "core", caseId]);
   assert.match(download.headers.get("content-disposition"), /attachment/);
   assert.equal(await download.text(), "%PDF-sample");
-  assert.equal((await run("approve", [child.id, "core", caseId], true)).status, 200);
+  const firstRevision = download.headers.get("x-reviewed-submission");
+  assert.ok(firstRevision);
+  assert.equal((await run("approve", [child.id, "core", caseId], true)).status, 400);
+  store.pilot.submitConsent(child.id, "core", Buffer.from("%PDF-replacement"));
+  for (const decision of ["approve", "needs-correction"]) {
+    assert.equal((await run(decision, [child.id, "core", caseId, firstRevision], true)).status, 409);
+  }
+  const replacement = await run("export-form", [child.id, "core", caseId]);
+  assert.equal(await replacement.text(), "%PDF-replacement");
+  const revision = replacement.headers.get("x-reviewed-submission");
+  assert.ok(revision && revision !== firstRevision);
+  assert.equal((await run("approve", [child.id, "core", caseId, revision], true)).status, 200);
+  assert.equal(store.renameChild(household, child.id, "Private child"), true);
   assert.deepEqual((await (await run("privacy-queue", [])).json()).result, []);
   const review = store.pilot.createPrivacy({ household_id: household, email }, child.id, "review");
   const reviews = (await (await run("privacy-queue", [])).json()).result;

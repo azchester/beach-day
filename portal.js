@@ -234,6 +234,7 @@
       byId("saved-report-document").hidden = true;
       byId("download-report").removeAttribute("href");
       byId("archive-privacy").hidden = true;
+      delete byId("archive-privacy").dataset.childId;
       byId("saved-report-title").textContent = "Saved report";
     }
 
@@ -522,8 +523,9 @@
       byId("remove-household").hidden = Boolean(state.pilot && (!tablet || !state.emailVerified));
       if (!parent || sessionChanged) {
         activeView = null;
-        dates = null;
         requestedTarget = "";
+        currentReport = null;
+        dates = null;
         archiveProfiles = [];
         stopPolling();
         clearReports();
@@ -539,6 +541,19 @@
         if (byId("portal-confirm").open) byId("portal-confirm").close();
         if (byId("consent-dialog").open) byId("consent-dialog").close();
         byId("consent-form").reset();
+        byId("zone-form").reset();
+        byId("report-filters").reset();
+        byId("consent-title").textContent = "Submit consent";
+        byId("consent-purpose").replaceChildren();
+        byId("portal-confirm-title").replaceChildren();
+        byId("portal-confirm-detail").replaceChildren();
+        byId("portal-confirm-submit").textContent = "Confirm";
+        byId("consent-email-note").hidden = true;
+        byId("consent-file").hidden = byId("consent-file-label").hidden = false;
+        byId("consent-file").required = true;
+        byId("consent-submit").textContent = "Submit for review";
+        for (const id of ["portal-confirm-status", "consent-status", "privacy-status", "archive-status",
+          "report-status", "saved-report-status", "devices-status", "curriculum-status"]) message("", byId(id));
         consentTarget = null;
         confirmation = null;
         if (!parent) return;
@@ -700,7 +715,9 @@
           reader.addEventListener("error", () => reject(new Error("The selected file couldn’t be read.")), { once: true });
           reader.readAsDataURL(file);
         });
+        if (!target || consentTarget !== target || !consentDialog.open) return;
         await api("parent/consent", { ...target, form, attested: true });
+        if (consentTarget !== target || !consentDialog.open) return;
         consentDialog.close();
         await refresh();
         message(byEmail ? "Permission submitted. Check setup status after the confirmation email is sent."

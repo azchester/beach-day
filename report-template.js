@@ -132,11 +132,13 @@
     const name = snapshot.childName || report.childName;
     const weekly = report.kind === "weekly";
     const sections = activities(snapshot, weekly ? null : report.activity);
+    const summary = snapshot.summary || (!sections.length ? weekly ? "No play was recorded for this week." : "No activity for these dates." : null);
+    const bounded = "This saved report shows a selection of completed boards. View the live report for all activity in this period.";
     return {
       title: reportTitle(report) + (name ? " · " + name : ""),
       period: (weekly ? "Week of " : "Completed ") + (weekly ? periodLabel(report.from, report.to) : dateLabel(report.to)),
       generated: "Generated " + timeLabel(report.generatedAt, snapshot.timeZone || "UTC") + " (" + (snapshot.timeZone || "UTC") + ")",
-      summary: snapshot.summary || (!sections.length ? weekly ? "No play was recorded for this week." : "No activity for these dates." : null),
+      summary: snapshot.observationsTruncated ? [summary, bounded].filter(Boolean).join(" ") : summary,
       sections, nextStep: snapshot.nextStep
     };
   }

@@ -1,4 +1,5 @@
 "use strict";
+const { trustedProxyAddresses } = require("./client-address");
 
 const { resolve } = require("node:path");
 const { localDataPath } = require("./local-data");
@@ -97,6 +98,7 @@ function settings(env = process.env) {
   }
   return {
     host,
+    trustedProxies: trustedProxyAddresses(env.SNAPDLY_TRUSTED_PROXY_IPS),
     port,
     origin: origin.origin,
     database,

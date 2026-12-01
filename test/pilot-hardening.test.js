@@ -190,20 +190,24 @@ test("Operator audit attributes actions and consent decisions without retaining 
   const form = Buffer.from("%PDF-Synthetic secret");
   store.pilot.submitConsent(child.id, "core", form);
   const caseId = randomUUID();
-  const output = { write() {} };
+  const output = { write(value, done) { if (done) { assert.deepEqual(value, form); done(); } } };
   const run = (action, args) => operatorAction({ store, identity, audit, output, origin }, action, args);
   await run("invite", ["invitee@example.test", randomUUID()]);
   await operatorAction({ store, identity: { ...identity, roles: ["invites"] }, audit, output, origin }, "approve",
     [child.id, "core", caseId]).then(() => assert.fail("consent role check bypassed"), error => assert.match(error.message, /role/));
-  await run("needs-correction", [child.id, "core", caseId]);
+  const revision = await run("export-form", [child.id, "core", caseId]);
+  await run("needs-correction", [child.id, "core", caseId, revision]);
   assert.equal(store.pilot.consent(child.id, "core"), "needs-correction");
   store.pilot.submitConsent(child.id, "core", form);
-  await run("approve", [child.id, "core", caseId]);
+  await assert.rejects(run("approve", [child.id, "core", caseId, revision]), /no longer pending/);
+  const replacement = await run("export-form", [child.id, "core", caseId]);
+  assert.notEqual(replacement, revision);
+  await run("approve", [child.id, "core", caseId, replacement]);
   assert.equal(store.pilot.consent(child.id, "core"), "confirmed");
   assert.equal(store.pilot.consent(child.id, "photo"), "not-submitted");
   assert.equal(appDb.prepare("SELECT form FROM pilot_consents WHERE child_id = ?").get(child.id).form, null);
   const items = rows.prepare("SELECT * FROM operator_audit ORDER BY rowid").all();
-  assert.deepEqual(items.map(row => row.outcome), ["completed", "denied", "completed", "completed"]);
+  assert.deepEqual(items.map(row => row.outcome), ["completed", "denied", "completed", "completed", "failed", "completed", "completed"]);
   assert(items.every(row => row.actor === `synthetic:${userInfo().username}` && row.at === time));
   assert.equal(items.at(-1).reference, caseId);
   assert.equal(items.at(-1).scope, "core");

@@ -13,7 +13,7 @@ const pages = new Map([
 ]);
 const actions = new Map([
   ["household", 2], ["invite", 2], ["sign-out-device", 3],
-  ["consent-queue", 0], ["export-form", 3], ["approve", 3], ["needs-correction", 3],
+  ["consent-queue", 0], ["export-form", 3], ["approve", 4], ["needs-correction", 4],
   ["privacy-queue", 0], ["export-data", 1], ["fulfill", 1]
 ]);
 const jsonActions = new Set(["household", "consent-queue", "privacy-queue"]);
@@ -73,17 +73,20 @@ function dashboard(operator, now = Date.now) {
         throw new ServiceError(400, "Confirm the selected case and action.");
       }
       let value;
+      let exportedRevision;
       try {
-        await operator.run(action, args, { write(data, callback) {
+        exportedRevision = await operator.run(action, args, { write(data, callback) {
           value = Buffer.isBuffer(data) ? Buffer.from(data) : data;
           callback?.();
         } });
       } catch (error) {
         if (error.message.includes("operator role")) throw new ServiceError(403, "Your staff role does not grant this action.");
+        if (error.message.startsWith("The reviewed submission is no longer pending.")) throw new ServiceError(409, error.message);
         if (/^(No |Provide |Verified )/.test(error.message)) throw new ServiceError(400, error.message);
         throw error;
       }
       if (action === "export-form" || action === "export-data") {
+        if (action === "export-form") res.setHeader("X-Reviewed-Submission", exportedRevision);
         res.setHeader("Content-Type", action === "export-form" ? "application/pdf" : "application/json");
         res.setHeader("Content-Disposition", 'attachment; filename="' + (action === "export-form" ? "consent-form.pdf" : "verified-review.json") + '"');
         if (Buffer.isBuffer(value)) res.once("close", () => value.fill(0));
