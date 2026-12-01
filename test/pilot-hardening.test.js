@@ -13,6 +13,7 @@ const { operatorIdentity, openAudit } = require("../server/operator-audit");
 const { createDeliveryWorker } = require("../server/pilot-mail");
 const { openRemovalLedger, remoteRemovalLedger, validateSnapshot } = require("../server/removal-ledger");
 const { openStore } = require("../server/store");
+const { settings } = require("../server/settings");
 const { createRemovalService } = require("../services/removal-ledger");
 
 const origin = "http://snapdly.example.test";
@@ -34,6 +35,35 @@ function household(store, email = "owner@example.test") {
   store.pilot?.registerHousehold(id, "UTC");
   return id;
 }
+
+test("the single-service pilot fulfills removal and binds its local records across restarts", async t => {
+  const { database } = await fixture(t);
+  const env = {
+    NODE_ENV: "production", SNAPDLY_PILOT: "1", SNAPDLY_ORIGIN: "https://pilot.example.test",
+    SNAPDLY_LOCAL_REMOVALS: "1", SNAPDLY_DB: database, SNAPDLY_ACCOUNT_MAIL_KEY: secret(),
+    SNAPDLY_RESEND_FROM: "pilot@example.test", RESEND_API_KEY: secret()
+  };
+  const config = settings(env);
+  assert.equal(config.mail.resend.database, database + ".mail");
+  assert.throws(() => settings({ ...env, HOST: "0.0.0.0" }), /loopback pilot/);
+  let store = openStore(database, () => time, config.pilot);
+  try {
+    await store.pilot.reconcile();
+    const email = "owner@example.test";
+    const id = household(store, email);
+    const request = store.pilot.createPrivacy({ household_id: id, email }, null, "remove");
+    assert.equal(await store.pilot.fulfillPrivacy(request.id), true);
+    assert.equal(store.householdByEmail(email), undefined);
+    store.close();
+    store = openStore(database, () => time, config.pilot);
+    await store.pilot.reconcile();
+    assert.equal(store.householdByEmail(email), undefined);
+  } finally {
+    store.close();
+  }
+  await rm(config.pilot.ledgerPath);
+  assert.throws(() => openStore(database, () => time, config.pilot), /Removal ledger is missing/);
+});
 
 test("SQLite scopes session and device changes to their household and preserves their deletion behavior", async t => {
   const { database, pilot } = await fixture(t);

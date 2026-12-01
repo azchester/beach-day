@@ -66,9 +66,9 @@ function validZone(zone) {
 
 const syntheticMailKey = randomBytes(32);
 
-function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, mailKey, requireExistingLedger, emailPlusDelayMs }) {
+function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemovals, synthetic, mailKey, requireExistingLedger, emailPlusDelayMs }) {
   if (!mailKey && !synthetic) throw new Error("Pilot account mail requires a separately managed encryption key.");
-  if (!remoteLedger && !synthetic) throw new Error("Pilot requires an off-host removal ledger authority.");
+  if (!remoteLedger && !synthetic && !localRemovals) throw new Error("Pilot requires an off-host removal ledger authority.");
   const encryptionKey = mailKey || syntheticMailKey;
   const sql = (statement) => db.prepare(statement);
   db.exec(`
@@ -197,8 +197,9 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, synthetic, 
   migratePilot(db, now());
   const scoring = openSyncProgress(db, now);
   const drawings = drawingKeys(db);
+  const boundRemovalLedger = localRemovals && sql("SELECT 1 FROM pilot_recovery WHERE singleton = 1").get();
   const ledger = remoteLedger ? remoteRemovalLedger(remoteLedger)
-    : openRemovalLedger(ledgerPath, { initialize: !requireExistingLedger });
+    : openRemovalLedger(ledgerPath, { initialize: !requireExistingLedger && !boundRemovalLedger });
   let refreshing;
   let observedSequence = 0;
   let removalObserver;

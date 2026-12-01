@@ -25,6 +25,7 @@ function settings(env = process.env) {
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname);
   const enabled = env.SNAPDLY_PILOT === "1";
   const synthetic = env.SNAPDLY_SYNTHETIC === "1";
+  const localRemovals = enabled && env.SNAPDLY_LOCAL_REMOVALS === "1";
   const syntheticHttps = enabled && synthetic && origin.protocol === "https:" &&
     env.SNAPDLY_SYNTHETIC_HTTPS_ORIGIN === origin.origin && ["127.0.0.1", "::1"].includes(host);
   if (origin.protocol !== "https:" && !(origin.protocol === "http:" && loopback && env.NODE_ENV !== "production")) {
@@ -56,7 +57,11 @@ function settings(env = process.env) {
       env.SNAPDLY_ACCOUNT_MAIL_KEY.toLowerCase() === env.SNAPDLY_BACKUP_KEY.toLowerCase()) {
       throw new Error("Use different keys for account mail and backups.");
     }
-    if (!synthetic || env.SNAPDLY_REMOVAL_ORIGIN) {
+    if (localRemovals && (env.SNAPDLY_REMOVAL_ORIGIN || method !== "signed-form" ||
+        !["127.0.0.1", "::1"].includes(host))) {
+      throw new Error("Local removal records require a loopback pilot with signed-form consent and no remote authority.");
+    }
+    if ((!synthetic && !localRemovals) || env.SNAPDLY_REMOVAL_ORIGIN) {
       const removalOrigin = localOrigin(env.SNAPDLY_REMOVAL_ORIGIN, "SNAPDLY_REMOVAL_ORIGIN");
       if (!removalOrigin || !isUuid(env.SNAPDLY_REMOVAL_ID)) {
         throw new Error("Set SNAPDLY_REMOVAL_ORIGIN and SNAPDLY_REMOVAL_ID for the off-host removal authority.");
@@ -87,8 +92,20 @@ function settings(env = process.env) {
   if (synthetic && mailOrigin && !relayPreview) throw new Error("Synthetic mode uses preview mail.");
   const databasePath = env.SNAPDLY_DB || env.BEACH_DAY_DB;
   const database = databasePath ? resolve(databasePath) : localDataPath("households.sqlite");
-  const ledgerPath = env.SNAPDLY_REMOVAL_LEDGER && resolve(env.SNAPDLY_REMOVAL_LEDGER);
+  const ledgerPath = env.SNAPDLY_REMOVAL_LEDGER ? resolve(env.SNAPDLY_REMOVAL_LEDGER)
+    : localRemovals ? `${database}.removals` : undefined;
   if (ledgerPath === database) throw new Error("The removal ledger must be a separate file from the application database.");
+  const resend = enabled && env.SNAPDLY_RESEND_FROM ? {
+    from: env.SNAPDLY_RESEND_FROM,
+    apiKey: token(env.RESEND_API_KEY, "RESEND_API_KEY"),
+    database: resolve(env.SNAPDLY_RESEND_DATABASE || `${database}.mail`)
+  } : null;
+  if (resend && (synthetic || mailOrigin || env.MAIL_PREVIEW_DIR || env.SMTP_URL)) {
+    throw new Error("Direct Resend sending requires the live pilot and replaces other mail transport settings.");
+  }
+  if (resend && [database, ledgerPath].includes(resend.database)) {
+    throw new Error("Use a separate Resend receipt database.");
+  }
   if (avatarMode === "sample" && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production")) {
     throw new Error("Sample avatar generation is for local development.");
   }
@@ -105,7 +122,7 @@ function settings(env = process.env) {
     familyPicnic: enabled && env.SNAPDLY_FAMILY_PICNIC === "1",
     pilot: enabled ? {
       synthetic,
-      ledgerPath, remoteLedger, mailKey, inferenceOrigin, inferenceToken, emailPlusDelayMs
+      ledgerPath, remoteLedger, localRemovals, mailKey, inferenceOrigin, inferenceToken, emailPlusDelayMs
     } : null,
     avatar: {
       mode: avatarMode, apiKey: avatarMode === "openai" ? env.OPENAI_API_KEY : undefined,
@@ -117,7 +134,8 @@ function settings(env = process.env) {
       to: env.DELETION_REQUEST_TO,
       previewDir: env.MAIL_PREVIEW_DIR && resolve(env.MAIL_PREVIEW_DIR),
       localOrigin: mailOrigin,
-      localToken: mailOrigin ? env.SNAPDLY_MAIL_TOKEN : undefined
+      localToken: mailOrigin ? env.SNAPDLY_MAIL_TOKEN : undefined,
+      resend
     }
   };
 }
