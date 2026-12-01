@@ -36,4 +36,4 @@ writeFileSync(join(out, "games.html"), child);
 writeFileSync(join(out, "index.html"), setup);
 writeFileSync(join(out, "privacy.html"), setup);
 writeFileSync(join(out, "account-deletion.html"), setup);
-console.log("Bundled Snapdly tablet assets in mobile/www");
+console.log("Bundled snapdly tablet assets in mobile/www");

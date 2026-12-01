@@ -30,16 +30,16 @@ jobs:
           SNAPDLY_SYNTHETIC: '1'
           HOST: 127.0.0.1
           PORT: '8767'
-          BEACH_DAY_ORIGIN: http://127.0.0.1:8767
+          SNAPDLY_ORIGIN: http://127.0.0.1:8767
         run: |
           fixture_dir="$(mktemp -d)"
-          export BEACH_DAY_DB="$fixture_dir/households.sqlite"
+          export SNAPDLY_DB="$fixture_dir/households.sqlite"
           export MAIL_PREVIEW_DIR="$fixture_dir/mail"
           npm run pilot:migrate
           node server/index.js &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$BEACH_DAY_ORIGIN/api/session" >/dev/null
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$SNAPDLY_ORIGIN/api/session" >/dev/null
           npm run pilot:synthetic -- "$fixture_dir/household.json"
           npm run test:browser -- "$fixture_dir/household.json" "$fixture_dir/evidence"
 

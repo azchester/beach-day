@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add Sandcastle Stack as the third Beach Day game: copy a painted castle ground-up from a tray, with Easy / Medium / Hard.
+**Goal:** Add Sandcastle Stack as the third snapdly game: copy a painted castle ground-up from a tray, with Easy / Medium / Hard.
 
 **Architecture:** Same split as Tidy and Path. `stack.js` owns recipes, dealing, open spots, and place rules (Node-testable). `app.js` owns menu, difficulty, tap/drag, wiggle, and cheer. `index.html` + `styles.css` render picture, pad, and tray from existing painted PNGs only.
 

@@ -192,7 +192,7 @@ Open `index.html`. Confirm:
 3. Tidy, Path, and Puzzle play screens: house + Games returns to the menu.
 4. After a win: replay + Play again replays the same game at the same difficulty; house + More games returns to the menu.
 5. Narrow viewport (~390px): difficulty buttons wrap; Hard still shows three shells on one pill.
-6. Icons look like Beach Day paint, sit left of the words, and stay crisp.
+6. Icons look like snapdly paint, sit left of the words, and stay crisp.
 
 - [x] **Step 5: Commit**
 

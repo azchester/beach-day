@@ -113,13 +113,13 @@ async function main() {
   async function revokeTablet() {
     await parent.goto(origin);
     await parent.locator('[data-view="devices"]').click();
-    await parent.locator("#devices-list li").filter({ hasText: "Snapdly tablet" }).getByRole("button", { name: /^Sign out/ }).click();
+    await parent.locator("#devices-list li").filter({ hasText: "snapdly tablet" }).getByRole("button", { name: /^Sign out/ }).click();
     await parent.getByRole("button", { name: "Sign out device", exact: true }).click();
   }
   async function checkSignedOut() {
     await tablet.getByRole("heading", { name: "Caregiver sign-in", exact: true }).waitFor();
     assert.deepEqual(await localQueueKeys(), [], "the encrypted queue and key are removed");
-    assert.equal((await tabletContext.cookies(origin)).some(cookie => cookie.name === "beach_day_session"), false);
+    assert.equal((await tabletContext.cookies(origin)).some(cookie => cookie.name === "snapdly_session"), false);
     assert.equal((await reports(shelly.id)).length, 0);
   }
   async function eventually(check, limit = 30000) {

@@ -4,7 +4,7 @@
 
 **Goal:** Add Paint by Number: she picks a numbered pot and taps matching blobs on a generated coloring-book outline. Easy 10/4, Medium 20/6, Hard 40/8.
 
-**Architecture:** `paint.js` owns pictures, palettes, zone layouts, `selectColor`, `fill`, and `playAgain` (Node-testable). `app.js` owns pots, taps, wiggle, and cheer. Eight square coloring-book PNGs are generated at implementation time from existing Beach Day art and checked in; the browser never calls an image model.
+**Architecture:** `paint.js` owns pictures, palettes, zone layouts, `selectColor`, `fill`, and `playAgain` (Node-testable). `app.js` owns pots, taps, wiggle, and cheer. Eight square coloring-book PNGs are generated at implementation time from existing snapdly art and checked in; the browser never calls an image model.
 
 **Tech Stack:** HTML, CSS, vanilla JS. Tests: `node test/paint.test.js` (same `test` / `assert` / `always` harness as `test/puzzle.test.js`). No new libraries.
 
@@ -42,7 +42,7 @@
 - Create: `paint.js`
 
 **Interfaces:**
-- Consumes: nothing from other Beach Day games.
+- Consumes: nothing from other snapdly games.
 - Produces: `window.Paint` / `module.exports` with exactly:
 
 ```
@@ -691,7 +691,7 @@ git commit -m "Add Paint by Number rules engine and tests."
 - Consumes: `Paint.PICTURES` from Task 1; style references `assets/kid.png`, `assets/puzzles/01-beach.jpg`, plus the matching prop PNG when it exists (`assets/sun.png`, `assets/crab.png`, `assets/sandcastle-turret-sand.png`, `assets/shell-scallop-peach.png`, `assets/bucket.png`).
 - Produces: eight square PNGs at `assets/paint/{id}-outline.png`.
 
-Load the `imagine` and `game-asset-core` skills before generating. Use `image_edit` with those references (not a fresh `image_gen` that ignores Beach Day). `aspect_ratio`: `1:1`.
+Load the `imagine` and `game-asset-core` skills before generating. Use `image_edit` with those references (not a fresh `image_gen` that ignores snapdly). `aspect_ratio`: `1:1`.
 
 - [ ] **Step 1: Generate each outline**
 

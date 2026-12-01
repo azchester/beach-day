@@ -1,6 +1,6 @@
 # Beach Picnic
 
-**Snapdly private pilot · Age four · New game**  
+**snapdly private pilot · Age four · New game**\
 **Curriculum:** Practical Life and Mathematics. **Player role:** picnic host.
 
 ## Purpose

@@ -1,7 +1,7 @@
 # Kid idle delight — Design
 
 Date: 2026-08-18  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 ## Purpose
@@ -98,7 +98,7 @@ Celebration frames (`kid.png` → `kid-cele-1.png` → `kid-cele-2.png` → `kid
 Static browser game. No new libraries. No sound. No speech bubble.
 
 ```
-ai-sync/beach-day/
+snapdly/
   kid.js              # idle pick, glance side, durations, can-start
   app.js              # director: timers, src swap, CSS classes, hooks
   styles.css          # nod, hmm, fidget, look flip

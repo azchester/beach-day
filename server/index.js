@@ -16,7 +16,11 @@ const { previewProvider, localMailProvider, createDeliveryWorker } = require("./
 const { localBriefInterpreter, localGameRecommender } = require("./pilot-inference");
 
 const root = resolve(__dirname, "..");
-const cookieName = "beach_day_session";
+const cookieName = "snapdly_session";
+const previousCookieName = "beach_day_session";
+const sessionCookiePattern = name => new RegExp(`(?:^|;\\s*)${name}=([A-Za-z0-9_-]{43})(?:;|$)`);
+const currentSessionPattern = sessionCookiePattern(cookieName);
+const previousSessionPattern = sessionCookiePattern(previousCookieName);
 const unlockLifetime = 15 * 60 * 1000;
 const scryptAsync = promisify(scrypt);
 const scryptOptions = { N: 65536, r: 8, p: 2, maxmem: 96 * 1024 * 1024 };
@@ -72,12 +76,18 @@ function emailAddress(value) {
 }
 
 function sessionToken(req) {
-  return (req.headers.cookie || "").match(/(?:^|;\s*)beach_day_session=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1];
+  const cookies = req.headers.cookie || "";
+  return cookies.match(currentSessionPattern)?.[1] ?? cookies.match(previousSessionPattern)?.[1];
 }
 
 function writeSession(res, token, secure) {
   const maxAge = token ? SESSION_LIFETIME / 1000 : 0;
-  res.setHeader("Set-Cookie", `${cookieName}=${token || ""}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`);
+  const attributes = `Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
+  const cookies = [`${cookieName}=${token || ""}; ${attributes}; Max-Age=${maxAge}`];
+  if (previousSessionPattern.test(res.req.headers.cookie || "")) {
+    cookies.push(`${previousCookieName}=; ${attributes}; Max-Age=0`);
+  }
+  res.setHeader("Set-Cookie", cookies);
 }
 
 function json(res, status, body) {
@@ -221,7 +231,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       if (action === "saved" && version) return sendPng(res, store.avatarImage(childId, version));
     }
     if (req.method !== "POST" || version) throw new HttpError(404, "Page not found.");
-    if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from Beach Day.");
+    if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
 
     if (action === "photo") {
       photoAllowed(session, childId);
@@ -314,7 +324,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     }
 
     if (req.method !== "POST") throw new HttpError(404, "Page not found.");
-    if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from Beach Day.");
+    if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
     const body = await jsonBody(req);
     const session = store.sessionFor(token);
     const ip = req.socket.remoteAddress;
@@ -470,7 +480,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       throw new HttpError(404, "Page not found.");
     } catch (error) {
       if (error instanceof HttpError || error instanceof AvatarError) return json(res, error.status, { error: error.message });
-      console.error("Beach Day request failed", error.code || error.name);
+      console.error("snapdly request failed", error.code || error.name);
       return json(res, 500, { error: "Something went wrong. Try again." });
     }
   });
@@ -490,7 +500,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         }
         await worker?.drain();
       } catch (error) {
-        console.error("Snapdly pilot worker failed", error.code || error.name);
+        console.error("snapdly pilot worker failed", error.code || error.name);
       } finally {
         active = false;
       }
@@ -519,7 +529,7 @@ if (require.main === module) {
         : config.mail.localOrigin && localMailProvider(config.mail.localOrigin, config.mail.localToken)
     )
   });
-  server.listen(config.port, config.host, () => console.log(`Beach Day is ready at ${config.origin}`));
+  server.listen(config.port, config.host, () => console.log(`snapdly is ready at ${config.origin}`));
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => store.close()));
 }
 

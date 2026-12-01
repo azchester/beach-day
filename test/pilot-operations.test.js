@@ -171,7 +171,7 @@ test("Authenticated relay recovers an accepted delivery after restart through th
   const inbox = join(home, "inbox");
   const provider = previewProvider(inbox);
   const message = {
-    id: randomUUID(), recipient: "caregiver@example.test", subject: "Your Snapdly report",
+    id: randomUUID(), recipient: "caregiver@example.test", subject: "Your snapdly report",
     message: "Open your report at https://snapdly.example.test/reports/123."
   };
   let deliveries = 0;

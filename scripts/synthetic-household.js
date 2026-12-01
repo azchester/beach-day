@@ -1,8 +1,8 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
-const { readFile, readdir, writeFile } = require("node:fs/promises");
-const { join, resolve } = require("node:path");
+const { mkdir, readFile, readdir, writeFile } = require("node:fs/promises");
+const { dirname, join, resolve } = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const { settings } = require("../server/settings");
 const { openStore } = require("../server/store");
@@ -16,7 +16,8 @@ async function main() {
   const email = process.env.SNAPDLY_DEMO_EMAIL || `demo-${randomBytes(4).toString("hex")}@example.test`;
   if (!/^[\w.-]+@[\w.-]+\.test$/.test(email)) throw new Error("Use an address under the reserved .test domain.");
   const password = randomBytes(18).toString("base64url");
-  const output = resolve(process.argv[2] || ".beachday/synthetic-household.json");
+  const output = resolve(process.argv[2] || ".snapdly/synthetic-household.json");
+  if (!process.argv[2]) await mkdir(dirname(output), { recursive: true, mode: 0o700 });
   const store = openStore(config.database, Date.now, config.pilot);
   let cookie;
   async function post(path, body) {

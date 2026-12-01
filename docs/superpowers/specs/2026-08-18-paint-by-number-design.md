@@ -1,14 +1,14 @@
 # Paint by Number — Design
 
 Date: 2026-08-18  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 **Pictures, layouts, outlines, and palette use:** see `2026-08-18-paint-scenes-design.md`. That spec replaces those sections below. Fill rules, session shape, and menu flow here still apply.
 
 ## Purpose
 
-A fourth Beach Day game. She fills a generated coloring-book outline by matching numbered pots to numbered blobs. He talks it through. No timer, no losing score, no required reading.
+A fourth snapdly game. She fills a generated coloring-book outline by matching numbered pots to numbered blobs. He talks it through. No timer, no losing score, no required reading.
 
 Tide Pool Tidy stays sort. Beach Puzzle stays snap. Crab Path stays hop. Sandcastle Stack stays removed. Sea Glass stays unimplemented. This spec is **Paint by Number only**.
 
@@ -29,7 +29,7 @@ No hint sentence she must read. Numbers on pots and empty blobs are matching sym
 
 ## Visual style
 
-Same paint / crayon Beach Day look as the kid, the shells, and the twelve puzzle scenes: chunky navy outlines, bright field-trip colors, gouache-ish fills.
+Same paint / crayon snapdly look as the kid, the shells, and the twelve puzzle scenes: chunky navy outlines, bright field-trip colors, gouache-ish fills.
 
 Each picture is a **generated coloring-book outline** — empty regions, thick outlines, no pre-filled paint except the paper/sand of the page, **no numerals** (numbers are drawn by the UI on empty SVG blobs). Square page (`1:1`) so the blob viewBox `0 0 100 100` lines up. Generated at implementation time with the existing kid and puzzle art as style references, then checked in as PNGs. The browser does not generate art while she plays. No network except the existing optional Google Fonts.
 
@@ -115,7 +115,7 @@ When every blob is filled, the picture is **complete**.
 Same pattern as Tidy, Path, and Puzzle. No new libraries. No server. No network except the existing optional Google Fonts.
 
 ```
-ai-sync/beach-day/
+snapdly/
   paint.js                         # pictures, palettes, layouts, fill, complete
   test/paint.test.js
   app.js                           # fourth game: menu, pots, tap, wiggle, cheer
@@ -231,4 +231,4 @@ Changing Tidy, Puzzle, or Path. Implementing Sea Glass or bringing Sandcastle St
 
 ## Spec coverage
 
-This is a new game. It reuses the Beach Day shell (menu, cheer, tap, wiggle, painted art) and adds one match-the-number verb: pick a pot, tap the blobs. Paint skips the shared difficulty screen.
+This is a new game. It reuses the snapdly shell (menu, cheer, tap, wiggle, painted art) and adds one match-the-number verb: pick a pot, tap the blobs. Paint skips the shared difficulty screen.

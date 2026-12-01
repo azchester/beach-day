@@ -21,9 +21,9 @@ services:
         value: production
       - key: HOST
         value: 0.0.0.0
-      - key: BEACH_DAY_ORIGIN
+      - key: SNAPDLY_ORIGIN
         value: https://beta.snapdly.com
-      - key: BEACH_DAY_DB
+      - key: SNAPDLY_DB
         value: /var/data/households.sqlite
-      - key: BEACH_DAY_AVATARS
+      - key: SNAPDLY_AVATARS
         value: "off"

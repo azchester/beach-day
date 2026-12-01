@@ -1,8 +1,8 @@
 # Crayon
 
-**Snapdly private pilot · Age four · Implementation requirements**
+**snapdly private pilot · Age four · Implementation requirements**
 
-Crayon is open-ended art in the Beach Day unit. The child picks a picture, makes any marks they like and decides when it is finished. On the shell page, an optional illustration invites the child to look at a detail in nature. An observer can see whether the child chooses a detail and expresses it through drawing, pointing or conversation. The app measures visits and foreground time.
+Crayon is open-ended art in the snapdly unit. The child picks a picture, makes any marks they like and decides when it is finished. On the shell page, an optional illustration invites the child to look at a detail in nature. An observer can see whether the child chooses a detail and expresses it through drawing, pointing or conversation. The app measures visits and foreground time.
 
 ## Gallery and drawing
 
@@ -29,7 +29,7 @@ On the first Done tap, freeze the rendered page and commit the completion receip
 2. Once the receipt is committed, show **Pick a picture** and **More games** and initiate one local PNG save. A PNG failure can be retried independently and leaves the committed completion valid for reporting.
 
 - Save one PNG of the page with its background, remaining marks and outlines at the drawing surface’s native resolution and aspect ratio. Exclude controls, avatar, shell reference, names and identifying metadata. The child can finish offline.
-- On both installed tablet platforms, one tap saves automatically to the active profile’s on-device Snapdly **Downloads** area. A signed-in caregiver can open that area on the same tablet and save a copy to a destination they choose. Child play has no external share sheet or Photos access prompt. No drawing file is sent to the web portal, email, models or backend.
+- On both installed tablet platforms, one tap saves automatically to the active profile’s on-device snapdly **Downloads** area. A signed-in caregiver can open that area on the same tablet and save a copy to a destination they choose. Child play has no external share sheet or Photos access prompt. No drawing file is sent to the web portal, email, models or backend.
 - Write the PNG to a temporary file and expose the completed file only after the write succeeds. If saving fails, show a quiet failure state with **Retry save**, **Pick a picture** and **More games**. Retain the frozen image for retry while that finish screen remains open. Retry the same filename. Leaving after a failure discards the failed image and any partial file. A saved completion receipt still produces its report. On restart, remove incomplete temporary files.
 - Keep app-managed drawings private to that profile on that tablet and exclude them from device cloud backup. A caregiver can delete an individual local download. Clear app-managed copies when the profile or household is removed or its local session is cleared, including verified revocation on reconnect. A caregiver-exported copy belongs to the caregiver at the destination they chose.
 

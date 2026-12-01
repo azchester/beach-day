@@ -1,7 +1,7 @@
 # Button icons — Design
 
 Date: 2026-08-18  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together. She cannot read yet. She can follow pictures.
 
 ## Purpose
@@ -84,4 +84,4 @@ Check in the browser:
 3. Every play screen: house + Games returns to the menu.
 4. After a win: replay + Play again starts the same game at the same difficulty; house + More games returns to the menu.
 5. Narrow phone width: difficulty buttons wrap cleanly; Hard still shows three shells on one pill.
-6. Pictures are visible next to the words and still look like Beach Day paint, not outline clip-art.
+6. Pictures are visible next to the words and still look like snapdly paint, not outline clip-art.

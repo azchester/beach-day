@@ -5,6 +5,7 @@ const { mkdirSync } = require("node:fs");
 const { createServer } = require("node:http");
 const { dirname, resolve } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const { localDataPath } = require("../server/local-data");
 const { isUuid } = require("../server/pilot-evidence");
 const { localMailProvider, previewProvider } = require("../server/pilot-mail");
 const { ServiceError, token, authorize, address, origin, expectType, readJson, reply, fail } = require("./local-http");
@@ -112,7 +113,8 @@ if (require.main === module) {
   const env = process.env;
   const secret = token(env.SNAPDLY_MAIL_TOKEN, "SNAPDLY_MAIL_TOKEN");
   const bind = address(env.SNAPDLY_RELAY_HOST, env.SNAPDLY_RELAY_PORT, 8770);
-  const database = resolve(env.SNAPDLY_RELAY_DATABASE || ".beachday/relay-receipts.sqlite");
+  const database = env.SNAPDLY_RELAY_DATABASE
+    ? resolve(env.SNAPDLY_RELAY_DATABASE) : localDataPath("relay-receipts.sqlite");
   const synthetic = env.SNAPDLY_RELAY_MODE === "preview";
   let provider;
   if (synthetic) {

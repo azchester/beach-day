@@ -1,7 +1,7 @@
 # Crab Path — Randomness and Difficulty
 
 Date: 2026-08-17  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Extends: Tide Pool Tidy’s Easy / Medium / Hard picker and six-beat session  
 Players: an adult and a child about to turn 4, sitting together
 
@@ -67,7 +67,7 @@ Default difficulty is **medium** when `createSession` is called with no options.
 The six hardcoded `LEVELS` strings go away as the play source. Each difficulty has six **recipes**. A generator turns `(recipe, random)` into a board that is solvable and inside the walk band.
 
 ```
-ai-sync/beach-day/
+snapdly/
   path.js             # recipes, generator, hop rules, advance
   app.js              # difficulty screen reused for Crab Path; render; hop
   index.html          # same difficulty buttons; heading set in JS

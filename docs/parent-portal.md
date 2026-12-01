@@ -1,8 +1,8 @@
-# Snapdly Parent Portal PRD
+# snapdly Parent Portal PRD
 
-The parent portal is the caregiver website for the Beach Day pilot. A caregiver can join an invited household, get a child ready to play on iPad or Android, and understand what the child practiced from a separate phone, tablet, or computer. The same caregiver account works on the website and in tablet setup.
+The parent portal is the caregiver website for the snapdly pilot. A caregiver can join an invited household, get a child ready to play on iPad or Android, and understand what the child practiced from a separate phone, tablet, or computer. The same caregiver account works on the website and in tablet setup.
 
-The portal owns caregiver onboarding, child profiles and avatars, live and saved reports, signed-in devices, and privacy requests. The tablet owns child play. The shared product brief governs consent, retention, sync, and report delivery. Each game PRD governs what counts as evidence and full activity completion. [Beach Day product brief](product-mvp.md) · [Pilot implementation handoff](pilot-handoff.md)
+The portal owns caregiver onboarding, child profiles and avatars, live and saved reports, signed-in devices, and privacy requests. The tablet owns child play. The shared product brief governs consent, retention, sync, and report delivery. Each game PRD governs what counts as evidence and full activity completion. [snapdly product brief](product-mvp.md) · [Pilot implementation handoff](pilot-handoff.md)
 
 ## Pages and entry points
 
@@ -24,7 +24,7 @@ Use **Reports**, **Children**, **Devices**, and **Account** as the signed-in nav
 2. Send the direct privacy notice to the invited caregiver’s verified email and surface it in setup. The caregiver follows the notice link, signs in, confirms they are the child’s parent or guardian, and explicitly gives consent for each participating child. Use a neutral placeholder until consent is confirmed. Offer the optional photo permission as a separate choice.
 3. Activate a child profile after core consent is verified. Confirm the child is four at enrollment and use a caregiver-chosen nickname or a default profile label. Give each approved child a separate profile, learning history, and character. Keep child setup, telemetry collection, and photo upload gated by the required consent.
 4. Prefill the household time zone from the setup device and let the caregiver correct it. Explain that the time zone controls report dates and the weekly reporting boundary.
-5. Show how to install Snapdly and sign in on the tablet with the same caregiver account. When setup is complete, that tablet shows the household’s approved child profiles. If consent is still pending, keep the caregiver in setup and offer to check again. Selecting a child for handoff ends caregiver access on the tablet. After handoff, children choose profiles without entering credentials.
+5. Show how to install snapdly and sign in on the tablet with the same caregiver account. When setup is complete, that tablet shows the household’s approved child profiles. If consent is still pending, keep the caregiver in setup and offer to check again. Selecting a child for handoff ends caregiver access on the tablet. After handoff, children choose profiles without entering credentials.
 
 Caregivers can edit a profile nickname and resume setup from either entry point using the same household. A failure while saving, submitting consent, or verifying an invitation shows a recoverable state and keeps completed steps intact. Access recovery sends a reset link to the verified caregiver email. The recovery screen gives the same acknowledgement whether or not a submitted address matches an account.
 
@@ -43,7 +43,7 @@ Every approved child can play with the default main character. Present **Play wi
 - Approval links the illustration to the selected child and clears the source photo and obsolete drafts. The tablet uses the approved avatar for that child’s main character. Replacing an avatar retains the existing one until the caregiver approves the replacement.
 - Removing the avatar restores the default and clears its derived versions and drafts. An in-flight generation job cannot bring back a removed or superseded image. Withdrawing photo authorization disables uploads and keeps the rest of the child’s play and reporting available.
 
-Image processing runs in Snapdly’s locally hosted environment. Child sessions can read only the active profile’s approved avatar. Signed consent files, source photos, and unapproved previews stay in caregiver or authorized operator workflows.
+Image processing runs in snapdly’s locally hosted environment. Child sessions can read only the active profile’s approved avatar. Signed consent files, source photos, and unapproved previews stay in caregiver or authorized operator workflows.
 
 ## Live report
 
@@ -83,7 +83,7 @@ Show the active household time zone, each child’s core and optional photo auth
 
 Confirm receipt with a reference and expected timing. Show status and provide a retry if submission fails. Once a core withdrawal or removal is verified, block new affected child play data and uploads immediately. Remove applicable active records within seven calendar days of verification and tell the caregiver when fulfillment is complete. Revoke access to affected saved reports and email links. Withdrawal limited to photos removes stored photos and avatars on the same schedule, switches to the default character, and preserves play with core consent.
 
-Follow the shared product brief’s retention schedule. Abandoned avatar drafts expire within 24 hours, individual gameplay events within 90 days, and encrypted backups within 30 days of creation. Profiles and live progress expire 12 months after the last play or caregiver report view, with at least 30 days’ notice. Saved reports follow the household account lifetime and child data removal rules. Keep child data out of report emails and links. [Beach Day product brief](product-mvp.md)
+Follow the shared product brief’s retention schedule. Abandoned avatar drafts expire within 24 hours, individual gameplay events within 90 days, and encrypted backups within 30 days of creation. Profiles and live progress expire 12 months after the last play or caregiver report view, with at least 30 days’ notice. Saved reports follow the household account lifetime and child data removal rules. Keep child data out of report emails and links. [snapdly product brief](product-mvp.md)
 
 ## Implementation acceptance
 

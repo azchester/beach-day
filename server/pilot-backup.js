@@ -6,6 +6,7 @@ const { dirname, join, resolve } = require("node:path");
 const { DatabaseSync, backup } = require("node:sqlite");
 const { openStore } = require("./store");
 const { settings } = require("./settings");
+const { localDataPath } = require("./local-data");
 const { DAY } = require("./pilot-evidence");
 
 const MAGIC = Buffer.from("SNAPDLY1");
@@ -102,7 +103,8 @@ async function main() {
   const config = settings();
   if (!config.pilot) throw new Error("Set SNAPDLY_PILOT=1 for backup operations.");
   const [command, input, output] = process.argv.slice(2);
-  const directory = resolve(process.env.SNAPDLY_BACKUP_DIR || ".beachday/backups");
+  const directory = process.env.SNAPDLY_BACKUP_DIR
+    ? resolve(process.env.SNAPDLY_BACKUP_DIR) : localDataPath("backups");
   if (command === "prune") {
     console.log(`Expired backups removed: ${await pruneBackups({ directory })}.`);
     return;

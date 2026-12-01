@@ -15,7 +15,7 @@
       const item = document.createElement("li");
       const date = new Date(drawing.createdAt).toLocaleDateString();
       item.textContent = (allowed.get(drawing.childId).nickname || "Child") + " · " + date + " ";
-      const name = "Beach-Day-" + drawing.id.slice("drawing:".length) + ".png";
+      const name = "snapdly-" + drawing.id.slice("drawing:".length) + ".png";
       const save = document.createElement(window.SnapdlyNative ? "button" : "a");
       save.textContent = "Save PNG";
       if (window.SnapdlyNative) {

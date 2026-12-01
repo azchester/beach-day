@@ -1,12 +1,12 @@
 # Sea Glass — Design
 
 Date: 2026-08-17  
-Location: `ai-sync/beach-day/`  
+Location: repository root\
 Players: an adult and a child about to turn 4, sitting together
 
 ## Purpose
 
-A fourth Beach Day game. She fills a painted silhouette with frosted sea-glass chips. He talks it through. No timer, no losing score, no required reading.
+A fourth snapdly game. She fills a painted silhouette with frosted sea-glass chips. He talks it through. No timer, no losing score, no required reading.
 
 Tide Pool Tidy stays sort. Beach Puzzle stays snap. Crab Path stays hop. Sandcastle Stack stays removed. This spec is **Sea Glass only**.
 
@@ -27,7 +27,7 @@ No hint sentence she must read. The sky still has **Games** and the sun.
 
 ## Visual style
 
-Same paint / crayon Beach Day look as the kid, the shells, and the twelve puzzle scenes: chunky outlines, bright field-trip colors, frosted glass that still reads as a drawing.
+Same paint / crayon snapdly look as the kid, the shells, and the twelve puzzle scenes: chunky outlines, bright field-trip colors, frosted glass that still reads as a drawing.
 
 Every picture, chip, Medium paint-under, and Hard mini mosaic is a **painted PNG** generated or drawn to match those files.
 
@@ -183,7 +183,7 @@ When every hole is filled, the picture is **complete**.
 Same pattern as Tidy, Path, and Puzzle. No new libraries. No server. No network except the existing optional Google Fonts.
 
 ```
-ai-sync/beach-day/
+snapdly/
   glass.js                      # pictures, layouts, place, complete
   test/glass.test.js
   app.js                        # fourth game: menu, drag, wiggle, cheer
@@ -321,4 +321,4 @@ Changing Tidy, Puzzle, or Path. Beachcomb-then-craft. Free decorate. Shape-match
 
 ## Spec coverage
 
-This is a new game. It reuses the Beach Day shell (menu, difficulty, cheer, tap/drag, wiggle, painted art) and adds one fill-the-picture verb.
+This is a new game. It reuses the snapdly shell (menu, difficulty, cheer, tap/drag, wiggle, painted art) and adds one fill-the-picture verb.

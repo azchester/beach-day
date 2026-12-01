@@ -74,7 +74,10 @@ test("invite-only household access, caregiver lock, and separate saved difficult
   time += 8 * 24 * 60 * 60 * 1000;
   assert.equal((await guest.request("/api/register", { invite: expired, email: "guest@example.test", password })).status, 400);
 
-  const { caregiver, invite } = await register("grownup@example.test");
+  const { caregiver: registeredCaregiver, invite } = await register("grownup@example.test");
+  const elevated = registeredCaregiver.cookie();
+  assert.match(elevated, /^snapdly_session=/);
+  const caregiver = client(elevated.replace(/^snapdly_session=/, "beach_day_session="));
   const passwordRecord = store.householdByEmail("grownup@example.test").password_hash;
   assert.match(passwordRecord, /^[a-f0-9]{32}:[a-f0-9]{64}$/);
   assert.equal((await guest.request("/api/register", { invite, email: "other@example.test", password })).status, 400);
@@ -88,8 +91,10 @@ test("invite-only household access, caregiver lock, and separate saved difficult
   assert.equal(second.status, 201);
   const kai = first.result.id;
   const june = second.result.id;
-  const elevated = caregiver.cookie();
-  assert.equal((await caregiver.request("/api/player/select", { childId: kai })).status, 200);
+  const selected = await caregiver.request("/api/player/select", { childId: kai });
+  assert.equal(selected.status, 200);
+  assert.match(caregiver.cookie(), /^snapdly_session=/);
+  assert.match(selected.headers.getSetCookie()[1], /^beach_day_session=; .*Max-Age=0$/);
   assert.equal((await client(elevated).request("/api/children", { nickname: "Another", icon: "hut" })).status, 401);
   assert.equal((await caregiver.request("/api/session")).result.parent, false);
   assert.equal((await caregiver.request("/api/children", { nickname: "Another", icon: "hut" })).status, 403);
@@ -122,7 +127,7 @@ test("invite-only household access, caregiver lock, and separate saved difficult
 });
 
 test("deletion requests are private, retryable, and emailed once per target", async t => {
-  const outbox = await mkdtemp(join(tmpdir(), "beach-day-mail-"));
+  const outbox = await mkdtemp(join(tmpdir(), "snapdly-mail-"));
   t.after(() => rm(outbox, { recursive: true, force: true }));
   const deliver = deletionMailer({ previewDir: outbox });
   const attempts = [];
@@ -247,7 +252,7 @@ test("avatar previews, originals, and saved versions follow the caregiver approv
 });
 
 test("live rendering requires explicit Zero Data Retention setup and sends one transient edit", async () => {
-  assert.throws(() => settings({ BEACH_DAY_AVATARS: "openai", OPENAI_API_KEY: "fixture" }), /Zero Data Retention/);
+  assert.throws(() => settings({ SNAPDLY_AVATARS: "openai", OPENAI_API_KEY: "fixture" }), /Zero Data Retention/);
   const image = await sharp({ create: { width: 16, height: 16, channels: 4, background: "#33669980" } }).png().toBuffer();
   const render = avatarRenderer({ mode: "openai", apiKey: "fixture" }, async (url, options) => {
     assert.equal(url, "https://api.openai.com/v1/images/edits");

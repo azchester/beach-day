@@ -21,7 +21,7 @@ async function main() {
   }
   const tlsPort = new URL(origin).port;
   const devPort = process.env.SNAPDLY_WEBVIEW_CDP_PORT || "18871";
-  const pkg = "com.snapdly.beachday";
+  const pkg = "com.snapdly.app";
   const android = (...args) => execFileSync(adb, ["-s", serial, ...args], { encoding: "utf8" }).trim();
   const endpoint = "tcp:" + tlsPort;
   let browser;

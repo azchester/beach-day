@@ -123,7 +123,7 @@
   var difficultyClose = difficultyPicker.querySelector(".picker-close");
   var difficultySaveStatus = document.getElementById("difficulty-save-status");
   var difficultyLevels = ["easy", "medium", "hard"];
-  var difficultyKeyPrefix = "beach-day.default-player.difficulty.";
+  var difficultyKeyPrefix = "snapdly.default-player.difficulty.";
   var difficultyChoices = profile ? profile.difficulty : {};
   var difficultySaving = false;
   var difficultyGame = null;
@@ -688,7 +688,8 @@
     if (difficultyChoices[game]) return difficultyChoices[game];
     if (profile) return null;
     try {
-      var level = window.localStorage.getItem(difficultyKeyPrefix + game);
+      var level = window.localStorage.getItem(difficultyKeyPrefix + game) ??
+        window.localStorage.getItem("beach-day.default-player.difficulty." + game);
       if (difficultyLevels.indexOf(level) !== -1) return level;
     } catch (err) {
       // Play and remember choices for this page when storage is unavailable.

@@ -1,4 +1,4 @@
-package com.snapdly.beachday;
+package com.snapdly.app;
 
 import android.app.Activity;
 import android.content.ContentResolver;
@@ -28,7 +28,7 @@ public class SnapdlyDrawingExport extends Plugin {
     public void save(PluginCall call) {
         String name = call.getString("name");
         String png = call.getString("png");
-        if (name == null || !name.matches("Beach-Day-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.png") ||
+        if (name == null || !name.matches("snapdly-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.png") ||
             png == null || !png.startsWith("iVBORw0KGgo")) {
             call.reject("The drawing is not a valid PNG.");
             return;
