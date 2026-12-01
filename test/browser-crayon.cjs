@@ -1,5 +1,7 @@
 "use strict";
 
+const { enterTabletTheme } = require("./tablet-theme.cjs");
+
 const assert = require("node:assert/strict");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
@@ -34,8 +36,9 @@ async function main() {
     assert.ok(response.ok());
     return (await response.json()).reports.filter(report => report.activity === "crayon");
   };
-  async function eventually(work) {
-    for (let i = 0; i < 100; i++) {
+  async function eventually(work, timeout = 15_000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
       const result = await work();
       if (result) return result;
       await new Promise(resolve => setTimeout(resolve, 150));
@@ -51,11 +54,26 @@ async function main() {
     assert.equal((await reports()).length, 0);
     await login(page, "/?tablet=1");
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
+    await enterTabletTheme(page);
     await page.getByRole("option", { name: /Crayon/ }).tap();
+    // A gallery-only checkpoint can reach the caregiver while the visit is still open.
+    await eventually(async () => {
+      const live = await parent.request.get(origin + "/api/parent/live/" + child.id);
+      const entry = (await live.json()).activities.find(item => item.activity === "crayon");
+      return entry?.visits === 1 && entry.activeMs > 0;
+    }, 60_000);
     await page.getByRole("button", { name: "Shell", exact: true }).tap();
     await page.getByRole("button", { name: "Look at a shell" }).tap();
     await page.getByRole("button", { name: "Close shell detail" }).tap();
-    await page.locator("#crayon-canvas").tap();
+    const canvas = page.locator("#crayon-canvas");
+    const bounds = await canvas.boundingBox();
+    const pointer = { pointerId: 99, isPrimary: true, button: 0, clientX: bounds.x + 20, clientY: bounds.y + 20 };
+    await canvas.dispatchEvent("pointerdown", pointer);
+    await canvas.dispatchEvent("pointermove", { ...pointer, clientX: pointer.clientX + 30 });
+    await canvas.dispatchEvent("pointercancel", pointer);
+    assert.equal(await page.locator("#crayon-undo").isEnabled(), true);
+    await canvas.tap();
+    await page.locator("#crayon-undo").tap();
     assert.equal(await page.locator("#crayon-undo").isEnabled(), true);
 
     let offlineReceipt;
@@ -137,7 +155,7 @@ async function main() {
     await eventually(() => seen.some(attempt => attempt.contentId === "visit"));
     assert.equal((await reports()).length, 2);
     const { receipts, pngAttempts } = await page.evaluate(() => window.crayonFixture);
-    assert.deepEqual(receipts, [receipts[0], receipts[0], receipts[2], receipts[2]]);
+    assert.deepEqual(receipts, [receipts[0], receipts[0], receipts[2]]);
     assert.notEqual(receipts[0].id, receipts[2].id);
     assert.deepEqual(pngAttempts, [first.id, first.id, "drawing:" + receipts[2].id]);
     for (const receipt of seen.filter(attempt => attempt.activity === "crayon" && attempt.contentId === "page")) {

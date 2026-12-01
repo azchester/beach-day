@@ -7,7 +7,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { isUuid } = require("./pilot-evidence");
 
 const GENESIS = "0".repeat(64);
-const actions = ["remove", "withdraw-core", "withdraw-photo"];
+const actions = ["remove", "withdraw-core", "withdraw-photo", "restrict-core", "restrict-photo"];
 
 function validRemoval({ id, household_id, child_id, action, verified_at }) {
   return isUuid(id) && isUuid(household_id) && actions.includes(action)

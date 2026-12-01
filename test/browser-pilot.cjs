@@ -1,5 +1,7 @@
 "use strict";
 
+const { enterTabletTheme } = require("./tablet-theme.cjs");
+
 const assert = require("node:assert/strict");
 const { mkdir, readFile, readdir, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
@@ -38,7 +40,24 @@ async function main() {
   await linkPage.close();
 
   // Start with an existing queue encryption key, as on a returning browser tablet.
+  await tablet.route("**/api/session", route => route.abort("internetdisconnected"));
   await tablet.goto(origin + "/?tablet=1");
+  await tablet.getByText("Reconnect to load your profiles.").waitFor();
+  await tablet.unroute("**/api/session");
+  await tablet.getByRole("button", { name: "Try again", exact: true }).click();
+  const invitation = tablet.locator("#tablet-invitation");
+  await invitation.locator("summary").click();
+  const token = "t".repeat(43);
+  const linkField = tablet.getByLabel("Paste the invitation link from your email");
+  await linkField.fill("https://unrelated.example.test/#invite=" + token);
+  await tablet.getByRole("button", { name: "Continue with invitation" }).click();
+  await tablet.getByText("Paste the complete snapdly invitation link from your email.").waitFor();
+  await linkField.fill(origin + "/#invite=" + token);
+  await tablet.getByRole("button", { name: "Continue with invitation" }).click();
+  await tablet.getByRole("heading", { name: "Set up your household" }).waitFor();
+  assert.ok(!tablet.url().includes(token), "Pasting an invitation does not put the token in browser history");
+  await tablet.getByRole("button", { name: "Already have an account? Sign in" }).click();
+  await tablet.getByRole("heading", { name: "Caregiver sign-in" }).waitFor();
   await tablet.evaluate(async () => {
     const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
     const database = await new Promise((resolve, reject) => {
@@ -74,6 +93,7 @@ async function main() {
   }
   async function playAs(child, labeled = "Play with default as ") {
     await tablet.getByRole("button", { name: labeled + child.nickname, exact: true }).click();
+    await enterTabletTheme(tablet);
     await tablet.waitForURL("**/games");
   }
   async function openPaint() {
@@ -236,6 +256,7 @@ async function main() {
     await tabletContext.setOffline(false);
     await tablet.getByRole("link", { name: "Profiles", exact: true }).tap();
     await tablet.getByRole("button", { name: "Play as " + shelly.nickname, exact: true }).click();
+    await enterTabletTheme(tablet);
     await tablet.waitForURL("**/games");
     await eventually(() => heldUploads > 0);
     await tabletContext.unroute("**/api/player/sync");

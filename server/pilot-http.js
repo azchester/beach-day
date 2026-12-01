@@ -1,6 +1,7 @@
 "use strict";
 
 const { setTimeout: delay } = require("node:timers/promises");
+const { sendReportPdf } = require("./report-pdf");
 const { isUuid } = require("./pilot-evidence");
 const { validDate, validZone } = require("./pilot-store");
 
@@ -12,7 +13,7 @@ function deviceMetadata(req, body) {
   return { kind, platform };
 }
 
-function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
+function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
   passwordHash, credentialPassword, emailAddress, throttleClient, allowRecovery, reconcileRemovals, interpretBrief, recommendGame }) {
   const pilot = store.pilot;
   const uploadingHouseholds = new Set();
@@ -28,34 +29,59 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     return childId;
   }
 
-  async function uploadConsent(req, res, token) {
-    const { household_id: household } = verifiedParent(store.sessionFor(token));
+  async function withUploadSlot(household, work) {
     if (uploadingHouseholds.has(household) || uploadingHouseholds.size >= 4) {
-      throw new HttpError(429, "A consent upload is in progress. Try again shortly.");
+      throw new HttpError(429, "An upload is in progress. Try again shortly.");
     }
     uploadingHouseholds.add(household);
-    try {
+    try { return await work(); }
+    finally { uploadingHouseholds.delete(household); }
+  }
+
+  function throttleSync(player) {
+    throttle(`sync-device:${player.device_id}`, 300);
+    throttle(`sync-household:${player.household_id}`, 1200);
+  }
+
+  async function uploadAttempt(req, res, token) {
+    const player = sessionRequired(store.sessionFor(token));
+    throttleSync(player);
+    return withUploadSlot(player.household_id, async () => {
+      const attempt = await jsonBody(req, 12 * 1024 * 1024);
+      await reconcileRemovals?.();
+      const active = sessionRequired(store.sessionFor(token));
+      if (!isUuid(attempt.id) || !Array.isArray(attempt.events)) throw new HttpError(400, "Send one play attempt.");
+      return reply(res, 200, pilot.sync(active, [attempt], [], origin));
+    });
+  }
+
+  async function uploadConsent(req, res, token) {
+    const { household_id: household } = verifiedParent(store.sessionFor(token));
+    return withUploadSlot(household, async () => {
       const body = await jsonBody(req, 8 * 1024 * 1024);
       await reconcileRemovals?.();
       const session = verifiedParent(store.sessionFor(token));
       const childId = scopedChild(session, body.childId);
-      if (body.attested !== true || !["core", "photo"].includes(body.scope) || typeof body.form !== "string") {
-        throw new HttpError(400, "Confirm you are the caregiver, choose a permission, and attach a signed PDF.");
+      if (body.attested !== true || !["core", "photo"].includes(body.scope)) {
+        throw new HttpError(400, "Confirm you are the parent or legal guardian and choose a permission.");
       }
+      if (body.method === "email-plus") {
+        if (!pilot.submitEmailConsent(childId, body.scope, origin)) throw new HttpError(409, "Refresh setup to check this permission and its confirmation method.");
+        return reply(res, 201, { ok: true, state: "pending" });
+      }
+      if (typeof body.form !== "string") throw new HttpError(400, "Attach a signed PDF.");
       const form = Buffer.from(body.form, "base64");
       if (form.length > 5 * 1024 * 1024 || !form.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new HttpError(400, "Attach a PDF smaller than 5 MB.");
       const result = pilot.submitConsent(childId, body.scope, form);
       if (result === "quota") throw new HttpError(409, "Finish an existing consent review before uploading more forms.");
       if (!result) throw new HttpError(409, "This permission is already confirmed.");
       return reply(res, 201, { ok: true, state: "pending" });
-    } finally {
-      uploadingHouseholds.delete(household);
-    }
+    });
   }
 
   return async function pilotApi(req, res, path, token) {
     const isParent = path.startsWith("/api/parent/") && !["/api/parent/unlock", "/api/parent/lock"].includes(path);
-    const isPlayer = ["/api/player/state", "/api/player/sync", "/api/player/recommendation"].includes(path);
+    const isPlayer = ["/api/player/state", "/api/player/sync", "/api/player/attempt", "/api/player/recommendation"].includes(path);
     const isAccount = path.startsWith("/api/account/");
     if (!isParent && !isPlayer && !isAccount) return false;
 
@@ -69,7 +95,8 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
         const activeChild = playable(session.child_id) ? session.child_id : null;
         const version = activeChild && pilot.consent(activeChild, "photo") === "confirmed" && store.avatarVersion(activeChild);
         return reply(res, 200, {
-          deviceId: session.device_id, childId: activeChild, pilot: true,
+          familyPicnic: activeChild && session.device_kind === "tablet" && familyPicnicOffer ? familyPicnicOffer(session) : null,
+          deviceId: session.device_id, childId: activeChild, pilot: true, allowSoundFixtures: pilot.allowSoundFixtures,
           children: pilot.pickerChildren(session.household_id).map(child => ({
             ...child, drawingPublicKey: pilot.drawings.publicKey(session.device_id, child.id)
           })),
@@ -81,6 +108,12 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       }
       if (path === "/api/parent/devices") return reply(res, 200, { devices: pilot.devices(session) });
       if (path === "/api/parent/privacy") return reply(res, 200, { requests: pilot.privacyRequests(session.household_id) });
+      const map = path.match(/^\/api\/parent\/curriculum\/([a-f\d-]{36})$/);
+      if (map) {
+        const curriculum = pilot.curriculum(session.household_id, map[1]);
+        if (!curriculum) throw new HttpError(404, "No curriculum map for this child.");
+        return reply(res, 200, curriculum);
+      }
       if (path === "/api/parent/reports") {
         if (childId && !isUuid(childId)) throw new HttpError(400, "Choose a valid child profile.");
         return reply(res, 200, { reports: pilot.reports(session.household_id, childId) });
@@ -96,10 +129,14 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
         if (!report) throw new HttpError(404, "No active report for this child.");
         return reply(res, 200, interpretBrief ? interpretBrief(report) : report);
       }
-      const saved = path.match(/^\/api\/parent\/reports\/([a-f\d-]{36})$/);
+      const saved = path.match(/^\/api\/parent\/reports\/([a-f\d-]{36})(\/pdf)?$/);
       if (saved) {
-        const report = pilot.savedReport(session.household_id, saved[1]);
+        const report = pilot.savedReport(session.household_id, saved[1], true);
         if (!report) throw new HttpError(404, "Report not found.");
+        if (saved[2]) {
+          if (sendReportPdf(res, report)) return true;
+          throw new HttpError(422, "Use Print report to save a PDF with the fonts on your device.");
+        }
         return reply(res, 200, report);
       }
       throw new HttpError(404, "Page not found.");
@@ -108,11 +145,11 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     if (req.method !== "POST") throw new HttpError(404, "Page not found.");
     if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
     if (path === "/api/parent/consent") return uploadConsent(req, res, token);
+    if (path === "/api/player/attempt") return uploadAttempt(req, res, token);
     let body;
     if (path === "/api/player/sync") {
       const player = sessionRequired(store.sessionFor(token));
-      throttle(`sync-device:${player.device_id}`, 300);
-      throttle(`sync-household:${player.household_id}`, 1200);
+      throttleSync(player);
       body = await jsonBody(req, 512 * 1024);
     } else {
       if (isParent) verifiedParent(store.sessionFor(token));
@@ -148,7 +185,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     }
     if (path === "/api/account/verify") {
       throttleClient(req, "verify", 20);
-      if (!pilot.consumeAccountLink(body.token, "verify")) throw new HttpError(400, "This verification link has expired or already been used.");
+      if (!pilot.consumeAccountLink(body.token, "verify", undefined, origin)) throw new HttpError(400, "This verification link has expired or already been used.");
       return reply(res, 200, { ok: true });
     }
     if (path === "/api/account/recovery") {
@@ -193,6 +230,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     }
     if (path === "/api/parent/child") {
       const childId = scopedChild(session, body.childId);
+      if (!playable(childId)) throw new HttpError(403, "Confirm core consent before adding a nickname.");
       if (typeof body.nickname !== "string" || [...body.nickname.trim()].length > 32) throw new HttpError(400, "Enter up to 32 characters.");
       if (!store.renameChild(session.household_id, childId, body.nickname.trim())) {
         throw new HttpError(403, "Confirm core consent before naming this child.");
@@ -207,7 +245,10 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       if (body.scope === "child" && (!isUuid(childId) || (!store.child(session.household_id, childId)
         && !pilot.reports(session.household_id, childId).length))) throw new HttpError(404, "Child profile not found.");
       if (!childId && body.action.startsWith("withdraw")) throw new HttpError(400, "Choose a child to withdraw consent.");
-      return reply(res, 201, pilot.createPrivacy(session, childId, body.action));
+      if (body.requestId !== undefined && !isUuid(body.requestId)) throw new HttpError(400, "Use a valid request reference.");
+      const request = pilot.createPrivacy(session, childId, body.action, body.requestId);
+      if (!request) throw new HttpError(409, "Start a new request for this scope.");
+      return reply(res, 201, request);
     }
     throw new HttpError(404, "Page not found.");
   };

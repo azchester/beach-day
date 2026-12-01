@@ -18,6 +18,8 @@ test("consent uploads hold a bounded slot through ledger reconciliation and rech
       child: () => ({ id: child }),
       pilot: { submitConsent: () => ++saved }
     },
+    throttle() {},
+    sessionRequired(session) { assert.ok(session); return session; },
     verifiedParent(session) {
       if (!session) throw new Error("Caregiver access expired");
       return session;
@@ -38,6 +40,7 @@ test("consent uploads hold a bounded slot through ledger reconciliation and rech
   assert.equal(pending.length, 4);
   await assert.rejects(post(0), { status: 429 });
   await assert.rejects(post(4), { status: 429 });
+  await assert.rejects(api({ method: "POST", headers: { origin } }, {}, "/api/player/attempt", 0), { status: 429 });
   assert.equal(parsed, 4);
   sessions.delete(0);
   pending.splice(0).forEach(finish => finish());

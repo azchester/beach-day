@@ -1,0 +1,13 @@
+Host snapdly-removal-authority
+    HostName removal-authority.example.invalid
+    User snapdly-forward
+    IdentityFile /etc/snapdly/tunnel/id_ed25519
+    UserKnownHostsFile /etc/snapdly/tunnel/known_hosts
+    GlobalKnownHostsFile /dev/null
+    StrictHostKeyChecking yes
+    IdentitiesOnly yes
+    BatchMode yes
+    ExitOnForwardFailure yes
+    ServerAliveInterval 30
+    ServerAliveCountMax 3
+    LocalForward 127.0.0.1:8771 127.0.0.1:8771

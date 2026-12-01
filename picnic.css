@@ -138,3 +138,35 @@
     fill: #ffdf70;
   }
 }
+
+.picnic-rounds button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 0.85rem;
+}
+.picnic-round-dots {
+  display: grid;
+  grid-template-columns: repeat(2, 0.32rem);
+  gap: 0.1rem;
+}
+.picnic-round-dots i {
+  width: 0.32rem;
+  height: 0.32rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.picnic-switch {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+}
+.picnic-switch img, .picnic-actions button > img {
+  width: 2.2rem;
+  height: 2.2rem;
+  object-fit: contain;
+  vertical-align: middle;
+}

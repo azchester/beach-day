@@ -134,16 +134,53 @@ test("restoring a bound prior-schema backup migrates pending enrollment without 
   } finally { prior.close(); }
 
   const input = await createBackup({ database, directory: archives, key });
+  const upgraded = openStore(database, Date.now, pilot);
+  try {
+    assert.equal(upgraded.child(household, pending.id).nickname, "");
+    assert.match(upgraded.pilot.pendingConsentForm(pending.id, "core").submissionId, /^[a-f0-9-]{36}$/);
+  } finally { upgraded.close(); }
   const output = join(app, "restored.sqlite");
   await restoreBackup({ input, output, key, pilotOptions: pilot, removalCheckpoint: currentCheckpoint,
     provider: { lookup: async () => false } });
   const recovered = openStore(output, Date.now, pilot);
   try {
     assert.equal(recovered.child(household, pending.id).nickname, "");
-    assert.equal(recovered.pilot.consent(pending.id, "core"), "pending");
-    assert.match(recovered.pilot.pendingConsentForm(pending.id, "core").submissionId, /^[a-f0-9-]{36}$/);
+    assert.equal(recovered.pilot.consent(pending.id, "core"), "not-submitted");
+    assert.equal(recovered.pilot.pendingConsentForm(pending.id, "core"), null);
     assert.equal(recovered.child(household, confirmed.id).nickname, "Confirmed fixture");
     assert.equal(recovered.pilot.consent(confirmed.id, "core"), "confirmed");
+  } finally { recovered.close(); }
+});
+
+test("restore retires pending signed reviews and email confirmations before reconciling mail receipts", async t => {
+  const { app, database, archives, pilot, key } = await fixture(t);
+  pilot.emailPlusDelayMs = 60_000;
+  const live = openStore(database, Date.now, pilot);
+  await live.pilot.reconcile();
+  const email = "pending@example.test";
+  const household = live.redeemInvite(live.issueInvite(email), email, "fixture-hash", email);
+  live.pilot.registerHousehold(household, "UTC");
+  const source = new DatabaseSync(database);
+  source.prepare("UPDATE pilot_accounts SET verified_at = ? WHERE household_id = ?").run(Date.now(), household);
+  const child = live.addChild(household, "", "shell");
+  const revision = live.pilot.submitConsent(child.id, "core", Buffer.from("%PDF-synthetic"));
+  assert(live.pilot.submitEmailConsent(child.id, "photo", "https://snapdly.example.test"));
+  const notification = source.prepare("SELECT delivery_id FROM pilot_consents WHERE child_id = ? AND scope = 'photo'").get(child.id).delivery_id;
+  const binding = source.prepare("SELECT * FROM pilot_recovery").get();
+  source.close();
+  live.close();
+  const input = await createBackup({ database, directory: archives, key });
+  const output = join(app, "recovered.sqlite");
+  const checked = [];
+  await restoreBackup({ input, output, key, pilotOptions: pilot,
+    removalCheckpoint: [binding.ledger_id, binding.removal_sequence, binding.removal_head].join(":"),
+    provider: { async lookup(id) { checked.push(id); return true; } } });
+  const recovered = openStore(output, Date.now, pilot);
+  try {
+    assert(!checked.includes(notification));
+    assert.equal(recovered.pilot.approveConsent(child.id, "core", revision), false);
+    assert.equal(recovered.pilot.consent(child.id, "photo"), "not-submitted");
+    assert.equal(recovered.pilot.deliveryForSend(notification), null);
   } finally { recovered.close(); }
 });
 

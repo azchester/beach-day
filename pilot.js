@@ -2,6 +2,7 @@
   "use strict";
 
   const MAX_BATCH = 12;
+  const MAX_SYNC_BYTES = 512 * 1024;
   const retryDelay = 8000;
   const idleLimit = 30000;
   const queueLifetime = 90 * 86400000;
@@ -12,6 +13,32 @@
     if (next.changedAt !== previous.changedAt) return next.changedAt > previous.changedAt;
     if (next.deviceId !== previous.deviceId) return next.deviceId > previous.deviceId;
     return next.sequence > previous.sequence;
+  }
+
+  function syncBatch(candidates) {
+    const records = [], attempts = [], preferences = [];
+    let bytes = '{"attempts":[],"preferences":[]}'.length;
+    const encoder = new TextEncoder();
+    for (const record of candidates) {
+      const { deviceId, lastAt, localRun, ...wire } = record;
+      const isPreference = wire.outcome === "preference";
+      if (isPreference) delete wire.outcome;
+      else if (wire.outcome === "open") wire.endedAt = lastAt;
+      const group = isPreference ? preferences : attempts;
+      const json = JSON.stringify(wire);
+      const size = encoder.encode(json).byteLength + (group.length ? 1 : 0);
+      if (bytes + size > MAX_SYNC_BYTES) {
+        if (records.length) break;
+        if (!isPreference) {
+          return { records: [record], body: json, path: "/api/player/attempt" };
+        }
+      }
+      records.push(record);
+      group.push(wire);
+      bytes += size;
+      if (records.length === MAX_BATCH) break;
+    }
+    return { records, body: JSON.stringify({ attempts, preferences }), path: "/api/player/sync" };
   }
 
   function openQueue() {
@@ -156,6 +183,7 @@
       api.serverProgress = {};
       api.eligibility = null;
       api.drawingRecipients = null;
+      api.eligibleChildren = null;
       api.sequence = 0;
       api.pending.clear();
       api.active.clear();
@@ -175,6 +203,7 @@
     },
     async loadDevice(state) {
       const eligible = new Set(state.children.filter(child => child.eligible).map(child => child.id));
+      api.eligibleChildren = eligible;
       const recipients = new Map(state.children.filter(child => child.eligible).map(child => [child.id, child.drawingPublicKey]));
       api.drawingRecipients = recipients;
       if (api.loadedDevice === state.deviceId) {
@@ -267,6 +296,7 @@
         const recent = new Set([...(state.progress?.paint?.acceptedAttemptIds || []), ...(state.progress?.puzzle?.acceptedAttemptIds || [])]);
         const pending = [...api.pending.values()].filter(record => record.childId === state.childId &&
           ["paint", "puzzle"].includes(record.activity) && record.outcome === "completed" && !recent.has(record.id));
+        api.allowSoundFixtures = state.allowSoundFixtures === true;
         api.applyServerProgress(state.progress);
         for (let i = 0; i < pending.length; i += 100) {
           const receipts = await api.requestState(pending.slice(i, i + 100).map(record => record.id));
@@ -298,7 +328,10 @@
       try {
         const snapshot = structuredClone(record);
         await api.writeRecord(snapshot);
-        if (!api.blocked && snapshot.outcome !== "open" && snapshot.outcome !== "drawing") api.pending.set(snapshot.id, snapshot);
+        const liveVisit = snapshot.activity === "crayon" && snapshot.contentId === "visit";
+        if (!api.blocked && snapshot.outcome !== "drawing" && (snapshot.outcome !== "open" || liveVisit)) {
+          api.pending.set(snapshot.id, snapshot);
+        }
         return true;
       } catch {
         api.status("This tablet could not save the play record. Try again.");
@@ -359,10 +392,17 @@
       }
     },
     async saveDrawing(attempt, png) {
-      return api.persist({
+      const authorized = () => !api.blocked && api.device === attempt.deviceId && api.eligibleChildren?.has(attempt.childId);
+      if (!authorized()) return false;
+      const drawing = {
         id: "drawing:" + attempt.id, outcome: "drawing", childId: attempt.childId, deviceId: attempt.deviceId,
         createdAt: attempt.endedAt, png
-      });
+      };
+      if (!await api.persist(drawing)) return false;
+      if (authorized()) return true;
+      // Only trusted eligibility reconciliation removes a drawing after a delayed write.
+      await api.purgeDrawings(api.blocked ? new Set() : api.eligibleChildren || new Set());
+      return false;
     },
     async discard(record) {
       if (!api.db || record.id.startsWith("drawing:")) return;
@@ -375,18 +415,24 @@
       if (!progress) return;
       const current = api.serverProgress;
       const next = { ...progress };
-      for (const activity of ["paint", "puzzle", "tidy"]) {
-        if (next[activity]?.evidenceRevision < current[activity]?.evidenceRevision) next[activity] = current[activity];
-      }
       for (const activity of ["paint", "puzzle"]) {
         if (!next[activity] || !current[activity]?.acceptedAttemptIds) continue;
         const pendingReceipts = current[activity].acceptedAttemptIds.filter(id => api.pending.has(id));
         next[activity] = { ...next[activity], acceptedAttemptIds: [...new Set([...pendingReceipts, ...(next[activity].acceptedAttemptIds || [])])] };
       }
       for (const activity of Object.keys(next)) {
-        if (laterPreference(current[activity]?.roundPreference, next[activity]?.roundPreference)) {
-          const { roundPreference, selectedRound } = current[activity];
-          next[activity] = { ...next[activity], roundPreference, selectedRound };
+        const incoming = next[activity];
+        const previous = current[activity];
+        if (previous?.evidenceRevision > incoming.evidenceRevision) {
+          next[activity] = { ...previous };
+        }
+        // Preferences and earned transitions have independent revision orders.
+        if (incoming.roundPreference || previous?.roundPreference) {
+          const winner = laterPreference(previous?.roundPreference, incoming.roundPreference) ? previous : incoming;
+          const chosen = winner.preferredRound ?? winner.selectedRound;
+          const unlocked = next[activity].unlockedRounds;
+          next[activity] = { ...next[activity], roundPreference: winner.roundPreference, preferredRound: chosen,
+            selectedRound: !unlocked || unlocked.includes(chosen) ? chosen : 1 };
         }
       }
       if (next.path && laterPreference(current.path?.readinessPreference, next.path.readinessPreference)) {
@@ -394,6 +440,16 @@
         next.path = { ...next.path, readiness, readinessPreference };
       }
       api.serverProgress = next;
+    },
+    checkpointRun(record, run) {
+      if (!record || !run) return;
+      record.localRun = {
+        runNumber: run.number, runId: run.id, previousRunId: run.predecessor || null,
+        unlockedRounds: [...run.unlocked], clearedRounds: [...run.cleared],
+        finished: Boolean(run.finished || run.done)
+      };
+      // begin() wrote its initial snapshot before the game attached the run.
+      if (record.outcome === "open" && !record.events.length) void api.persist(record);
     },
     progress(activity) {
       const server = api.serverProgress[activity] || {};
@@ -449,7 +505,31 @@
             preference = record;
           }
         }
-        return { ...server, [valueKey]: value, [preferenceKey]: preference };
+        if (activity === "path") return { ...server, [valueKey]: value, [preferenceKey]: preference };
+        let number = server.runNumber || 1;
+        let latest = server;
+        let finished = Boolean(server.finished);
+        let cleared = new Set(server.clearedRounds);
+        const unlocked = new Set(server.unlockedRounds || [1]);
+        for (const record of pending) {
+          const run = record.localRun;
+          if (!run || run.runNumber < number) continue;
+          if (run.runNumber > number) {
+            number = run.runNumber;
+            latest = run;
+            finished = false;
+            cleared = new Set();
+          }
+          for (const round of run.unlockedRounds) unlocked.add(round);
+          for (const round of run.clearedRounds) cleared.add(round);
+          finished ||= run.finished;
+        }
+        if (preference === server.roundPreference && unlocked.has(server.preferredRound)) value = server.preferredRound;
+        const last = activity === "picnic-serve" ? 4 : 6;
+        const nextRequired = Array.from({ length: last }, (_, i) => i + 1).find(round => !cleared.has(round)) || null;
+        return { ...server, runNumber: number, runId: latest.runId, previousRunId: latest.previousRunId,
+          clearedRounds: [...cleared].sort((a, b) => a - b), unlockedRounds: [...unlocked].sort((a, b) => a - b),
+          finished, nextRequired, selectedRound: value, roundPreference: preference };
       }
       return server;
     },
@@ -468,6 +548,7 @@
       return record;
     },
     clocks: new WeakMap(),
+    committedReceipts: new WeakSet(),
     resume(record) {
       if (record?.outcome === "open" && !api.clocks.has(record) && !document.hidden) {
         api.clocks.set(record, { startedAt: Date.now(), monotonicStart: performance.now() });
@@ -510,6 +591,26 @@
     },
     async finish(record, outcome, evidence = {}, completionKey) {
       if (!record) return false;
+      const receipt = record.activity === "crayon" && record.contentId === "page" && outcome === "completed";
+      if (receipt && record.outcome === "completed") {
+        if (api.blocked || record.deviceId !== api.device) return false;
+        if (api.committedReceipts.has(record)) return true;
+        try {
+          const encrypted = await queueRequest(api.db, "readonly", store => store.get(record.id));
+          const saved = encrypted && await api.readRecord(encrypted);
+          if (saved?.outcome === "completed" && saved.deviceId === api.device &&
+            saved.childId === record.childId && saved.endedAt === record.endedAt && !api.blocked) {
+            api.committedReceipts.add(record);
+            api.pending.set(record.id, saved);
+            api.active.delete(record.id);
+            void api.flush();
+            return true;
+          }
+        } catch {
+          api.status("This tablet could not check the finished page. Try again.");
+          return false;
+        }
+      }
       if (record.outcome === "open") {
         api.pause(record, false);
         record.outcome = outcome;
@@ -526,6 +627,7 @@
       }
       const saved = await api.persist(record);
       if (saved) {
+        if (receipt) api.committedReceipts.add(record);
         api.active.delete(record.id);
         void api.flush();
       }
@@ -553,38 +655,40 @@
     sequence: 0,
     async drain() {
       if (!api.profile || !api.db || !await api.probe()) return;
-      while (api.pending.size && !api.blocked) {
-        const records = [...api.pending.values()].sort((a, b) => (a.startedAt ?? a.changedAt) - (b.startedAt ?? b.changedAt))
-          .slice(0, MAX_BATCH);
-        const attempts = records.filter(record => record.outcome !== "preference").map(
-          ({ deviceId, lastAt, ...attempt }) => attempt
-        );
-        const preferences = records.filter(record => record.outcome === "preference").map(
-          ({ deviceId, outcome, ...preference }) => preference
-        );
-        const response = await fetch("/api/player/sync", {
+      const tried = new Set();
+      while (!api.blocked) {
+        const candidates = [...api.pending.values()].filter(record => !tried.has(record.id))
+          .sort((a, b) => (a.startedAt ?? a.changedAt) - (b.startedAt ?? b.changedAt));
+        if (!candidates.length) break;
+        const { records, body, path } = syncBatch(candidates);
+        for (const record of records) tried.add(record.id);
+        const response = await fetch(path, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ attempts, preferences }), signal: AbortSignal.timeout(5000)
+          body, signal: AbortSignal.timeout(path === "/api/player/attempt" ? 120_000 : 5000)
         });
         if (response.status === 401 || response.status === 403) {
           await api.invalidate();
           return;
         }
+        // Keep an oversized individual checkpoint and continue with the remaining queue.
+        if (response.status === 413 && records.length === 1) continue;
         if (!response.ok) throw new Error("Sync failed");
         const result = await response.json();
         api.applyServerProgress(result.progress);
-        const sent = new Set(records.map(record => record.id));
+        const sent = new Map(records.map(record => [record.id, record]));
         const settled = [
           ...result.accepted, ...(result.rejected || []),
           ...(result.acceptedPreferences || []), ...(result.rejectedPreferences || [])
         ].map(entry => typeof entry === "string" ? entry : entry.id).filter(id => sent.has(id));
         for (const id of settled) {
-          await queueRequest(api.db, "readwrite", store => store.delete(id));
+          const snapshot = sent.get(id);
+          if (api.pending.get(id) !== snapshot) continue;
           api.pending.delete(id);
+          // An acknowledged live visit still needs its encrypted checkpoint for crash recovery.
+          if (snapshot.outcome !== "open") await queueRequest(api.db, "readwrite", store => store.delete(id));
         }
-        if (!settled.length) return;
       }
-      api.status("");
+      api.status(api.pending.size ? "Some play is still waiting to sync." : "");
     },
     flush() {
       if (!api.operation) {

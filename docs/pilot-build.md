@@ -51,6 +51,7 @@ For the deeper activity checks, run these against fresh households. The optional
 npm run test:browser:paint -- "$PAINT_FIXTURE" "$SNAPDLY_DEMO_DIR/paint"
 SNAPDLY_TEST_BROWSER=webkit npm run test:browser:paint -- "$WEBKIT_FIXTURE" "$SNAPDLY_DEMO_DIR/paint-webkit"
 npm run test:browser:crayon -- "$CRAYON_FIXTURE" "$SNAPDLY_DEMO_DIR/crayon"
+npm run test:browser:curriculum -- "$CURRICULUM_FIXTURE"
 node test/browser-activity-runs.cjs "$PICNIC_FIXTURE" "$SNAPDLY_DEMO_DIR/picnic" picnic
 node test/browser-activity-runs.cjs "$SOUND_FIXTURE" "$SNAPDLY_DEMO_DIR/sound" sound
 node test/browser-activity-runs.cjs "$BOARDS_FIXTURE" "$SNAPDLY_DEMO_DIR/boards" boards
@@ -116,6 +117,7 @@ Use the web caregiver portal for photo upload. The tablet supports account setup
 | Variable | Purpose |
 | --- | --- |
 | `SNAPDLY_PILOT` | Set to `1` to enable the pilot accounts, sync, reports, and consent rules. |
+| `SNAPDLY_CONSENT_METHOD`, `SNAPDLY_EMAIL_PLUS_DELAY_HOURS` | Consent defaults to `signed-form`. Select `email-plus` and set the approved positive delay in hours to enable delayed caregiver confirmations. |
 | `SNAPDLY_SYNTHETIC` | Set to `1` for a synthetic fixture with preview mail. It disables production relay settings. |
 | `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` | Exact private HTTPS origin for installed synthetic tests through a reverse proxy. The backend must bind to loopback. |
 | `PORT`, `HOST`, `SNAPDLY_ORIGIN` | Local bind and browser origin. Use HTTPS for a hosted service and set the exact public origin. |
@@ -151,6 +153,8 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 - An activity report has a unique child, activity, and completion key. A weekly report has a child and household-local week start. The archive and delivery intent are created together. The report UUID in an email opens the saved version after caregiver sign-in. Delivery retries keep the same delivery ID.
 - Original UTC play and preference timestamps travel with the queue. Preference ties use device UUID and per-device sequence. The server checks timestamp bounds and assigns the play date using the applicable household time zone. Weekly close uses Monday through Sunday in civil time. Late evidence updates the live brief without changing a saved week.
 
+The tablet sends ordinary sync batches of up to 512 KiB. A larger individual board goes in a single authenticated JSON upload, with a 12 MiB UTF-8 request limit and up to 10,000 events. The server checks the byte limit as it reads, then validates the complete attempt and commits its events, progress, report and delivery intent atomically. It stores no temporary upload. A lost acknowledgement retries the same attempt and event IDs. A request exceeding the byte limit stays on the tablet while other records continue to sync. Attempts exceeding the event limit are rejected by validation.
+
 ## Demo in under two minutes of play
 
 1. On the tablet entry, sign in to a fresh synthetic household, choose **Play with default** for Sunny, then open **Paint by Number** and choose **Sun**. Keep the caregiver portal open to Sunny’s **Reports** on a separate browser or device.
@@ -158,9 +162,15 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 3. Reconnect. Within 60 seconds of backend acceptance, Sunny’s brief shows the original play date, the correction and the hint. Open the new saved report in the archive or use the link in the local preview inbox.
 4. Disconnect and reconnect once more, then reload the caregiver archive and preview inbox. The same report and one email remain. To replay an actual lost acknowledgement with the exact original attempt, use the browser acceptance command above. It interrupts the first response after server acceptance and verifies the retried upload.
 
+In **Reports → Saved reports**, open a weekly or activity-completion report to download a PDF or print the archived version. The web view and both PDF paths use the same saved evidence, dates and caregiver suggestions. Device printing supports names in scripts outside the downloadable PDF’s embedded fonts. To check both reports on desktop and mobile web with Chromium and Poppler’s `pdftotext` installed, run:
+
+```sh
+SNAPDLY_CHECK_REPORT_BROWSER=1 node --test --test-name-pattern='Archived weekly and activity templates' test/pilot-backend.test.js
+```
+
 ## Acceptance matrix
 
-**Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise touch input and separate sessions. The baseline at the prototype was 12 passing tests. The integrated unit and API suite has 55 passing tests.
+**Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise touch input and separate sessions. Run `npm test` for the current unit and API results.
 
 | Activity or workflow | Result | Evidence and remaining gate |
 | --- | --- | --- |
@@ -180,4 +190,12 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 | iPad debug app | Passed, iPadOS 27.2 Simulator | Xcode 27.2 built and launched the iPad Pro 11-inch (M5) simulator app. The WebKit Inspector run covered landscape sign-in, a Paint correction and hint, offline finish, process termination, and reconnection to one immutable saved report and preview delivery. Physical-device and store distribution checks are unverified. |
 | Local inference, avatars and mail | Passed, synthetic integration | The authenticated services ran a real local text model and an image-model benchmark using fictional art. The [operations suite](../test/pilot-operations.test.js) checks payload validation, draft expiry, failed replacement and restart-safe delivery. Approved avatar weights, production host and provider, consent eligibility and store checks remain release gates. |
 
-Use only synthetic families until all release gates are verified and invitations are authorized.
+Use the [store listing drafts and reviewer walkthrough](store-review.md) to prepare a signed candidate for review. Use only synthetic families until all release gates are verified and invitations are authorized.
+
+## Optional post-pilot family picnic
+
+Set `SNAPDLY_FAMILY_PICNIC=1` on a pilot server to enable caregiver-created co-play invitations. The feature defaults to off. Under **Children**, the verified caregiver selects **Family picnic** for an eligible child and creates a link for one trusted family member. The child opens **Join family picnic** in Games. The invited person joins from a second device using the link. Both players set the same table together. The child contributes the plate and cup and the guest contributes the fork and napkin.
+
+The guest receives temporary access to the room’s table state. Invitations can be redeemed once and the room expires 30 minutes after creation. Either player can end it. The caregiver can revoke it from Children, and creating a replacement closes the preceding room. Consent withdrawal, loss of the caregiver’s issuing device session or loss of the selected tablet’s session ends access. Room state stays in server memory and restarting the server closes existing rooms. Co-play needs a live connection. Only the child’s own placements are recorded as Picnic practice, separate from solo progression and completion reports.
+
+For a local acceptance run, start a fresh loopback synthetic pilot with the feature enabled, create a synthetic household, and run `node test/browser-family-picnic.cjs /path/to/household.json`. The browser test uses separate caregiver, child and guest sessions and checks report attribution and revocation. Invite expiry and sibling isolation are covered in the API unit suite.

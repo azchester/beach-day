@@ -21,7 +21,8 @@
   height: auto;
 }
 .hunt-levels button {
-  min-width: 2rem;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0.15rem 0.4rem;
   border-radius: 50%;
 }
@@ -103,8 +104,8 @@
   display: grid;
   place-items: center;
   padding: 0;
-  min-width: 42px;
-  min-height: 34px;
+  min-width: 44px;
+  min-height: 44px;
   background: #c9efed;
   border-radius: 99px;
 }
@@ -130,10 +131,6 @@
 }
 .hunt-placed:empty {
   display: none;
-}
-.hunt-placed-card .hunt-speaker {
-  min-width: 30px;
-  min-height: 30px;
 }
 .hunt-highlight {
   box-shadow: 0 0 0 4px #eba725;

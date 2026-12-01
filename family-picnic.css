@@ -1,0 +1,28 @@
+.coop-page {
+  margin: 0; min-height: 100svh; display: grid; place-items: center;
+  color: #293541; background: #e7f4ed; font: 1.1rem/1.5 system-ui, sans-serif;
+}
+.coop-surface {
+  box-sizing: border-box; width: min(94vw, 38rem); padding: clamp(1rem, 4vw, 2rem);
+  max-height: 95dvh; overflow: auto; text-align: center; background: #fff7e7;
+  color: #293541; border: 3px solid #344754; border-radius: 1.5rem;
+}
+.coop-surface h1, .coop-surface h2 { margin: 0 0 0.3rem; font: bold 2rem/1.2 system-ui, sans-serif; }
+.coop-surface button, #family-picnic-open {
+  cursor: pointer; min-height: 44px; padding: .45rem .8rem; border: 2px solid #344754;
+  border-radius: .75rem; background: white; color: #283944; font: 600 1rem system-ui, sans-serif;
+}
+.coop-surface button:focus-visible, #family-picnic-open:focus-visible { outline: 4px solid #006ba1; outline-offset: 2px; }
+.coop-surface::backdrop { background: #233a46aa; }
+.coop-mat { display: flex; align-items: center; justify-content: space-around; gap: .25rem; background: #ffe4d6;
+  border: .5rem solid #d88a74; border-radius: 1rem; padding: 1rem .35rem; margin: .7rem auto; }
+.coop-mat button, .coop-basket button { display: grid; place-items: center; }
+.coop-surface .coop-slot { background: transparent; border: 2px dashed #80574c; width: 22%; padding: .2rem; }
+.coop-slot svg, .coop-basket svg { width: min(100%, 4rem); height: min(10dvh, 4rem); }
+.coop-slot polygon, .coop-basket polygon { stroke: #344754; stroke-width: 1.3px; }
+.coop-slot:not(.is-filled) polygon { fill: transparent; stroke-dasharray: 3 2; }
+.coop-mat .is-filled { background: #fff9e8; border-style: solid; }
+.coop-basket { display: flex; justify-content: center; gap: 1rem; margin: 1rem; }
+.coop-basket [aria-pressed="true"] { background: #ffdf77; }
+.coop-surface [hidden], #family-picnic-open[hidden] { display: none; }
+#family-picnic-open { position: relative; z-index: 1; }

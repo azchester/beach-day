@@ -47,6 +47,12 @@ Image processing runs in snapdly’s locally hosted environment. Child sessions 
 
 ## Live report
 
+### Curriculum map
+
+The map lets the caregiver choose an approved child and explore the five age-four curriculum areas. Each activity shows its objective, verified play, available challenge and an optional home activity. The suggested next activity uses accepted progress and available activities. Crayon shows visits and foreground time. Map updates use the original play date after offline sync.
+
+Review future topics and age groups after pilot feedback. To publish approved future content, add a reviewed entry to `server/curriculum-planned.json` with a unique `id`, an existing `area` ID, a `title`, a `skill`, an `objective` and `approved: true`. The map shows it as Planned. It becomes available for child play and progress only after its game and evidence rules ship.
+
 The caregiver chooses a child and a single date or date range. Default to the last seven calendar days including today. Use the household time zone and the original play date, including for attempts synced after an outage. Display the selected period and last update time.
 
 Show the skills practiced, specific recent observations, any supported trend, and a practical activity to try together. Include reasons for meaningful difficulty changes when recorded. Distinguish independent and assisted attempts. Use comparable skills, challenges, and assistance levels for trends and show the number of observations where useful. Show **No activity for these dates** for an empty range and **More practice needed to show a trend** when observations exist but a comparison is unsupported.

@@ -254,7 +254,8 @@ test("Approved avatar survives an unsuccessful replacement and an expiring draft
   const messages = await Promise.all((await readdir(previewDir)).map(name => readFile(join(previewDir, name), "utf8")));
   const verification = messages.map(message => message.match(/#verify=([A-Za-z0-9_-]{43})/)?.[1]).find(Boolean);
   assert.equal((await request("account/verify", { token: verification })).status, 200);
-  const { result: child } = await request("children", { nickname: "Synthetic", icon: "shell", ageConfirmed: true });
+  const { result: child, status } = await request("children", { nickname: "", icon: "shell", ageConfirmed: true });
+  assert.equal(status, 201);
   const coreRevision = db.pilot.submitConsent(child.id, "core", Buffer.from("%PDF-core fixture"));
   assert(db.pilot.approveConsent(child.id, "core", coreRevision));
   const path = `avatars/${child.id}`;

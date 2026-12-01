@@ -1,13 +1,13 @@
 "use strict";
 
-const { initialState, recordCredit, isSequence, advanceSequence, playerProgress } = require("./pilot-progress");
+const { initialState, recordCredit, isSequence, advanceSequence, advanceTidyGroup, playerProgress } = require("./pilot-progress-state");
 const { ACTIVITY, DAY } = require("./pilot-evidence");
 
 const REPLAY_BUDGET = 128;
 const RECEIPT_LIMIT = 100;
 const REPORT_OBSERVATIONS = 256;
 const columns = `id, rowid AS acceptanceOrder, child_id AS childId, device_id AS deviceId,
-  activity, run_id AS runId, outcome, content_id AS contentId, ended_at AS endedAt,
+  activity, run_id AS runId, outcome, content_id AS contentId, content_version AS contentVersion, started_at AS startedAt, ended_at AS endedAt,
   accepted_at AS acceptedAt, play_date AS playDate, evidence`;
 const unpack = row => ({ ...row, evidence: JSON.parse(row.evidence) });
 
@@ -46,6 +46,10 @@ function openSyncProgress(db, now) {
     CREATE INDEX IF NOT EXISTS pilot_attempts_replay ON pilot_attempts(child_id, activity, ended_at, id);
     CREATE INDEX IF NOT EXISTS pilot_attempts_run ON pilot_attempts(child_id, activity, run_id, outcome, ended_at, id);
     CREATE INDEX IF NOT EXISTS pilot_attempts_receipts ON pilot_attempts(child_id, device_id, activity, outcome, accepted_at);
+    CREATE INDEX IF NOT EXISTS pilot_puzzle_level_entry ON pilot_attempts(child_id, json_extract(evidence, '$.pieces'), started_at, id)
+      WHERE activity = 'puzzle';
+    CREATE INDEX IF NOT EXISTS pilot_puzzle_advancement ON pilot_attempts(child_id, json_extract(evidence, '$.credit.nextPieces'))
+      WHERE activity = 'puzzle' AND json_extract(evidence, '$.credit.nextPieces') IS NOT NULL;
   `);
 
   function published(childId, activity) {
@@ -104,13 +108,27 @@ function openSyncProgress(db, now) {
       const scratch = scratchStore(child, activity, saved.generation);
       const batch = sql(`SELECT ${columns} FROM pilot_attempts INDEXED BY pilot_attempts_replay WHERE child_id = ? AND activity = ?
         AND (ended_at, id) > (?, ?) ORDER BY ended_at, id LIMIT ?`).all(child, activity, saved.cursor_time, saved.cursor_id, budget + 1);
-      const more = batch.length > budget;
+      let more = batch.length > budget;
       if (more) batch.pop();
+      function complete(attempt, completion) {
+        if (!completion || !onFinish) return;
+        if (completion.terminalId) attempt = unpack(sql(`SELECT ${columns} FROM pilot_attempts WHERE id = ?`).get(completion.terminalId));
+        onFinish(attempt, completion);
+      }
       for (const row of batch) {
         const attempt = unpack(row);
-        const completion = advanceSequence(state, attempt, scratch);
-        if (completion && onFinish) onFinish(attempt, completion);
+        complete(attempt, advanceSequence(state, attempt, scratch));
       }
+      budget -= batch.length;
+      if (activity === "tidy" && !more) {
+        more = true;
+        while (budget > 0 && more) {
+          budget--;
+          const completion = advanceTidyGroup(state, scratch);
+          complete(null, completion);
+          more = Boolean(completion);
+        }
+      } else if (!batch.length) budget--;
       const last = batch.at(-1);
       const encoded = JSON.stringify(state);
       sql(`UPDATE pilot_game_progress SET working = ?, published = CASE WHEN ? THEN published ELSE ? END,
@@ -118,7 +136,6 @@ function openSyncProgress(db, now) {
         .run(encoded, Number(more), encoded, last?.endedAt ?? saved.cursor_time, last?.id ?? saved.cursor_id, child, activity);
       sql("DELETE FROM pilot_progress_work WHERE position = ?").run(job.position);
       if (more) sql("INSERT INTO pilot_progress_work(child, activity) VALUES (?, ?)").run(child, activity);
-      budget -= Math.max(1, batch.length);
     }
   }
 
@@ -132,14 +149,31 @@ function openSyncProgress(db, now) {
       for (const row of rows) selected.set(row.id, unpack(row));
     }
     selected.set(attempt.id, attempt);
-    const rows = [...selected.values()].sort((a, b) => a.endedAt - b.endedAt || (a.id < b.id ? -1 : 1));
-    if (rows.length <= REPORT_OBSERVATIONS) return { rows, truncated: false };
-    return { rows: [...rows.filter(row => row.id !== attempt.id).slice(0, REPORT_OBSERVATIONS - 1), attempt], truncated: true };
+    const all = [...selected.values()].sort((a, b) => a.endedAt - b.endedAt || (a.id < b.id ? -1 : 1));
+    const truncated = all.length > REPORT_OBSERVATIONS;
+    const rows = truncated ? [...all.filter(row => row.id !== attempt.id).slice(0, REPORT_OBSERVATIONS - 1), attempt] : all;
+    if (attempt.activity.startsWith("picnic-") || attempt.activity.startsWith("sound-")) {
+      const { generation } = sql("SELECT generation FROM pilot_game_progress WHERE child = ? AND activity = ?")
+        .get(attempt.childId, attempt.activity);
+      const scratch = scratchStore(attempt.childId, attempt.activity, generation);
+      for (const row of rows) row.progression = scratch.get("change:" + row.id);
+    }
+    return { rows, truncated };
   }
 
   function reportPending(child, activity, logicalKey) {
     return sql("SELECT 1 FROM pilot_report_work WHERE child = ? AND activity = ? AND logical_key = ?")
       .get(child, activity, logicalKey);
+  }
+
+  function linkPuzzleEntry(attempt) {
+    const { pieces } = attempt.evidence;
+    const first = sql(`SELECT id FROM pilot_attempts WHERE child_id = ? AND activity = 'puzzle'
+      AND json_extract(evidence, '$.pieces') = ? ORDER BY started_at, id LIMIT 1`).get(attempt.childId, pieces);
+    if (first?.id !== attempt.id) return;
+    const advancement = sql(`SELECT id FROM pilot_attempts WHERE child_id = ? AND activity = 'puzzle'
+      AND json_extract(evidence, '$.credit.nextPieces') = ? LIMIT 1`).get(attempt.childId, pieces);
+    if (advancement) attempt.evidence.advancementAttemptId = advancement.id;
   }
 
   // Freeze the observation sample, date window and insertion cutoff together. A late
@@ -205,8 +239,9 @@ function openSyncProgress(db, now) {
       if (preference) {
         const { changedAt, deviceId, sequence } = preference;
         state[preference.field + "Preference"] = { changedAt, deviceId, sequence };
+        if (preference.field === "round") state.preferredRound = JSON.parse(preference.value);
       }
-      if (deviceId && ["paint", "puzzle", "tidy"].includes(activity)) state.evidenceRevision = revision;
+      if (deviceId && activity !== "crayon" && activity !== "path") state.evidenceRevision = revision;
       if (deviceId && ["paint", "puzzle"].includes(activity)) {
         state.acceptedAttemptIds = sql(`SELECT id FROM pilot_attempts INDEXED BY pilot_attempts_receipts WHERE child_id = ? AND device_id = ? AND activity = ?
           AND outcome = 'completed' AND accepted_at >= ? ORDER BY accepted_at DESC, rowid DESC LIMIT ?`)
@@ -240,7 +275,7 @@ function openSyncProgress(db, now) {
     }
     while (sql("SELECT 1 FROM pilot_progress_work LIMIT 1").get()) drain(null);
   }
-  return { credit, accepted, drain, reportRows, reportPending, queueReport, progress };
+  return { credit, accepted, drain, reportRows, reportPending, queueReport, linkPuzzleEntry, progress };
 }
 
 module.exports = { openSyncProgress };

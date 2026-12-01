@@ -326,3 +326,122 @@ test("Sound Hunt practice keeps a feasible mistaken contrast and changes the pic
   assert.equal(second.targets[0].id, "kite");
   assert.notEqual(first.signature, second.signature);
 });
+
+test("Sound practice deals fresh examples of the mistaken contrast while preserving its class", () => {
+  const words = SoundContent.words.filter(word => ["cup", "kite", "cake", "dog", "doll", "drum"].includes(word.id));
+  const board = SoundHunt.createBoard(SoundHunt.PICTURE, 1, {
+    words, requested: ["k"], contrast: "dog", avoid: new Set(["cup", "dog"]), random: () => 0
+  });
+  const ids = [...board.targets.map(target => target.id), ...board.choices.map(choice => choice.word.id)];
+  assert.ok(ids.includes("cake") && ids.includes("kite"));
+  assert.ok(["drum", "doll"].includes(board.choices.find(choice => choice.target === -1).word.id));
+});
+
+test("Sound Hunt stores ordered choices, X recognition and answered choices separately from opportunities", () => {
+  const { randomUUID } = require("node:crypto");
+  const { validatedAttempt, runId } = require("../server/pilot-evidence");
+  const { boardSummary } = require("../server/pilot-board-brief");
+  const activity = SoundHunt.LETTER;
+  const board = SoundHunt.createBoard(activity, 3, { requested: ["X"] });
+  const events = [SoundHunt.hint(board)];
+  for (const card of board.choices.filter(card => card.target === 0)) events.push(SoundHunt.answer(board, card.word.id));
+  const now = Date.now(), childId = randomUUID();
+  const attempt = {
+    id: randomUUID(), childId, activity, runId: runId(childId, activity, 1), contentId: "level-3", contentVersion: 2,
+    outcome: "completed", startedAt: now - 100, endedAt: now, events: events.map(event => ({ ...event, id: randomUUID() })),
+    evidence: { ...SoundHunt.evidence(board), runNumber: 1, visitId: randomUUID(), boardInVisit: 3, boardType: "ordinary",
+      round: 3, cleanBefore: 2, cleanAfter: 3, roundCleared: true }
+  };
+  const { evidence } = validatedAttempt(attempt, now);
+  assert.deepEqual(evidence.choices, attempt.evidence.choices);
+  assert.equal(evidence.letterRecognitionX, true);
+  assert.equal(evidence.attempted, 2);
+  assert.equal(evidence.firstAssisted, 1);
+  assert.equal(evidence.firstIndependent, 1);
+  assert.equal(evidence.cleanAfter, 3);
+  assert.equal(evidence.roundCleared, true);
+  assert.match(boardSummary(activity, evidence), /Recognized written X during single-target matching/);
+  assert.match(boardSummary(activity, evidence), /Tried 2 pictures. On the first try, matched 1 without a hint/);
+  assert.equal(validatedAttempt({ ...attempt, contentVersion: 1 }, now).evidence.choices, undefined);
+});
+
+test("Tidy upload keeps the offered pieces, ordered pools, failed-board links and practice transition", () => {
+  const { validatedAttempt } = require("../server/pilot-evidence");
+  const { randomUUID } = require("node:crypto");
+  const childId = randomUUID();
+  const runId = randomUUID();
+  const now = Date.now();
+  let board = Tidy.createSession({ childId });
+  const save = (state, previousAttemptId) => validatedAttempt({
+    activity: "tidy", contentId: "tidy-1-1", contentVersion: 2, outcome: "completed",
+    id: randomUUID(), childId, runId, startedAt: now - 100, endedAt: now, events: [],
+    evidence: { ...Tidy.evidence(state), previousAttemptId }
+  }, now);
+  const first = save(tidyFinish(board, 1));
+  assert.equal(first.evidence.transition, "retry");
+  board = Tidy.advance(tidyFinish(board, 1));
+  const second = save(tidyFinish(board, 1), first.id);
+  assert.equal(second.evidence.transition, "practice");
+  assert.equal(second.evidence.missesAfter, 2);
+  assert.equal(second.evidence.previousAttemptId, first.id);
+  board = Tidy.advance(tidyFinish(board, 1));
+  const practice = save(tidyFinish(board), second.id);
+  assert.equal(practice.evidence.role, "practice");
+  assert.deepEqual(practice.evidence.items.map(item => item.id), board.trayOrder);
+  assert.deepEqual(practice.evidence.pools.map(pool => pool.criteria), board.pools.map(pool => pool.criteria));
+  assert.deepEqual(practice.evidence.pairOrder, Tidy.savedPairOrder(childId));
+  assert.equal(practice.evidence.transition, "return-from-practice");
+  assert.equal(practice.evidence.missesAfter, 0);
+  board = Tidy.advance(tidyFinish(board));
+  assert.equal(save(tidyFinish(board), practice.id).evidence.role, "retry-after-practice");
+});
+
+test("Out-of-order rounds preserve full runs and replay groups while incomplete runs stay pending", () => {
+  const { activityCompletions, gameProgress } = require("../server/pilot-progress");
+  const tidy = [];
+  for (let group = 1; group <= 2; group++) {
+    for (let circuit = 1; circuit <= 3; circuit++) {
+      for (let round = 1; round <= 4; round++) tidy.push({ id: String(tidy.length), outcome: "completed",
+        runId: group + "-" + circuit, endedAt: tidy.length, evidence: { group, circuit, round } });
+    }
+  }
+  const late = tidy.splice(3, 1)[0];
+  tidy.reverse();
+  assert.equal(activityCompletions(tidy, "tidy").length, 0);
+  assert.deepEqual(gameProgress("child", "tidy", tidy).creditedSlots, [2, 3]);
+  const both = activityCompletions([...tidy, late], "tidy");
+  assert.deepEqual(both.map(entry => entry.key), ["group-1", "group-2"]);
+  assert.deepEqual(both.map(entry => entry.attempt.runId), ["1-3", "2-3"]);
+  const crab = Array.from({ length: 9 }, (_, index) => ({ runId: "playthrough", outcome: "completed",
+    evidence: { round: 9 - index } }));
+  assert.equal(activityCompletions(crab.slice(0, 8), "path").length, 0);
+  assert.equal(activityCompletions(crab, "path")[0].attempt.evidence.round, 9);
+});
+
+test("Family Sound Hunt uses reviewed pair versions and letter cues, while synthetic play retains the entire offline bank", () => {
+  const { checkSoundApprovals } = require("../scripts/check-sound-approvals");
+  const approved = checkSoundApprovals();
+  const trial = { words: {}, letters: {} };
+  for (const entry of SoundContent.words.filter(word => ["sun", "sock", "dog"].includes(word.id))) {
+    trial.words[entry.id] = { version: entry.version, record: "synthetic-review",
+      artSha256: createHash("sha256").update(readFileSync(join(__dirname, "..", entry.art))).digest("hex"),
+      audioSha256: createHash("sha256").update(readFileSync(join(__dirname, "..", entry.audio))).digest("hex") };
+  }
+  assert.equal(SoundContent.available(true, trial).words.length, 127);
+  assert.equal(approved.words.length, SoundContent.available(false).words.length);
+  const partial = checkSoundApprovals(trial);
+  const picture = SoundHunt.createBoard(SoundHunt.PICTURE, 1, partial);
+  assert.ok(picture);
+  assert.equal(SoundHunt.createBoard(SoundHunt.LETTER, 1, partial), null);
+  const cue = SoundContent.letters.find(letter => letter.id === "S");
+  trial.letters.S = { version: cue.version, record: "synthetic-audio-review",
+    audioSha256: createHash("sha256").update(readFileSync(join(__dirname, "..", cue.audio))).digest("hex") };
+  const letters = checkSoundApprovals(trial);
+  const board = SoundHunt.createBoard(SoundHunt.LETTER, 1, letters);
+  assert.equal(board.targets[0].id, "S");
+  assert.equal(board.choices.find(choice => choice.target === -1).word.id, "dog");
+  trial.words.sun.audioSha256 = "0".repeat(64);
+  assert.throws(() => checkSoundApprovals(trial), /changed since review/);
+  trial.words.sun.version--;
+  assert.equal(SoundContent.available(false, trial).words.some(word => word.id === "sun"), false);
+});

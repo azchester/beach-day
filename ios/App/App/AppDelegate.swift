@@ -3,6 +3,7 @@ import Capacitor
 
 class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        SnapdlyDrawingExport.clearAbandonedExport()
         // The bundled WebView keeps queued play and drawings in the private Library directory.
         if var library = try? FileManager.default.url(for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true) {
             var attributes = URLResourceValues()

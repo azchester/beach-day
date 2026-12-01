@@ -16,13 +16,16 @@
     "tablet:bundle": "node scripts/build-tablet.js",
     "tablet:sync": "npm run tablet:bundle && CAP_TELEMETRY_DISABLED=1 cap sync",
     "test:browser:paint": "node test/browser-paint-progression.cjs",
-    "test:browser:crayon": "node test/browser-crayon.cjs"
+    "test:browser:crayon": "node test/browser-crayon.cjs",
+    "test:browser:curriculum": "node test/browser-curriculum.cjs"
   },
   "dependencies": {
     "@capacitor/android": "9.0.0",
     "@capacitor/core": "9.0.0",
     "@capacitor/ios": "9.0.0",
+    "fontkit": "3.0.0",
     "nodemailer": "^10.6.1",
+    "pdfkit": "0.21.0",
     "sharp": "^0.35.5"
   },
   "devDependencies": {

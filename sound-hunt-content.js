@@ -1,13 +1,12 @@
 (function (root, factory) {
   "use strict";
-  const manifest = factory();
-  if (typeof module === "object" && module.exports) module.exports = manifest;
-  else root.SoundHuntContent = manifest;
-})(globalThis, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./sound-hunt-approvals"));
+  else root.SoundHuntContent = factory(root.SoundHuntApprovals);
+})(globalThis, function (approvals) {
   "use strict";
 
-  // The spoken labels follow the approved roster. Illustrations and synthetic
-  // clips are pending educator review as paired assets.
+  // Spoken labels follow the pilot roster. The separate approvals table
+  // binds family-play eligibility to specific revisions of the bundled assets.
   const roster = {
     A: ["æ", "a", "ant|apple|ax|alligator|astronaut"],
     B: ["b", "b", "ball|bear|boat|banana|bed"],
@@ -46,9 +45,19 @@
       const id = name.replace(/[^a-z]+/g, "-");
       const initial = letter === "X" ? index === 0 ? "ɛ" : "z" : phoneme;
       words.push({ id, name, letter, phoneme: initial, art: `${assetRoot}/${id}.png`,
-        audio: `${assetRoot}/word-${id}.wav`, version: 2, review: "fixture" });
+        audio: `${assetRoot}/word-${id}.wav`, version: 2 });
     }
   }
 
-  return { words, letters, version: 2 };
+  function available(includeFixtures, reviews = approvals) {
+    if (includeFixtures) return { words, letters };
+    function approved(entry, review) {
+      return review?.version === entry.version && typeof review.record === "string" && review.record.trim() &&
+        /^[0-9a-f]{64}$/.test(review.audioSha256) && (!entry.art || /^[0-9a-f]{64}$/.test(review.artSha256));
+    }
+    return { words: words.filter(word => approved(word, reviews?.words?.[word.id])),
+      letters: letters.filter(letter => approved(letter, reviews?.letters?.[letter.id])) };
+  }
+
+  return { words, letters, available, version: 2 };
 });

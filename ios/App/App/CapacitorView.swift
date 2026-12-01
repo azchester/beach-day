@@ -31,7 +31,7 @@ final class SnapdlyDrawingExport: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerD
     private var pickerRequest: (call: CAPPluginCall, name: String, deadline: ContinuousClock.Instant)?
     private var selection: (token: String, folder: URL, name: String, deadline: ContinuousClock.Instant)?
 
-    override func load() {
+    static func clearAbandonedExport() {
         // Remove plaintext left by the file-based picker in earlier releases.
         let files = FileManager.default
         try? files.removeItem(at: files.temporaryDirectory.appendingPathComponent("DrawingExport", isDirectory: true))

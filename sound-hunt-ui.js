@@ -41,15 +41,32 @@
     game.drag = null;
   }
 
+  function cancelDrag(game) {
+    if (!game.drag) return;
+    const id = game.drag.word;
+    stopDrag(game);
+    record(game, SoundHunt.answer(game.board, id, -1));
+  }
+
+  function muted() {
+    return document.querySelector("[data-sound-toggle]")?.getAttribute("aria-pressed") === "false";
+  }
+
   function muteObserver(event) {
-    if (current && event.target.closest("[data-sound-toggle]")?.getAttribute("aria-pressed") === "false") stopSpeech(current);
+    if (!current || !event.target.closest("[data-sound-toggle]")) return;
+    if (muted()) stopSpeech(current);
+    current.screen.querySelectorAll(".hunt-speaker").forEach(control => {
+      control.dataset.soundState = muted() ? "muted" : current.failedClips?.has(control.dataset.clip) ? "retry" : "";
+    });
   }
 
   function visibilityObserver() {
-    if (document.hidden && current) {
+    if (!current) return;
+    if (document.hidden) {
       stopSpeech(current);
-      stopDrag(current);
-    }
+      cancelDrag(current);
+      current.pilot?.pause?.(current.attempt);
+    } else current.pilot?.resume?.(current.attempt);
   }
 
   function record(game, event) {
@@ -58,15 +75,15 @@
     game.pilot.event(game.attempt, event, game.board.complete);
   }
 
-  function end(game, outcome, completionKey) {
-    if (game.attempt) game.pilot.finish(game.attempt, outcome, SoundHunt.evidence(game.board), completionKey);
+  function end(game, outcome, completionKey, transition) {
+    if (game.attempt) game.pilot.finish(game.attempt, outcome, { ...SoundHunt.evidence(game.board), ...transition }, completionKey);
     game.attempt = null;
   }
 
   function close() {
     if (!current) return;
     stopSpeech(current);
-    stopDrag(current);
+    cancelDrag(current);
     end(current, "left");
     current.screen.replaceChildren();
     document.removeEventListener("click", muteObserver);
@@ -80,28 +97,34 @@
     exit();
   }
 
-  function activityCard(activity, action) {
+  function activityCard(activity, bank, action) {
     const card = button("", action, "hunt-card");
-    const entries = activity === PICTURE ?
-      SoundHuntContent.words.filter(entry => ["sun", "sock"].includes(entry.id)) :
-      [SoundHuntContent.letters.find(entry => entry.id === "S"), SoundHuntContent.words.find(entry => entry.id === "sun")];
+    const example = SoundHunt.createBoard(activity, 1, { ...bank, requested: [activity === PICTURE ? "s" : "S"], random: () => 0 })
+      || SoundHunt.createBoard(activity, 1, { ...bank, random: () => 0 });
+    const entries = example ? [example.targets[0], example.choices.find(choice => choice.target === 0).word] : [];
     const icon = make("div", "", "hunt-card-art");
     icon.setAttribute("aria-hidden", "true");
-    icon.append(...entries.map(picture));
+    if (example) icon.append(...entries.map(picture));
+    else {
+      const symbol = make("img");
+      symbol.src = "assets/sound-hunt/menu-headphones.png";
+      symbol.alt = "";
+      icon.append(symbol);
+    }
     card.append(icon, make("span", titles[activity]));
     return card;
   }
 
   function picker(game) {
+    cancelDrag(game);
     end(game, "left");
     stopSpeech(game);
-    stopDrag(game);
     game.board = null;
     game.activity = null;
     game.visit = null;
     const pickerView = make("div", "", "hunt-picker");
     const choices = make("div", "", "hunt-choices");
-    choices.append(activityCard(PICTURE, () => openActivity(game, PICTURE)), activityCard(LETTER, () => openActivity(game, LETTER)));
+    choices.append(activityCard(PICTURE, game.bank, () => openActivity(game, PICTURE)), activityCard(LETTER, game.bank, () => openActivity(game, LETTER)));
     pickerView.append(make("h2", "Beach Sound Hunt"), choices, button("‹ Games", () => goGames(game), "hunt-button games-home"));
     game.screen.replaceChildren(pickerView);
   }
@@ -159,7 +182,7 @@
 
   function selectLevel(game, level) {
     stopSpeech(game);
-    stopDrag(game);
+    cancelDrag(game);
     end(game, "left");
     game.run.selected = level;
     game.pilot?.preference?.(game.activity, "round", level);
@@ -172,10 +195,12 @@
     stopDrag(game);
     const mode = offer?.kind || "ordinary";
     const previous = game.board?.signature;
-    const board = SoundHunt.createBoard(game.activity, level, { previous, requested: offer?.requested, contrast: offer?.contrast })
-      || SoundHunt.createBoard(game.activity, level, { previous });
+    const board = SoundHunt.createBoard(game.activity, level, { ...game.bank, previous, requested: offer?.requested, contrast: offer?.contrast, avoid: offer?.avoid })
+      || SoundHunt.createBoard(game.activity, level, { ...game.bank, previous });
     game.board = board;
+    game.failedClips = new Set();
     game.offer = offer || null;
+    game.offered = false;
     game.hint = null;
     if (!board) {
       render(game);
@@ -184,13 +209,14 @@
       return;
     }
     game.attempt = game.pilot?.begin(game.activity, {
-      runId: game.run.id, contentId: `level-${level}`, contentVersion: 1,
+      runId: game.run.id, contentId: `level-${level}`, contentVersion: SoundHuntContent.version,
       evidence: {
         runNumber: game.run.number, predecessorRunId: game.run.predecessor, visitId: game.visit.id,
         boardInVisit: ++game.visit.number, boardType: mode, round: level, adaptiveFrom: offer?.from, adaptiveTo: offer?.to,
         ...SoundHunt.evidence(board)
       }
     });
+    game.pilot?.checkpointRun?.(game.attempt, game.run);
     render(game);
     if (offer?.kind === "readiness") {
       game.actions.append(button(`‹ Back to Level ${offer.from}`, () => {
@@ -200,12 +226,12 @@
     }
   }
 
-  async function hear(game, entry, control) {
+  async function hear(game, entry, control, role) {
     const board = game.board;
-    stopDrag(game);
+    cancelDrag(game);
     stopSpeech(game);
-    const info = { action: "listen", soundId: entry.rule ? `letter-${entry.id}` : `word-${entry.id}` };
-    if (document.querySelector("[data-sound-toggle]")?.getAttribute("aria-pressed") === "false") {
+    const info = { action: "listen", [role === "target" ? "targetId" : "itemId"]: entry.id, soundId: entry.rule ? `letter-${entry.id}` : `word-${entry.id}` };
+    if (muted()) {
       game.status.textContent = "Sound is off. Turn on Sound to listen.";
       control.dataset.soundState = "muted";
       record(game, { ...info, outcome: "muted" });
@@ -220,6 +246,7 @@
     try {
       await audio.play();
       if (current !== game || game.board !== board || game.audio !== audio) return;
+      game.failedClips.delete(entry.audio);
       delete control.dataset.soundState;
       control.setAttribute("data-playing", "true");
       if (game.status.dataset.audio === "failed") {
@@ -230,6 +257,7 @@
       record(game, { ...info, outcome: "played" });
     } catch {
       if (current !== game || game.board !== board || game.audio !== audio) return;
+      game.failedClips.add(entry.audio);
       control.dataset.soundState = "retry";
       game.status.textContent = "Could not play the clip. Try the speaker again.";
       game.status.dataset.audio = "failed";
@@ -245,8 +273,10 @@
     }
   }
 
-  function speaker(game, entry) {
-    const node = button("", () => hear(game, entry, node), "hunt-speaker");
+  function speaker(game, entry, role = "choice") {
+    const node = button("", () => hear(game, entry, node, role), "hunt-speaker");
+    node.dataset.clip = entry.audio;
+    node.dataset.soundState = muted() ? "muted" : game.failedClips.has(entry.audio) ? "retry" : "";
     node.setAttribute("aria-label", `Listen to ${entry.name || entry.id}`);
     const icon = make("span", "", "sound-mark");
     icon.setAttribute("aria-hidden", "true");
@@ -269,7 +299,7 @@
         card.append(picture(choice.word), speaker(game, choice.word));
         placed.append(card);
       }
-      target.append(picture(entry), speaker(game, entry), placed);
+      target.append(picture(entry), speaker(game, entry, "target"), placed);
       game.targets.append(target);
     }
     for (const card of board.choices) {
@@ -390,10 +420,13 @@
     const { level, recent } = game.visit;
     const [first, second] = recent.slice(-2);
     if (!first || !second) return null;
-    if (level >= 2 && level <= 4 && first.clean && second.clean && !first.hints && !second.hints &&
+    if (level >= 2 && level <= 4 && !game.run.cleared.has(level + 1) && first.clean && second.clean && !first.hints && !second.hints &&
       new Set([...first.targets, ...second.targets]).size >= 2) return { kind: "readiness", from: level, to: level + 2 };
     const sharedError = second.errors.find(error => first.errors.some(prior => prior.target === error.target));
-    if (sharedError) return { kind: "practice", from: level, to: 1, requested: [sharedError.target], contrast: sharedError.item };
+    if (sharedError) {
+      const avoid = new Set([...first.words, ...second.words]);
+      return { kind: "practice", from: level, to: 1, requested: [sharedError.target], contrast: sharedError.item, avoid };
+    }
     return null;
   }
 
@@ -404,6 +437,9 @@
     let next = visit.level;
     let complete = false;
     let resetVisit = false;
+    const cleanBefore = visit.clean;
+    const checkPassed = offer?.kind === "readiness" && evidence.clean && !evidence.hints &&
+      evidence.independent === evidence.opportunities;
     if (!offer) {
       if (evidence.clean) visit.clean++;
       if (visit.clean === 3) {
@@ -422,18 +458,25 @@
       const errors = board.events.filter(event => event.outcome.startsWith("wrong")).map(event => ({
         target: matchingKey(board.targets.find(target => target.id === event.targetId)), item: event.itemId
       }));
-      visit.recent.push({ ...evidence, targets: board.targets.map(matchingKey), errors });
-    } else if (offer.kind === "readiness" && evidence.clean && !evidence.hints && evidence.independent === evidence.opportunities) {
+      visit.recent.push({ ...evidence, targets: board.targets.map(matchingKey), errors,
+        words: [...board.targets.filter(target => !target.rule).map(word => word.id), ...board.choices.map(choice => choice.word.id)] });
+      if (visit.recent.length > 2) visit.recent.shift();
+    } else if (checkPassed) {
       for (let level = offer.from; level <= offer.to; level++) run.unlocked.add(level);
       for (let level = offer.from; level < offer.to; level++) run.cleared.add(level);
       next = offer.to;
       resetVisit = true;
     }
-    end(game, "completed", complete ? run.id : undefined);
+    game.pilot?.checkpointRun?.(game.attempt, run);
+    end(game, "completed", complete ? run.id : undefined, {
+      cleanBefore, cleanAfter: visit.clean, roundCleared: !offer && resetVisit,
+      ...(offer?.kind === "readiness" ? { adaptivePassed: checkPassed } : {})
+    });
     render(game);
     game.status.textContent = complete ? "Sound Hunt complete!" : "You found the matches!";
     if (run.done) game.actions.append(button("↻ Play activity again", () => newRun(game)));
     if (!complete) game.actions.append(button(next !== visit.level ? `→ Level ${next}` : "↻ Another board", () => {
+      if (game.offered) visit.recent = [];
       if (resetVisit) selectLevel(game, next);
       else nextBoard(game, next);
     }));
@@ -441,6 +484,7 @@
     if (candidate && game.recommend) {
       Promise.resolve(game.recommend(game.activity, candidate, visit.recent.slice(-2))).then(result => {
         if (result !== candidate.kind || current !== game || game.board !== board) return;
+        game.offered = true;
         game.actions.append(button(candidate.kind === "practice" ? "Try a smaller board" : `Try Level ${candidate.to}`, () => {
           visit.recent = [];
           nextBoard(game, candidate.to, candidate);
@@ -451,7 +495,8 @@
 
   function open(screen, { onExit, avatar, pilot, childId, recommend } = {}) {
     close();
-    current = { screen, onExit, avatar, pilot, childId: childId || "guest", recommend };
+    const bank = SoundHuntContent.available(!pilot || pilot.allowSoundFixtures === true);
+    current = { screen, onExit, avatar, pilot, childId: childId || "guest", recommend, bank };
     document.addEventListener("click", muteObserver);
     document.addEventListener("visibilitychange", visibilityObserver);
     picker(current);
