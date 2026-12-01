@@ -2,6 +2,8 @@
 
 A preschool tablet game collection with a caregiver portal. The [project checklist](docs/open-items.md) tracks the product backlog and pilot release dependencies.
 
+For the family pilot on Render, use the [pilot hosting guide](infra/render/README.md) and its Blueprint at `infra/render/render.yaml`. The root `render.yaml` describes the earlier household beta.
+
 Start with the [pilot build and verification guide](docs/pilot-build.md) to run the installed-app projects or review the synthetic household demo. The [implementation plan](docs/implementation-plan.md) and [approved handoff](docs/pilot-handoff.md) link the requirements. The setup below remains available for the original browser prototype.
 
 ## Household playtest
