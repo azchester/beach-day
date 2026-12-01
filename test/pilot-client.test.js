@@ -182,3 +182,28 @@ test("Crab Path keeps queued check evidence and adopts only newer synced readine
   api.applyServerProgress(oldProgress);
   assert.equal(api.progress("path").readiness, newer);
 });
+
+test("A reconnect checks older pending receipts in pages without double counting offline Puzzle credit", async () => {
+  const api = client({ document: { dispatchEvent() {} }, CustomEvent: class {} });
+  api.key = {};
+  api.loadDevice = async () => {};
+  const childId = api.profile.childId;
+  const records = Array.from({ length: 124 }, (_, index) => ({
+    id: "puzzle-" + index, childId, activity: "puzzle", outcome: "completed",
+    startedAt: Date.now() - index, evidence: { pieces: 9, hints: 0, activeMs: 40 }
+  }));
+  for (const record of records) api.pending.set(record.id, record);
+  const accepted = new Set(records.filter((_, index) => index % 2 === 0).map(row => row.id));
+  const requests = [];
+  api.requestState = async (ids = []) => {
+    requests.push(ids.length);
+    return { ok: true, json: async () => ({
+      deviceId: api.device, childId, children: [{ id: childId, eligible: true }],
+      progress: { puzzle: { counts: { 9: accepted.size, 16: 0 }, pieces: 16, evidenceRevision: 124,
+        acceptedAttemptIds: ids.filter(id => accepted.has(id)) } }
+    }) };
+  };
+  assert.equal(await api.probe(), true);
+  assert.deepEqual(requests, [0, 100, 24]);
+  assert.equal(api.progress("puzzle").counts[9], 124);
+});

@@ -1,5 +1,6 @@
 "use strict";
 
+const { setTimeout: delay } = require("node:timers/promises");
 const { isUuid } = require("./pilot-evidence");
 const { validDate, validZone } = require("./pilot-store");
 
@@ -12,8 +13,9 @@ function deviceMetadata(req, body) {
 }
 
 function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
-  passwordHash, credentialPassword, emailAddress, reconcileRemovals, interpretBrief, recommendGame }) {
+  passwordHash, credentialPassword, emailAddress, throttleClient, allowRecovery, reconcileRemovals, interpretBrief, recommendGame }) {
   const pilot = store.pilot;
+  const uploadingHouseholds = new Set();
   function reply(res, status, data) {
     json(res, status, data);
     return true;
@@ -24,6 +26,31 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
   function scopedChild(session, childId) {
     if (!isUuid(childId) || !store.child(session.household_id, childId)) throw new HttpError(404, "Child profile not found.");
     return childId;
+  }
+
+  async function uploadConsent(req, res, token) {
+    const { household_id: household } = verifiedParent(store.sessionFor(token));
+    if (uploadingHouseholds.has(household) || uploadingHouseholds.size >= 4) {
+      throw new HttpError(429, "A consent upload is in progress. Try again shortly.");
+    }
+    uploadingHouseholds.add(household);
+    try {
+      const body = await jsonBody(req, 8 * 1024 * 1024);
+      await reconcileRemovals?.();
+      const session = verifiedParent(store.sessionFor(token));
+      const childId = scopedChild(session, body.childId);
+      if (body.attested !== true || !["core", "photo"].includes(body.scope) || typeof body.form !== "string") {
+        throw new HttpError(400, "Confirm you are the caregiver, choose a permission, and attach a signed PDF.");
+      }
+      const form = Buffer.from(body.form, "base64");
+      if (form.length > 5 * 1024 * 1024 || !form.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new HttpError(400, "Attach a PDF smaller than 5 MB.");
+      const result = pilot.submitConsent(childId, body.scope, form);
+      if (result === "quota") throw new HttpError(409, "Finish an existing consent review before uploading more forms.");
+      if (!result) throw new HttpError(409, "This permission is already confirmed.");
+      return reply(res, 201, { ok: true, state: "pending" });
+    } finally {
+      uploadingHouseholds.delete(household);
+    }
   }
 
   return async function pilotApi(req, res, path, token) {
@@ -37,17 +64,19 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       const query = new URL(req.url, origin).searchParams;
       const childId = query.get("childId");
       if (path === "/api/player/state") {
+        const receipts = query.getAll("receipt");
+        if (receipts.length > 100 || receipts.some(id => !isUuid(id))) throw new HttpError(400, "Invalid receipt list.");
         const activeChild = playable(session.child_id) ? session.child_id : null;
         const version = activeChild && pilot.consent(activeChild, "photo") === "confirmed" && store.avatarVersion(activeChild);
         return reply(res, 200, {
           deviceId: session.device_id, childId: activeChild, pilot: true,
-          children: store.children(session.household_id).map(pilot.describeChild).map(({ id, nickname, icon, eligible }) => (
-            { id, nickname: eligible ? nickname : "", icon, eligible }
-          )),
+          children: pilot.pickerChildren(session.household_id).map(child => ({
+            ...child, drawingPublicKey: pilot.drawings.publicKey(session.device_id, child.id)
+          })),
           avatar: version ? `/api/player/avatar/${version}` : null,
           difficulty: activeChild ? store.preferences(activeChild) : {},
           timeZone: pilot.account(session.household_id).timeZone,
-          progress: pilot.progress(activeChild, session.device_id)
+          progress: pilot.progress(activeChild, session.device_id, receipts)
         });
       }
       if (path === "/api/parent/devices") return reply(res, 200, { devices: pilot.devices(session) });
@@ -78,11 +107,19 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
 
     if (req.method !== "POST") throw new HttpError(404, "Page not found.");
     if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
-    const maxBytes = path === "/api/parent/consent" ? 8 * 1024 * 1024 : path === "/api/player/sync" ? 512 * 1024 : 4096;
-    const body = await jsonBody(req, maxBytes);
+    if (path === "/api/parent/consent") return uploadConsent(req, res, token);
+    let body;
+    if (path === "/api/player/sync") {
+      const player = sessionRequired(store.sessionFor(token));
+      throttle(`sync-device:${player.device_id}`, 300);
+      throttle(`sync-household:${player.household_id}`, 1200);
+      body = await jsonBody(req, 512 * 1024);
+    } else {
+      if (isParent) verifiedParent(store.sessionFor(token));
+      body = await jsonBody(req);
+    }
     await reconcileRemovals?.();
     const session = store.sessionFor(token);
-    const ip = req.socket.remoteAddress;
 
     if (path === "/api/player/sync") {
       sessionRequired(session);
@@ -110,19 +147,26 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       return reply(res, 200, { ok: true });
     }
     if (path === "/api/account/verify") {
-      throttle(`verify-claim:${ip}`, 20);
+      throttleClient(req, "verify", 20);
       if (!pilot.consumeAccountLink(body.token, "verify")) throw new HttpError(400, "This verification link has expired or already been used.");
       return reply(res, 200, { ok: true });
     }
     if (path === "/api/account/recovery") {
-      throttle(`recovery:${ip}`, 10);
+      throttleClient(req, "recovery", 10);
       const address = emailAddress(body.email);
+      const started = performance.now();
       const household = store.householdByEmail(address);
-      if (household && pilot.account(household.id).emailVerified) pilot.issueAccountLink(household.id, address, "reset", origin);
+      if (household && allowRecovery(household.id) && pilot.account(household.id).emailVerified) {
+        pilot.issueAccountLink(household.id, address, "reset", origin);
+      }
+      // Give a mailbox lookup and a durable reset-mail enqueue the same minimum response time.
+      const remaining = 100 - (performance.now() - started);
+      if (remaining > 0) await delay(remaining);
       return reply(res, 200, { ok: true });
     }
     if (path === "/api/account/reset") {
-      throttle(`reset:${ip}`, 10);
+      throttleClient(req, "reset", 10);
+      if (!pilot.accountLink(body.token, "reset")) throw new HttpError(400, "This reset link has expired or already been used.");
       const hash = await passwordHash(credentialPassword(body.password, true));
       await reconcileRemovals?.();
       if (!pilot.consumeAccountLink(body.token, "reset", hash)) throw new HttpError(400, "This reset link has expired or already been used.");
@@ -130,6 +174,13 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     }
 
     verifiedParent(session);
+    if (path === "/api/parent/drawing-key") {
+      const child = scopedChild(session, body.childId);
+      if (session.device_id !== body.deviceId || !playable(child)) throw new HttpError(403, "Drawing access has ended.");
+      const key = pilot.drawings.release(session.device_id, body);
+      if (!key) throw new HttpError(400, "Invalid drawing record.");
+      return reply(res, 200, { key });
+    }
     if (path === "/api/parent/devices/revoke") {
       if (body.all !== true && !isUuid(body.deviceId)) throw new HttpError(400, "Choose a valid device.");
       pilot.revokeDevice(session.household_id, body.deviceId, body.all === true);
@@ -143,18 +194,10 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     if (path === "/api/parent/child") {
       const childId = scopedChild(session, body.childId);
       if (typeof body.nickname !== "string" || [...body.nickname.trim()].length > 32) throw new HttpError(400, "Enter up to 32 characters.");
-      store.renameChild(session.household_id, childId, body.nickname.trim());
-      return reply(res, 200, { ok: true });
-    }
-    if (path === "/api/parent/consent") {
-      const childId = scopedChild(session, body.childId);
-      if (body.attested !== true || !["core", "photo"].includes(body.scope) || typeof body.form !== "string") {
-        throw new HttpError(400, "Confirm you are the caregiver, choose a permission, and attach a signed PDF.");
+      if (!store.renameChild(session.household_id, childId, body.nickname.trim())) {
+        throw new HttpError(403, "Confirm core consent before naming this child.");
       }
-      const form = Buffer.from(body.form, "base64");
-      if (form.length > 5 * 1024 * 1024 || !form.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new HttpError(400, "Attach a PDF smaller than 5 MB.");
-      if (!pilot.submitConsent(childId, body.scope, form)) throw new HttpError(409, "This permission is already confirmed.");
-      return reply(res, 201, { ok: true, state: "pending" });
+      return reply(res, 200, { ok: true });
     }
     if (path === "/api/parent/privacy") {
       if (!["household", "child"].includes(body.scope) || !["remove", "review", "withdraw-core", "withdraw-photo"].includes(body.action)) {

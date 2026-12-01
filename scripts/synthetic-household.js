@@ -53,10 +53,15 @@ async function main() {
     await post("/api/account/verify", { token: verify });
     const children = [];
     for (const [nickname, icon] of [["Sunny", "sun"], ["Shelly", "shell"]]) {
-      const { id } = await post("/api/children", { nickname, icon, ageConfirmed: true });
+      const { id } = await post("/api/children", { nickname: "", icon, ageConfirmed: true });
       const form = Buffer.from("%PDF-1.4\n% Synthetic integration fixture. No child data.\n%%EOF").toString("base64");
       await post("/api/parent/consent", { childId: id, scope: "core", attested: true, form });
-      await operator.run("approve", [id, "core", randomUUID()]);
+      const review = [id, "core", randomUUID()];
+      const revision = await operator.run("export-form", review, { write(bytes, done) {
+        done(bytes.toString("base64") === form ? null : new Error("Synthetic review copy differs from the fixture."));
+      } });
+      await operator.run("approve", [...review, revision]);
+      await post("/api/parent/child", { childId: id, nickname });
       children.push({ id, nickname, icon });
     }
     await writeFile(output, JSON.stringify({ origin: config.origin, email, password, children }, null, 2) + "\n", {

@@ -135,15 +135,19 @@ The authority retains a request UUID, household UUID, optional child UUID, actio
 
 ### Migrate and roll back
 
-1. Pause public traffic, workers and staff changes. Record the installed revision and take an encrypted, consistent pre-migration SQLite backup. Preserve the independent mail receipts and legacy removal state. Set the account-mail key and connect the initialized authority.
+1. Pause public traffic, workers and staff changes. Record the installed revision and preserve a consistent encrypted snapshot. For a database that already has a verified ledger checkpoint, use the hardened backup command. For a pre-checkpoint database, use private application-volume snapshot encryption and retain the snapshot for offline assessment. Preserve the independent mail receipts and legacy removal state. Set the account-mail key and connect the initialized authority.
 2. Run `npm run pilot:migrate` on the candidate database. SQLite validates existing session and device household associations and rolls back the migration on a mismatch. Keep traffic paused and review mismatching rows under restricted access. For a confirmed invalid session or association, revoke it and re-run validation. Keep immutable household ownership and the four-column saved-report uniqueness rule. Child deletion clears the session selection and device mappings. Routine inactivity expiry preserves archived reports.
-3. The migration keeps a single delivery per report. An already-sent row wins. Otherwise, the kept row carries the other UUIDs for lookup before its original message can be sent. Account and privacy notices continue to use null report IDs. Legacy verification and reset jobs lose their plaintext bodies and become lookup-only for up to 24 hours. A positive receipt marks them accepted. An unaccepted job is retired and the caregiver can request a fresh link under a new ID. Existing accepted tokens continue to expire normally. Checkpoint the WAL during the migration and let encrypted pre-migration backups age out under restricted access.
+3. The migration keeps a single delivery per report. An already-sent row wins. Otherwise, the kept row carries the other UUIDs for lookup before its original message can be sent. Account and privacy notices continue to use null report IDs. Legacy verification and reset jobs lose their plaintext bodies and become lookup-only for up to 24 hours. A positive receipt marks them accepted. An unaccepted job is retired. The upgrade expires outstanding reset and verification tokens, including those already delivered. Caregivers can request a fresh link. Checkpoint the WAL during the migration and let encrypted pre-migration backups age out under restricted access.
 4. Verify on synthetic data with the authority, relay and app using separate service credentials. Exercise both consent scopes, report links, receipt reconciliation, tablet revocation, and recovery. Reopen TLS ingress only after the release owner signs off on the gates below.
-5. For rollback, stop ingress and senders again. Keep the authority, witness, provider receipts and audit trail current. The predecessor binary expects the earlier outbox shape. Prefer a forward fix on the hardened database. If recovery needs the pre-migration backup, run the hardened restore workflow against it before exposing any service. Select the binary with the release and privacy owners after verifying the resulting deployment still enforces removal and outbox guarantees.
+5. For rollback, stop ingress and senders again. Keep the authority, witness, provider receipts and audit trail current. The predecessor binary expects the earlier outbox shape. Prefer a forward fix on the hardened database. Use the hardened restore workflow with a ledger-bound backup before reopening service. An unbound pre-migration snapshot requires offline assessment. Select the binary with the release and privacy owners after verifying the resulting deployment still enforces removal and outbox guarantees.
 
 ### Schedule backups and restore
 
 Set `SNAPDLY_BACKUP_DIR` to restricted off-host storage that supports atomic hard links and the approved 30-day lifecycle. Supply the distinct `SNAPDLY_BACKUP_KEY` through the backup service and recovery role. A configurable timer should run the following commands with the pilot environment. Start the rehearsal at a proposed **one-hour snapshot interval**. Apply the same 30-day limit to replicas and staged copies and monitor snapshot age, off-host readability, independent credentials and expiration. Only sealed data is copied off the app volume. Use a separate maintenance schedule to verify the off-host lifecycle.
+
+Keep the live and restored SQLite files in a private application directory outside the backup destination. The backup process stages a temporary SQLite copy beside the live database. After stopping backup jobs for an upgrade, inspect private `.snapdly-*` staging directories for interrupted jobs, including copies left at older backup destinations. Remove abandoned plaintext snapshots and account for their storage replicas under the retention policy.
+
+After upgrading a pilot that predates ledger checkpoints, reconcile the original live database with its verified removal authority using `npm run pilot:migrate`, then create a fresh encrypted backup. Automated restore requires a checkpoint inside the snapshot and an independently current checkpoint at recovery time. Preserve older unbound backups under restricted access for offline investigation until their scheduled expiry. Application startup requires pilot mode when opening an existing pilot database.
 
 ```sh
 node --env-file-if-exists=.env server/pilot-backup.js create
@@ -181,12 +185,19 @@ The following examples assume the wrapper is installed as `/usr/local/sbin/snapd
 ```sh
 umask 077
 sudo -u snapdly /usr/local/sbin/snapdly-operator invite CASE_UUID < private-address.txt
-sudo -u snapdly /usr/local/sbin/snapdly-operator approve CHILD_UUID core CASE_UUID
-sudo -u snapdly /usr/local/sbin/snapdly-operator approve CHILD_UUID photo CASE_UUID
 sudo -u snapdly /usr/local/sbin/snapdly-operator export-form CHILD_UUID core CASE_UUID > private-form.pdf
+sudo -u snapdly /usr/local/sbin/snapdly-operator approve CHILD_UUID core CASE_UUID REVIEWED_SUBMISSION_UUID
 sudo -u snapdly /usr/local/sbin/snapdly-operator export-data REQUEST_UUID > private-export.json
 sudo -u snapdly /usr/local/sbin/snapdly-operator fulfill REQUEST_UUID
 ```
+
+Form export writes the PDF to standard output and its submission UUID to standard error. Review that copy and use its UUID for approval or correction. If the caregiver replaces the form, export and review the replacement. Apply the same process separately for photo consent.
+
+New verification and password reset emails carry the secret in the URL fragment.
+
+Each household can have eight unfinished child setups and 20 MiB of pending forms. Each PDF can be up to 5 MiB. Enrollment stores a neutral profile label until core consent is confirmed. An upgrade clears nicknames from unconfirmed profiles and gives those setups a fresh 30-day window. An open privacy request preserves the affected profile for review.
+
+At a reverse proxy, configure `SNAPDLY_TRUSTED_PROXY_IPS` with the literal IP addresses of the ingress hops you control. Each trusted hop must append the actual peer to `X-Forwarded-For` or replace incoming untrusted values. Snapdly walks the chain from the trusted socket inward. Without a trusted client address it uses independent account limits and bounded password work, so a shared proxy connection cannot lock out unrelated households. Configure network-wide abuse controls at the ingress.
 
 Keep `SNAPDLY_OPERATOR_AUDIT` in a separate restricted SQLite database outside app snapshots. Ship or replicate it to approved restricted storage according to the release owner's audit durability plan. The audit records actor, timestamp, action, scope, opaque case or request reference and outcome. For a signed-form decision it also stores the notice revision. An interrupted operation can leave a started row. Review those rows against the live authority and app state before reporting the result to a caregiver.
 

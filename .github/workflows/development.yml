@@ -43,6 +43,8 @@ jobs:
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$SNAPDLY_ORIGIN/api/session" >/dev/null
           npm run pilot:synthetic -- "$fixture_dir/household.json"
           npm run test:browser -- "$fixture_dir/household.json" "$fixture_dir/evidence"
+          npm run pilot:synthetic -- "$fixture_dir/drawings.json"
+          npm run test:browser:crayon -- "$fixture_dir/drawings.json" "$fixture_dir/drawing-evidence"
 
   android:
     name: Android debug build

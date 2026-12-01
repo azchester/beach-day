@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
-const { chromium } = require("playwright");
+const { chromium, webkit } = require("playwright");
 
 async function main() {
   const [fixturePath, evidenceDir] = process.argv.slice(2);
@@ -14,7 +14,7 @@ async function main() {
   }
   await mkdir(evidenceDir, { recursive: true });
 
-  const browser = await chromium.launch();
+  const browser = await (process.env.SNAPDLY_TEST_BROWSER === "webkit" ? webkit : chromium).launch();
   const tablet = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
   const page = await tablet.newPage();
   const parent = await browser.newPage();
@@ -42,8 +42,8 @@ async function main() {
     }
     throw new Error("Timed out waiting for the Crayon result");
   }
-  const drawings = () => page.evaluate(async () => (await BeachPilot.drawings()).map(({ id, png }) => ({
-    id, format: png.slice(0, 34)
+  const drawings = () => page.evaluate(async () => (await BeachPilot.drawingEnvelopes()).map(record => ({
+    id: record.id, sealed: record.ciphertext.byteLength > 0 && !Object.hasOwn(record, "png")
   })));
 
   try {
@@ -118,7 +118,7 @@ async function main() {
     await page.screenshot({ path: join(evidenceDir, "crayon-retry-save.png") });
     await page.getByRole("button", { name: "Retry save", exact: true }).tap();
     const [first] = await eventually(async () => (await drawings()).length === 1 && drawings());
-    assert.ok(first.format.startsWith("data:image/png;base64,iVBORw0KGgo"));
+    assert.ok(first.sealed, "completed drawing is sealed for caregiver access");
     await tablet.setOffline(false);
     await eventually(async () => (await reports()).length === 1);
     await eventually(() => retryAccepted);
@@ -144,8 +144,115 @@ async function main() {
       assert.deepEqual(receipt.events, []);
       assert.deepEqual(Object.keys(receipt.evidence).sort(), ["activeMs", "receipt", "visitId"]);
     }
+    // The same tablet can export its original local PNG only after caregiver unlock.
+    await page.evaluate(async () => {
+      const id = "drawing:" + crypto.randomUUID();
+      const record = { id, deviceId: BeachPilot.device, childId: BeachPilot.profile.childId, outcome: "drawing",
+        createdAt: Date.now(), png: document.createElement("canvas").toDataURL("image/png") };
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, BeachPilot.key,
+        new TextEncoder().encode(JSON.stringify(record)));
+      const tx = BeachPilot.db.transaction("records", "readwrite");
+      tx.objectStore("records").add({ id, nonce, sealed });
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = tx.onerror = () => reject(tx.error);
+      });
+    });
+    await page.goto(origin + "/?tablet=1");
+    await page.locator("#open-caregiver").click();
+    await page.locator("#unlock-password").fill(password);
+    await page.locator("#unlock-form button[type=submit]").click();
+    const gallery = page.locator("#tablet-downloads");
+    await gallery.locator("summary").click();
+    const save = page.getByRole("button", { name: "Save PNG" });
+    await save.first().waitFor();
+    assert.equal(await save.count(), 3, "the two new drawings and the migrated legacy drawing are available");
+    const downloaded = page.waitForEvent("download");
+    await save.first().click();
+    const downloadPath = await (await downloaded).path();
+    assert.equal((await readFile(downloadPath)).subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    // Native pickers can remain open across a lock or network loss. No key is requested until selection.
+    await page.evaluate(() => {
+      window.SnapdlyNative = true;
+      window.nativeExportFixture = { picks: 0, saves: [] };
+      window.Capacitor = { Plugins: { SnapdlyDrawingExport: {
+        pick: () => new Promise(resolve => {
+          window.nativeExportFixture.picks++;
+          window.nativeExportFixture.choose = () => resolve({ token: "synthetic-destination" });
+        }),
+        save: async ({ token, png }) => {
+          window.nativeExportFixture.saves.push([token, png.slice(0, 11)]);
+          return { saved: true };
+        }
+      } } };
+    });
+    let grants = 0;
+    await page.route("**/api/parent/drawing-key", route => {
+      grants++;
+      return grants === 1 ? route.fulfill({ status: 403, json: {} }) : route.continue();
+    });
+    const chooseAfter = async picks => {
+      await save.first().click();
+      await page.waitForFunction(count => window.nativeExportFixture.picks === count, picks);
+    };
+    await chooseAfter(1);
+    assert.equal(grants, 0);
+    await page.evaluate(() => window.nativeExportFixture.choose());
+    await eventually(async () => grants === 1 && await save.first().isEnabled());
+    assert.deepEqual(await page.evaluate(() => window.nativeExportFixture.saves), []);
+    await chooseAfter(2);
+    await page.evaluate(() => window.nativeExportFixture.choose());
+    await eventually(() => page.evaluate(() => window.nativeExportFixture.saves.length === 1));
+    assert.deepEqual(await page.evaluate(() => window.nativeExportFixture.saves[0]), ["synthetic-destination", "iVBORw0KGgo"]);
+    await chooseAfter(3);
+    await tablet.setOffline(true);
+    await page.waitForFunction(() => document.getElementById("tablet-download-list").childElementCount === 0);
+    await page.evaluate(() => {
+      window.nativeExportFixture.choose();
+      window.SnapdlyNative = false;
+    });
+    assert.equal(grants, 2);
+    assert.equal(await page.evaluate(() => window.nativeExportFixture.saves.length), 1);
+    await page.unroute("**/api/parent/drawing-key");
+    assert.equal(await gallery.isVisible(), false);
+    await tablet.setOffline(false);
+    await page.waitForFunction(() => !document.getElementById("tablet-downloads").hidden);
+    await gallery.locator("summary").click();
+    await page.getByRole("button", { name: "Delete from tablet" }).first().click();
+    await eventually(async () => (await save.count()) === 2);
+    await page.route("**/api/session", async route => {
+      const response = await route.fetch();
+      const session = await response.json();
+      if (session.parent) session.parentUntil = session.serverTime + 2000;
+      await route.fulfill({ response, json: session });
+    });
+    await page.reload();
+    await gallery.locator("summary").click();
+    await save.first().waitFor();
+    await page.waitForFunction(() => document.getElementById("tablet-downloads").hidden);
+    assert.equal(await save.count(), 0, "local expiry clears authorized drawing actions between session polls");
+    await page.unroute("**/api/session");
+    await page.reload();
+    await page.getByRole("button", { name: "Edit nickname for " + child.nickname, exact: true }).click();
+    await page.locator("#nickname-entry").fill("Unsubmitted draft");
+    await page.locator("#nickname-cancel").click();
+    await page.getByRole("button", { name: "Optional photo consent for " + child.nickname, exact: true }).click();
+    await page.locator("#consent-form input[type=checkbox]").check();
+    await page.locator("#consent-file").setInputFiles({ name: "synthetic.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-") });
+    await page.locator("#consent-cancel").click();
+    await page.getByRole("button", { name: "Request profile deletion for " + child.nickname, exact: true }).click();
+    assert.match(await page.locator("#portal-confirm-detail").innerText(), new RegExp(child.nickname));
+    await tablet.setOffline(true);
+    await page.waitForFunction(() => !document.getElementById("portal-confirm").open);
+    assert.equal(await page.locator("#nickname-entry").inputValue(), "");
+    assert.equal(await page.locator("#nickname-title").textContent(), "Edit nickname");
+    assert.equal(await page.locator("#consent-title").textContent(), "Submit consent");
+    assert.equal(await page.locator("#consent-file").inputValue(), "");
+    assert.equal(await page.locator("#consent-form input[type=checkbox]").isChecked(), false);
+    assert.equal(await page.locator("#portal-confirm-detail").textContent(), "");
     assert.deepEqual(errors, []);
-    const output = "PASS Crayon receipt failure, PNG-only retry, offline completion with lost sync acknowledgement, distinct blank page, and no drawing content in uploaded receipts.";
+    const output = "PASS Crayon receipt failure, PNG-only retry, offline completion with lost sync acknowledgement, distinct blank page, sealed offline media, caregiver-authorized PNG export and deletion, offline caregiver locking, and no PNG content in uploads.";
     await writeFile(join(evidenceDir, "crayon-result.txt"), output + "\n");
     console.log(output);
   } finally { await browser.close(); }

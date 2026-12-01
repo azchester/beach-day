@@ -328,6 +328,7 @@
         byId(id).replaceChildren();
       }
       byId("archive-privacy").hidden = true;
+      delete byId("archive-privacy").dataset.childId;
       byId("saved-report-title").textContent = "Saved report";
     }
 
@@ -346,6 +347,9 @@
         byId("saved-report-title").textContent = reportTitle(report) + (name ? " · " + name : "");
         byId("saved-report-meta").textContent = periodLabel(report.from, report.to) + " · Generated " + timeLabel(report.generatedAt, snapshot.timeZone);
         byId("saved-evidence").replaceChildren(...evidenceNodes(snapshot));
+        if (snapshot.observationsTruncated) {
+          byId("saved-evidence").prepend(element("p", "This saved report shows a selection of completed boards. View the live report for all activity in this period."));
+        }
         message("", byId("saved-report-status"));
         if (!archiveProfiles.some(child => child.id === report.childId)) archiveProfiles.push({ id: report.childId, label: name || "Archived child" });
         byId("archive-privacy").dataset.childId = report.childId;
@@ -565,6 +569,8 @@
       byId("remove-household").hidden = Boolean(state.pilot && (!tablet || !state.emailVerified));
       if (!parent) {
         activeView = null;
+        requestedTarget = "";
+        currentReport = null;
         dates = null;
         archiveProfiles = [];
         stopPolling();
@@ -578,6 +584,15 @@
         if (byId("portal-confirm").open) byId("portal-confirm").close();
         if (byId("consent-dialog").open) byId("consent-dialog").close();
         byId("consent-form").reset();
+        byId("zone-form").reset();
+        byId("report-filters").reset();
+        byId("consent-title").textContent = "Submit consent";
+        byId("consent-purpose").replaceChildren();
+        byId("portal-confirm-title").replaceChildren();
+        byId("portal-confirm-detail").replaceChildren();
+        byId("portal-confirm-submit").textContent = "Confirm";
+        for (const id of ["portal-confirm-status", "consent-status", "privacy-status", "archive-status",
+          "report-status", "saved-report-status", "devices-status"]) message("", byId(id));
         consentTarget = null;
         confirmation = null;
         return;
@@ -673,6 +688,7 @@
     byId("consent-cancel").addEventListener("click", () => consentDialog.close());
     byId("consent-form").addEventListener("submit", async event => {
       event.preventDefault();
+      const target = consentTarget;
       const file = byId("consent-file").files[0];
       if (!file) return;
       if (file.size > 5 * 1024 * 1024) {
@@ -689,7 +705,9 @@
           reader.addEventListener("error", () => reject(new Error("The selected file couldn’t be read.")), { once: true });
           reader.readAsDataURL(file);
         });
-        await api("parent/consent", { ...consentTarget, form, attested: true });
+        if (!target || consentTarget !== target || !consentDialog.open) return;
+        await api("parent/consent", { ...target, form, attested: true });
+        if (consentTarget !== target || !consentDialog.open) return;
         consentDialog.close();
         await refresh();
         message("Signed form submitted. Check setup status after the pilot operator reviews it.");

@@ -17,7 +17,7 @@ async function operatorAction({ store, identity, audit, origin, output = process
   const role = staffRoles.get(action);
   if (!role) throw new Error("Choose invite, consent-queue, export-form, approve, needs-correction, privacy-queue, export-data, or fulfill.");
   const pilot = store.pilot;
-  const [subject, scope, reference] = args;
+  const [subject, scope, reference, submissionId] = args;
   const consentScope = role === "consent" && ["core", "photo"].includes(scope) ? scope : null;
   const auditReference = role === "privacy" ? subject : role === "consent" ? reference : scope;
   const id = audit.begin({
@@ -30,6 +30,7 @@ async function operatorAction({ store, identity, audit, origin, output = process
   }
   let notice;
   let response;
+  let exportedRevision;
   try {
     await pilot.reconcile();
     if (role === "privacy" && isUuid(subject)) {
@@ -40,10 +41,12 @@ async function operatorAction({ store, identity, audit, origin, output = process
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(subject || "") || !isUuid(scope)) throw new Error("Provide a caregiver email and an opaque case UUID.");
       response = `${origin}/#invite=${store.issueInvite(subject)}\n`;
     } else if (action === "approve" || action === "needs-correction") {
-      if (!isUuid(subject) || !consentScope || !isUuid(reference)) throw new Error("Provide CHILD_UUID core|photo CASE_UUID.");
+      if (!isUuid(subject) || !consentScope || !isUuid(reference) || !isUuid(submissionId)) {
+        throw new Error("Provide CHILD_UUID core|photo CASE_UUID REVIEWED_SUBMISSION_UUID from the form export.");
+      }
       const decision = action === "approve" ? "confirmed" : "needs-correction";
-      const result = pilot.approveConsent(subject, consentScope, decision);
-      if (!result) throw new Error("No pending consent form for a verified household.");
+      const result = pilot.approveConsent(subject, consentScope, submissionId, decision);
+      if (!result) throw new Error("The reviewed submission is no longer pending. Export and review the current form.");
       notice = result.notice;
       response = `Recorded ${decision} for ${consentScope} consent.\n`;
     } else if (action === "export-form") {
@@ -51,8 +54,9 @@ async function operatorAction({ store, identity, audit, origin, output = process
       const form = pilot.pendingConsentForm(subject, consentScope);
       if (!form) throw new Error("No pending form matches this child and scope.");
       // The stream can retain the bytes until the write callback. The named operator owns redirection.
-      await new Promise((resolve, reject) => output.write(form, error => error ? reject(error) : resolve()))
-        .finally(() => form.fill(0));
+      await new Promise((resolve, reject) => output.write(form.bytes, error => error ? reject(error) : resolve()))
+        .finally(() => form.bytes.fill(0));
+      exportedRevision = form.submissionId;
     } else if (action === "export-data") {
       if (!isUuid(subject)) throw new Error("Provide REQUEST_UUID.");
       const data = pilot.privacyExport(subject);
@@ -72,6 +76,7 @@ async function operatorAction({ store, identity, audit, origin, output = process
   }
   audit.finish(id, "completed", notice);
   if (response) output.write(response);
+  return exportedRevision;
 }
 
 function openOperator(config) {
@@ -123,7 +128,8 @@ async function main() {
   const operator = openOperator(config);
   try {
     if (action === "invite") args.unshift(readFileSync(0, "utf8").trim().toLowerCase());
-    await operator.run(action, args);
+    const exportedRevision = await operator.run(action, args);
+    if (exportedRevision) process.stderr.write(`Reviewed submission ID: ${exportedRevision}\n`);
   } finally {
     operator.close();
   }
