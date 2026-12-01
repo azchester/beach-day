@@ -47,7 +47,7 @@ The installed pilot requires Snapdly-controlled image processing. Use the defaul
 ## Play
 
 1. For standalone game development, open `index.html` (double-click it, or drag it onto a browser window).
-2. Tap a game. A little crab scuttles under the one you pick.
+2. Tap a game.
 
 For tablet play, hold the screen in landscape. The first time you open Tide Pool Tidy, Beach Puzzle, or Crab Path, choose one, two, or three stars. This browser remembers the choice for each game. Tap the stars during play to change the difficulty and restart the current round. If you leave a game and come back, a fresh round starts at the saved difficulty.
 
