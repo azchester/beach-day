@@ -55,7 +55,7 @@
     return `${targets.map(target => target.id).sort().join("|")}/${choices.map(choice => choice.word.id).sort().join("|")}`;
   }
 
-  function deal(activity, level, plan, quota, random) {
+  function deal(activity, level, plan, quota, random, contrast) {
     const targets = [];
     const choices = [];
     for (const [index, group] of plan.groups.entries()) {
@@ -64,11 +64,41 @@
       targets.push(targetWord || Content.letters.find(letter => letter.id === group.id));
       choices.push(...selected.map(word => ({ word, target: index, responses: 0 })));
     }
-    if (level <= 3) choices.push(...sample(plan.distractors, quota[1], random).map(word => ({ word, target: -1, responses: 0 })));
+    if (level <= 3) {
+      const preferred = plan.distractors.find(word => word.id === contrast);
+      const distractors = preferred
+        ? [preferred, ...sample(plan.distractors.filter(word => word !== preferred), quota[1] - 1, random)]
+        : sample(plan.distractors, quota[1], random);
+      choices.push(...distractors.map(word => ({ word, target: -1, responses: 0 })));
+    }
     return { targets, choices: sample(choices, choices.length, random) };
   }
 
-  function createBoard(activity, level, { words = Content.words, previous, random = Math.random, requested } = {}) {
+  function freshVariant(board, plan, activity, contrast) {
+    const used = new Set([...board.targets, ...board.choices.map(choice => choice.word)].map(entry => entry.id));
+    for (const [index, choice] of board.choices.entries()) {
+      if (choice.word.id === contrast) continue;
+      const pool = choice.target < 0 ? plan.distractors : plan.groups[choice.target].words;
+      const replacement = pool.find(word => !used.has(word.id));
+      if (replacement) {
+        const choices = [...board.choices];
+        choices[index] = { ...choice, word: replacement };
+        return { targets: board.targets, choices };
+      }
+    }
+    if (activity !== PICTURE) return null;
+    // With a minimal word bank, use a different picture from the same sound group as the prompt.
+    const index = board.choices.findIndex(choice => choice.target >= 0);
+    if (index < 0) return null;
+    const choices = [...board.choices];
+    const targets = [...board.targets];
+    const choice = choices[index];
+    choices[index] = { ...choice, word: targets[choice.target] };
+    targets[choice.target] = choice.word;
+    return { targets, choices };
+  }
+
+  function createBoard(activity, level, { words = Content.words, previous, random = Math.random, requested, contrast } = {}) {
     const plans = feasiblePlans(activity, level, words, requested);
     if (!plans.length) return null;
     const attempts = sample(plans, plans.length, random);
@@ -76,9 +106,14 @@
     for (const plan of attempts) {
       for (const quota of sample(plan.quotas, plan.quotas.length, random)) {
         for (let draw = 0; draw < 3; draw++) {
-          board = deal(activity, level, plan, quota, draw === 2 ? () => 0.999999 : random);
+          board = deal(activity, level, plan, quota, draw === 2 ? () => 0.999999 : random, contrast);
           board.signature = signature(board.targets, board.choices);
           if (board.signature !== previous) return ready(board, activity, level);
+          const fresh = freshVariant(board, plan, activity, contrast);
+          if (fresh) {
+            fresh.signature = signature(fresh.targets, fresh.choices);
+            return ready(fresh, activity, level);
+          }
         }
       }
     }
@@ -90,7 +125,7 @@
   }
 
   function hint(board) {
-    if (board.complete) return null;
+    if (!board || board.complete) return null;
     const choice = board.choices.find(card => card.target >= 0 && !card.done);
     if (!choice) return null;
     board.hints.add(choice.word.id);
@@ -98,8 +133,9 @@
   }
 
   function answer(board, id, target) {
+    if (!board || board.complete) return null;
     const choice = board.choices.find(card => card.word.id === id);
-    if (!choice || choice.done || board.complete) return null;
+    if (!choice || choice.done) return null;
     const drag = board.targets.length > 1;
     if (drag && !board.targets[target]) return { action: "answer", itemId: id, gesture: "drag", outcome: "canceled" };
     const correct = choice.target === (drag ? target : 0);
@@ -122,6 +158,7 @@
       mistakes: board.mistakes, hints: board.hints.size, clean: board.complete && board.mistakes === 0,
       independent: board.events.filter(event => event.outcome === "correct" && event.response === 1 && !event.assisted).length,
       gesture: board.targets.length === 1 ? "tap" : "drag", targets: board.targets.map(target => target.id),
+      targetClasses: board.targets.map(target => target.rule ? target.id : `sound-${Array.from(target.phoneme, letter => letter.codePointAt(0).toString(16)).join("-")}`),
       choices: board.choices.map(choice => ({ id: choice.word.id, target: choice.target }))
     };
   }

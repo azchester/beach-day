@@ -12,9 +12,7 @@
   var celebrateTimer = null;
   var profile = JSON.parse(document.getElementById("player-settings").textContent);
   var DEFAULT_KID = "assets/kid.png";
-  var personalizedKid = profile && profile.avatar;
-  var KID_IDLE = personalizedKid || DEFAULT_KID;
-  var KID_CELEBRATE = personalizedKid ? [personalizedKid] : [
+  var DEFAULT_CELEBRATION = [
     "assets/kid.png",
     "assets/kid-cele-1.png",
     "assets/kid-cele-2.png",
@@ -22,6 +20,12 @@
     "assets/kid-cele-2.png",
     "assets/kid-cele-3.png"
   ];
+  var personalizedKid = profile?.avatar || null;
+  var currentAvatarPath = profile?.avatarPath || personalizedKid;
+  var pendingAvatarPath = null;
+  var avatarRevision = 0;
+  var KID_IDLE = personalizedKid || DEFAULT_KID;
+  var KID_CELEBRATE = personalizedKid ? [personalizedKid] : DEFAULT_CELEBRATION;
   var KID_THINK = personalizedKid || "assets/kid-think.png";
   var KID_LOOK = personalizedKid || "assets/kid-look.png";
   var kidState = "still";
@@ -101,6 +105,7 @@
   var puzzleSession = null;
   var puzzleAttempt = null;
   var puzzleCue = null;
+  var puzzleHintEventId = null;
   var puzzleContinue = document.getElementById("puzzle-continue");
   var puzzlePos = {};
   var puzzleCell = 72;
@@ -188,10 +193,8 @@
       img.draggable = false;
       img.addEventListener("error", function () {
         if (personalizedKid && img.getAttribute("src") === personalizedKid) {
-          personalizedKid = null;
-          KID_IDLE = KID_THINK = KID_LOOK = DEFAULT_KID;
-          KID_CELEBRATE = [DEFAULT_KID];
-          setKidSrc(DEFAULT_KID);
+          currentAvatarPath = null;
+          setPlayerAvatar(null);
           return;
         }
         if (img.getAttribute("src") === KID_IDLE) return;
@@ -219,6 +222,56 @@
       if (img.getAttribute("src") !== src) img.src = src;
     });
   }
+
+  function setPlayerAvatar(source) {
+    var previous = personalizedKid;
+    personalizedKid = source;
+    KID_IDLE = source || DEFAULT_KID;
+    KID_THINK = source || "assets/kid-think.png";
+    KID_LOOK = source || "assets/kid-look.png";
+    KID_CELEBRATE = source ? [source] : DEFAULT_CELEBRATION;
+    setKidSrc(KID_IDLE);
+    window.PicnicUI?.setAvatar?.(KID_IDLE);
+    window.SoundHuntUI?.setAvatar?.(KID_IDLE);
+    if (previous?.startsWith("blob:") && previous !== source) URL.revokeObjectURL(previous);
+  }
+
+  document.addEventListener("pilot-player-state", async function (event) {
+    var path = event.detail.avatar || null;
+    if (!path) {
+      avatarRevision++;
+      currentAvatarPath = pendingAvatarPath = null;
+      if (personalizedKid) setPlayerAvatar(null);
+      return;
+    }
+    if (path === currentAvatarPath) {
+      if (pendingAvatarPath && pendingAvatarPath !== path) {
+        avatarRevision++;
+        pendingAvatarPath = null;
+      }
+      return;
+    }
+    if (path === pendingAvatarPath) return;
+    if (!window.SnapdlyNative) {
+      currentAvatarPath = path;
+      setPlayerAvatar(path);
+      return;
+    }
+    var revision = ++avatarRevision;
+    pendingAvatarPath = path;
+    try {
+      var response = await fetch(path, { cache: "no-store" });
+      if (!response.ok) return;
+      var image = await response.blob();
+      if (revision !== avatarRevision) return;
+      currentAvatarPath = path;
+      setPlayerAvatar(URL.createObjectURL(image));
+    } catch {
+      // Keep the current authorized image while a new version loads.
+    } finally {
+      if (revision === avatarRevision) pendingAvatarPath = null;
+    }
+  });
 
   function stopCelebrate() {
     if (celebrateTimer) {
@@ -288,18 +341,28 @@
   function currentKidHint() {
     if (activeGame === "tidy" && !session.complete) {
       var id = selectedId || session.sandIds[0];
-      var item = tidyRules.itemById(session, id);
-      var pool = session.pools.find(function (pool) {
-        return tidyRules.accepts(item, pool.id, session);
-      });
-      if (!pool) return null;
+      var poolId;
+      if (pilot) {
+        var cue = tidyRules.hint(session, selectedId);
+        if (!cue) return null;
+        session = cue.session;
+        id = cue.itemId;
+        poolId = cue.poolId;
+        if (tidyAttempt) Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
+      } else {
+        var item = tidyRules.itemById(session, id);
+        poolId = session.pools.find(function (pool) {
+          return tidyRules.accepts(item, pool.id, session);
+        })?.id;
+      }
+      if (!poolId) return null;
       return {
         text: selectedId ? "Try this pool!" : "Match this one to its pool!",
         targets: [
           sandEl.querySelector('[data-id="' + id + '"]'),
-          poolsEl.querySelector('[data-pool="' + pool.id + '"]')
+          poolsEl.querySelector('[data-pool="' + poolId + '"]')
         ],
-        tidy: { itemId: String(id), targetId: String(pool.id) }
+        tidy: { itemId: String(id), targetId: String(poolId) }
       };
     }
     if (activeGame === "path") {
@@ -307,7 +370,10 @@
         var requested = pathRules.requestHint(pathSession);
         var guidedChanged = requested.session.guided !== pathSession.guided;
         pathSession = requested.session;
-        recordPathEvent("hint", String(requested.target ?? ""), requested.shown ? "shown" : "repeat");
+        recordPathEvent("hint", {
+          targetId: String(requested.target ?? ""), outcome: requested.shown ? "shown" : "repeat",
+          origin: requested.origin, guidanceCount: requested.guidanceCount, shown: requested.shown
+        });
         if (!requested.shown && !pathSession.guided) return null;
         if (guidedChanged) renderPath();
       }
@@ -373,7 +439,9 @@
     if (hint.puzzle) {
       puzzleCue = hint.puzzle;
       if (puzzleAttempt) puzzleAttempt.evidence.hints++;
-      BeachPilot.event(puzzleAttempt, { action: "hint", itemId: String(puzzleCue[0]), targetId: String(puzzleCue[1]) });
+      puzzleHintEventId = BeachPilot.event(puzzleAttempt, {
+        action: "hint", itemId: String(puzzleCue[0]), targetId: String(puzzleCue[1])
+      });
     }
     if (hint.tidy) BeachPilot.event(tidyAttempt, { action: "hint", ...hint.tidy });
     playKidPose("hint");
@@ -945,7 +1013,8 @@
 
   puzzleContinue.addEventListener("click", function () {
     if (activeGame !== "puzzle" || !pilot || !puzzleSession?.complete) return;
-    dealPuzzle(pilotPuzzleLevel(), puzzleSession.pictureIndex);
+    var nextLevel = pilotPuzzleLevel();
+    dealPuzzle(nextLevel, puzzleSession.pictureIndex, nextLevel === puzzleSession.difficulty ? "retry" : "continue");
   });
 
   function startTidy(difficulty, restartRound) {
@@ -963,8 +1032,7 @@
   function beginTidyBoard() {
     tidyAttempt = BeachPilot.begin("tidy", {
       runId: tidyRun, contentId: "tidy-" + session.circuit + "-" + (session.roundIndex + 1),
-      evidence: { round: session.roundIndex + 1, circuit: session.circuit, group: session.group,
-        mistakes: 0, practice: Boolean(session.practice) }
+      evidence: tidyRules.evidence(session)
     });
   }
 
@@ -1096,10 +1164,11 @@
     if (!poolEl || session.complete) return false;
     var result = tidyRules.drop(session, itemId, poolEl.dataset.pool);
     session = result.session;
-    if (tidyAttempt) tidyAttempt.evidence.mistakes = session.mistakes;
+    if (tidyAttempt) Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
     BeachPilot.event(tidyAttempt, {
       action: "placement", itemId: String(itemId), targetId: poolEl.dataset.pool,
-      outcome: result.ok ? "matched" : "mismatch"
+      outcome: result.ok ? "matched" : "mismatch",
+      response: result.response, assisted: result.assisted, corrected: result.corrected, matching: result.matching
     }, session.complete);
     selectedId = result.ok ? null : itemId;
     renderTidy();
@@ -1114,6 +1183,13 @@
       reactKid("hmm", { didMiss: true });
     }
     return true;
+  }
+
+  function recordTidyCancellation(id) {
+    if (!tidyAttempt) return;
+    session = tidyRules.cancelPlacement(session);
+    Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
+    BeachPilot.event(tidyAttempt, { action: "canceled", itemId: String(id) });
   }
 
   function finishPointer(event) {
@@ -1131,13 +1207,13 @@
     btn.style.height = "";
 
     if (canceled) {
-      BeachPilot.event(tidyAttempt, { action: "canceled", itemId: String(id) });
+      recordTidyCancellation(id);
       renderTidy();
     } else if (!moved) {
       selectedId = selectedId === id ? null : id;
       renderTidy();
     } else if (!tryDrop(id, poolEl)) {
-      if (!poolEl) BeachPilot.event(tidyAttempt, { action: "canceled", itemId: String(id) });
+      if (!poolEl) recordTidyCancellation(id);
       BeachSound.play("setDown");
       renderTidy();
     }
@@ -1205,18 +1281,14 @@
   function beginPathBoard() {
     pathAttempt = BeachPilot.begin("path", {
       runId: pathRun, contentId: "path-" + pathSession.opening.start + "-" + pathSession.opening.goal,
-      evidence: { round: pathSession.levelIndex + 1, hints: 0, moves: 0,
-        shortest: pathSession.shortest, hardCheck: pathSession.hardCheck }
+      evidence: pathRules.evidence(pathSession)
     });
   }
 
-  function recordPathEvent(action, targetId, outcome, terminal = false) {
+  function recordPathEvent(action, observation, terminal = false) {
     if (!pathAttempt) return;
-    Object.assign(pathAttempt.evidence, {
-      hints: pathSession.hintCount, moves: pathSession.moves.length - 1,
-      guided: pathSession.guided, obstacleTaps: pathSession.obstacleTaps
-    });
-    BeachPilot.event(pathAttempt, { action, targetId, outcome }, terminal);
+    Object.assign(pathAttempt.evidence, pathRules.evidence(pathSession));
+    BeachPilot.event(pathAttempt, { action, ...observation }, terminal);
   }
 
   function renderPath() {
@@ -1265,7 +1337,11 @@
     if (pilot) {
       var guidedChanged = pathSession.guided !== result.session.guided;
       pathSession = result.session;
-      recordPathEvent("move", String(result.target ?? ""), result.outcome, pathSession.complete);
+      recordPathEvent("move", {
+        targetId: String(result.target ?? ""), outcome: result.outcome, origin: result.origin,
+        targetKind: result.targetKind, adjacent: result.adjacent, mode: result.mode,
+        guidanceCount: result.guidanceCount, revisit: result.revisit, followedCue: result.followedCue
+      }, pathSession.complete);
       if (guidedChanged) renderPath();
     }
     if (!result.ok) {
@@ -1474,7 +1550,8 @@
     applyPuzzlePos();
   }
 
-  function dealPuzzle(difficulty, pictureIndex) {
+  function dealPuzzle(difficulty, pictureIndex, entry = "gallery") {
+    var precedingAttemptId = entry === "gallery" ? null : puzzleAttempt?.id;
     closePuzzleAttempt("restarted");
     showActivity("puzzle", puzzleScreen);
     closePuzzlePeek();
@@ -1483,7 +1560,11 @@
     puzzleScreen.querySelector("[data-change-difficulty]").hidden = Boolean(pilot);
     puzzleAttempt = BeachPilot.begin("puzzle", {
       contentId: Puzzle.pictureSrc(puzzleSession).split("/").pop().split(".")[0],
-      evidence: { pieces: puzzleSession.rows * puzzleSession.cols, hints: 0, largestGroup: 1, joins: 0, previews: 0, tidyUses: 0 }
+      evidence: {
+        entry, ...(precedingAttemptId ? { previousAttemptId: precedingAttemptId } : {}),
+        pieces: puzzleSession.rows * puzzleSession.cols, hints: 0, largestGroup: 1,
+        joins: 0, assistedJoins: 0, previews: 0, tidyUses: 0
+      }
     });
 
     // Keep a loose pile on the lower sand and leave room above to assemble the picture.
@@ -1609,6 +1690,7 @@
     if (puzzleAttempt?.outcome === "open") void BeachPilot.finish(puzzleAttempt, outcome);
     puzzleAttempt = null;
     puzzleCue = null;
+    puzzleHintEventId = null;
   }
 
   function groupIds(id) {
@@ -1728,17 +1810,21 @@
       puzzleSession = Puzzle.snap(puzzleSession, seat.moving, seat.fixed).session;
       ids = groupIds(first);
       var cued = puzzleCue && groupIds(puzzleCue[0]).includes(puzzleCue[1]);
+      var hintEventId = cued ? puzzleHintEventId : null;
       if (cued) {
         puzzleCue = null;
+        puzzleHintEventId = null;
         clearKidHint();
       }
       if (puzzleAttempt) {
         puzzleAttempt.evidence.largestGroup = Math.max(puzzleAttempt.evidence.largestGroup, ids.length);
         puzzleAttempt.evidence.joins++;
+        if (cued) puzzleAttempt.evidence.assistedJoins++;
       }
       BeachPilot.event(puzzleAttempt, {
         action: "join", itemId: String(seat.moving), targetId: String(seat.fixed),
-        outcome: cued ? "assisted" : "joined", dropId: dropId, groupSize: ids.length
+        outcome: cued ? "assisted" : "joined", dropId: dropId, groupSize: ids.length,
+        ...(hintEventId ? { hintEventId: hintEventId } : {})
       }, puzzleSession.complete);
       raw = null;
       seat = closestPuzzleSeat(ids, raw, 1);
@@ -1784,6 +1870,7 @@
   }
 
   function startPaint(pictureIndex) {
+    var previousAttemptId = paintSession?.complete && paintSession.pictureIndex === pictureIndex ? paintAttempt?.id : null;
     closePaint("left");
     showActivity("paint", paintScreen);
     paintSession = Paint.createSession({ pictureIndex: pictureIndex });
@@ -1792,7 +1879,11 @@
     paintLabelsByPot = deal.labels;
     paintAttempt = BeachPilot.begin("paint", {
       contentId: Paint.pictureId(paintSession),
-      evidence: { stage: deal.stage, labels: deal.labels.map(({ type, id }) => ({ type, id })) }
+      evidence: {
+        stage: deal.stage, stageCount: progress.counts?.[deal.stage] || 0,
+        labels: deal.labels.map(({ type, id }) => ({ type, id })),
+        ...(previousAttemptId ? { previousAttemptId } : {})
+      }
     });
     paintRetry.hidden = true;
     renderPaint();
@@ -1924,16 +2015,37 @@
     renderPaint();
   });
 
-  function fillPaintRegion(event) {
+  function paintRegionForTap(event) {
     var node = event.target.closest ? event.target.closest("[data-cell]") : event.target;
-    if (!node || !node.getAttribute || !paintSession) return;
-    var id = Number(node.getAttribute("data-cell"));
-    if (!Number.isInteger(id) || !paintSession.selectedColor || paintSession.complete || paintSession.filled[id]) return;
+    if (!node || !node.hasAttribute?.("data-cell")) return null;
+    if (paintLabels.contains(node)) return Number(node.dataset.cell);
+    if (!paintBlobs.contains(node)) return null;
+
+    var screenPoint = new DOMPoint(event.clientX, event.clientY);
+    var pointOn = function (path) { return screenPoint.matrixTransform(path.getScreenCTM().inverse()); };
+    var targetPoint = pointOn(node);
+    if (node.isPointInStroke(targetPoint)) {
+      var sharedOutline = Array.from(paintBlobs.querySelectorAll("path[data-cell]")).some(function (path) {
+        return path !== node && path.isPointInStroke(pointOn(path));
+      });
+      if (sharedOutline) return null;
+    }
+    return node.isPointInFill(targetPoint) ? Number(node.dataset.cell) : null;
+  }
+
+  function fillPaintRegion(event) {
+    if (!paintSession?.selectedColor || paintSession.complete) return;
+    var id = paintRegionForTap(event);
+    if (!Number.isInteger(id) || paintSession.filled[id]) return;
     var result = Paint.fill(paintSession, id);
     BeachPilot.event(paintAttempt, { action: "response", potId: paintSession.selectedColor, regionId: id }, result.session.complete);
     if (!result.ok) {
-      if (!paintSession.filled[id]) BeachSound.play("retry");
-      pulse(paintBlobs.querySelector('path[data-cell="' + id + '"]'), "wiggle");
+      BeachSound.play("retry");
+      var path = paintBlobs.querySelector('path[data-cell="' + id + '"]');
+      if (reduceMotion) {
+        path.classList.add("paint-mismatch");
+        window.setTimeout(function () { path.classList.remove("paint-mismatch"); }, 450);
+      } else pulse(path, "wiggle");
       return;
     }
     if (paintCue?.regionId === id) clearKidHint();
@@ -1944,8 +2056,7 @@
     else reactKid("nod", {});
   }
 
-  paintBlobs.addEventListener("click", fillPaintRegion);
-  paintLabels.addEventListener("click", fillPaintRegion);
+  document.getElementById("paint-page").addEventListener("click", fillPaintRegion);
 
   async function finishPaint() {
     var attempt = paintAttempt;

@@ -40,10 +40,18 @@ function settings(env = process.env) {
     throw new Error("Synthetic pilot mode requires loopback or an explicitly configured HTTPS test origin without an SMTP relay.");
   }
   const inferenceOrigin = localOrigin(env.SNAPDLY_INFERENCE_ORIGIN, "SNAPDLY_INFERENCE_ORIGIN");
+  const inferenceToken = env.SNAPDLY_INFERENCE_TOKEN;
+  if (inferenceOrigin && (typeof inferenceToken !== "string" || !/^[\x21-\x7e]{32,}$/.test(inferenceToken))) {
+    throw new Error("Set SNAPDLY_INFERENCE_TOKEN to an ASCII token of at least 32 characters.");
+  }
   if (avatarMode === "local" && !inferenceOrigin) throw new Error("Local avatars require SNAPDLY_INFERENCE_ORIGIN.");
   const mailOrigin = localOrigin(env.SNAPDLY_MAIL_ORIGIN, "SNAPDLY_MAIL_ORIGIN");
   if (mailOrigin && !env.SNAPDLY_MAIL_TOKEN) throw new Error("Local mail requires SNAPDLY_MAIL_TOKEN.");
-  if (synthetic && mailOrigin) throw new Error("Synthetic mode uses preview mail.");
+  const relayPreview = env.SNAPDLY_SYNTHETIC_MAIL_RELAY === "1";
+  if (relayPreview && (!synthetic || !mailOrigin || env.MAIL_PREVIEW_DIR)) {
+    throw new Error("Use the synthetic mail relay with a loopback relay origin and no in-process preview directory.");
+  }
+  if (synthetic && mailOrigin && !relayPreview) throw new Error("Synthetic mode uses preview mail.");
   const database = resolve(env.BEACH_DAY_DB || ".beachday/households.sqlite");
   const ledgerPath = env.SNAPDLY_REMOVAL_LEDGER && resolve(env.SNAPDLY_REMOVAL_LEDGER);
   if (ledgerPath === database) throw new Error("The removal ledger must be a separate file from the application database.");
@@ -60,11 +68,11 @@ function settings(env = process.env) {
     database,
     pilot: enabled ? {
       synthetic,
-      ledgerPath, inferenceOrigin
+      ledgerPath, inferenceOrigin, inferenceToken
     } : null,
     avatar: {
       mode: avatarMode, apiKey: avatarMode === "openai" ? env.OPENAI_API_KEY : undefined,
-      localOrigin: inferenceOrigin
+      localOrigin: inferenceOrigin, localToken: inferenceToken
     },
     mail: {
       url: env.SMTP_URL,

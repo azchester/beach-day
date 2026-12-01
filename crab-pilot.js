@@ -85,6 +85,7 @@
       selectedPair: pair, attemptLinks: hardCheck ? pending : [],
       width: WIDTH, height: HEIGHT, start: point(opening.start), goal: point(opening.goal),
       crab: point(opening.start), current: opening.start, moves: [opening.start], obstacleTaps: 0,
+      invalidTaps: 0, ignoredTaps: 0, revisits: 0,
       hintCount: 0, guided: false, guidedSteps: 0, helpEvents: 0, cue: null, complete: false
     };
   }
@@ -119,11 +120,15 @@
   }
 
   function requestHint(session) {
-    if (session.complete || session.guided || session.cue !== null) return { session, shown: false, target: upcoming(session) };
+    const origin = session.current;
+    if (session.complete || session.guided || session.cue !== null) {
+      return { session, shown: false, origin, target: upcoming(session), guidanceCount: session.helpEvents };
+    }
     const cue = upcoming(session);
-    if (cue === undefined) return { session, shown: false };
+    if (cue === undefined) return { session, shown: false, origin, guidanceCount: session.helpEvents };
     const helpEvents = session.helpEvents + 1;
-    return { session: { ...session, cue, helpEvents, hintCount: session.hintCount + 1, guided: helpEvents >= 3 }, shown: true, target: cue };
+    return { session: { ...session, cue, helpEvents, hintCount: session.hintCount + 1, guided: helpEvents >= 3 },
+      shown: true, origin, target: cue, guidanceCount: helpEvents };
   }
 
   function clearHint(session) {
@@ -136,15 +141,38 @@
     const obstacle = Boolean(session.obstacles[target]);
     const neighbor = adjacent[session.current].includes(target);
     const counted = !session.guided && obstacle && neighbor;
+    const observation = { origin: session.current, target, targetKind: cellAt(session, x, y),
+      adjacent: neighbor, mode: session.guided ? "guided" : "regular" };
     if (!legalMoves(session).some(move => move.x === x && move.y === y)) {
       const helpEvents = session.helpEvents + Number(counted);
-      return { ok: false, target, outcome: session.guided ? "guided-ignored" : obstacle ? "obstacle" : "invalid",
-        session: { ...session, helpEvents, obstacleTaps: session.obstacleTaps + Number(obstacle), guided: session.guided || helpEvents >= 3 } };
+      return { ok: false, ...observation, guidanceCount: helpEvents,
+        outcome: session.guided ? "guided-ignored" : obstacle ? "obstacle" : "invalid",
+        session: { ...session, helpEvents, obstacleTaps: session.obstacleTaps + Number(!session.guided && obstacle),
+          invalidTaps: session.invalidTaps + Number(!session.guided && !obstacle), ignoredTaps: session.ignoredTaps + Number(session.guided),
+          guided: session.guided || helpEvents >= 3 } };
     }
     const revisit = session.moves.includes(target);
-    const result = { ...session, current: target, crab: point(target), moves: [...session.moves, target],
+    const result = { ...session, current: target, crab: point(target), moves: [...session.moves, target], revisits: session.revisits + Number(revisit),
       cue: null, guidedSteps: session.guidedSteps + Number(session.guided), complete: target === session.opening.goal };
-    return { ok: true, target, outcome: "moved", revisit, session: result };
+    return { ok: true, ...observation, guidanceCount: session.helpEvents,
+      followedCue: session.guided || target === session.cue, outcome: "moved", revisit, session: result };
+  }
+
+  function evidence(session) {
+    const { levelIndex, opening, shortest, guided, obstacleTaps, invalidTaps, ignoredTaps, revisits, guidedSteps, hardCheck, complete } = session;
+    const moves = session.moves.length - 1;
+    const assisted = guided || session.hintCount > 0;
+    return {
+      layout: Math.floor(levelIndex / 3) + 1, round: levelIndex + 1,
+      role: hardCheck ? "check" : levelIndex % 3 ? "detour" : "opening", width: WIDTH, height: HEIGHT,
+      startCell: opening.start, goalCell: opening.goal, entranceCell: opening.entrance, finalCell: session.current,
+      shortest, moves, hints: session.hintCount, guided, guidedSteps, obstacleTaps, invalidTaps, ignoredTaps, revisits,
+      hardCheck, ...(complete ? { extraMoves: moves - shortest } : {}),
+      ...(hardCheck ? { checkOutcome: !complete ? "incomplete" : assisted ? "supported" : "passed" } : {}),
+      obstacles: Object.entries(session.obstacles).map(([cell, type]) => ({ cell: Number(cell), type,
+        origin: session.selectedPair.includes(Number(cell)) ? "added" : levelIndex % 3 ? "carried" : "opening" })),
+      checkAttempts: [...session.attemptLinks]
+    };
   }
 
   function recordDetour(session, attemptId) {
@@ -176,5 +204,5 @@
   }
 
   return { PATH_COUNT, WIDTH, HEIGHT, center, edge, adjacent, point, blocked, route, eraseLoops, createSessionAt,
-    currentLevel, cellAt, legalMoves, requestHint, clearHint, hintMove, step, advance, playAgain, recordDetour };
+    currentLevel, cellAt, legalMoves, requestHint, clearHint, hintMove, step, evidence, advance, playAgain, recordDetour };
 });

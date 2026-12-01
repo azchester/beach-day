@@ -77,7 +77,7 @@
 
   function paintObservation(evidence) {
     const { attempted = 0, offered = 0, filled = 0, firstIndependent = 0, firstAssisted = 0,
-      mistakes = 0, corrections = 0, hints = 0, labelTypes = [], matchedLabels = [] } = evidence;
+      mistakes = 0, corrections = 0, assistedCorrections = 0, hints = 0, labelTypes = [], matchedLabels = [] } = evidence;
     const parts = [
       "Filled " + filled + " of " + offered + " regions.",
       "Matched " + firstIndependent + " of " + attempted + " attempted regions on the first try without a hint."
@@ -85,6 +85,7 @@
     if (labelTypes.length) parts.push("The picture used " + new Intl.ListFormat(undefined, { type: "conjunction" }).format(labelTypes) + " as labels.");
     if (firstAssisted) parts.push("Matched " + count(firstAssisted, "region") + " on the first try with a hint.");
     if (mistakes) parts.push("Made " + count(mistakes, "mismatch", "mismatches") + " and corrected " + count(corrections, "region") + ".");
+    if (assistedCorrections) parts.push("Used a hint before correcting " + count(assistedCorrections, "region") + ".");
     if (hints) parts.push("Used " + count(hints, "hint") + ".");
     const labels = Array.isArray(matchedLabels) ? matchedLabels.map(label => (label.id || label).replaceAll("-", " ")).filter(Boolean) : [];
     if (labels.length) parts.push("Matching labels included " + [...new Set(labels)].join(", ") + ".");
@@ -96,7 +97,20 @@
     if (activity === "paint") return paintObservation(observation.evidence || {});
     const evidence = observation.evidence || {};
     const observations = [];
-    if (activity === "puzzle" && Number.isFinite(evidence.pieces)) observations.push(count(evidence.pieces, "piece") + " on this board");
+    if (activity === "puzzle" && Number.isFinite(evidence.pieces)) {
+      observations.push(count(evidence.pieces, "piece") + " on this board");
+      if (observation.outcome !== "completed" && evidence.largestGroup) {
+        observations.push(count(evidence.largestGroup, "piece") + " in the largest connected group");
+      }
+      if (evidence.credit) {
+        const seconds = Math.floor(evidence.activeMs / 1000);
+        observations.push(count(seconds, "second") + " with the puzzle open in the foreground");
+        observations.push(count(evidence.credit.targetMs / 60_000, "minute") + " target for a hint-free finish");
+        observations.push(Math.min(3, evidence.credit.after) + " of 3 hint-free finishes at this level");
+      }
+      if (evidence.previews) observations.push("Chose to look at the reference picture");
+      if (evidence.tidyUses) observations.push("Chose to organize pieces with Tidy");
+    }
     if (activity === "path" && Number.isFinite(evidence.moves)) observations.push(count(evidence.moves, "move"));
     if (Number.isFinite(evidence.accepted) && Number.isFinite(evidence.opportunities)) observations.push(evidence.accepted + " of " + evidence.opportunities + " placements or matches");
     if (Number.isFinite(evidence.round)) observations.push("Round " + evidence.round);

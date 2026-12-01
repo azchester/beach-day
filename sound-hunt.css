@@ -40,6 +40,9 @@
   padding: 0.7rem;
   background: #fff;
 }
+.hunt-speaker[data-playing] {
+  background: #ffc96a;
+}
 .hunt-card-art {
   min-height: 4rem;
 }

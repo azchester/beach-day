@@ -80,7 +80,7 @@
     const practiceHint = practice ? { itemId: firstItem.id, poolId: pools.find(pool => allowed(pool.criteria, firstItem)).id } : null;
     return {
       ...circuit, roundIndex, attributes, items, pools, sandIds, practice, practiceHint, misses,
-      placed: Object.fromEntries(pools.map(pool => [pool.id, []])),
+      placed: Object.fromEntries(pools.map(pool => [pool.id, []])), hinted: [], cancellations: 0,
       complete: false, mistakes: 0, firstMismatch: null, matchup: {},
       circuitComplete: false, groupComplete: false
     };
@@ -120,8 +120,9 @@
     const matching = Object.keys(pool.criteria).filter(key => pool.criteria[key] === item[key]);
     const response = (session.matchup[itemId] || 0) + 1;
     const matchup = { ...session.matchup, [itemId]: response };
+    const assisted = session.hinted.includes(itemId);
     if (!accepts(item, poolId, session)) {
-      return { ok: false, outcome: "mismatch", matching, response,
+      return { ok: false, outcome: "mismatch", matching, response, assisted,
         session: { ...session, matchup, mistakes: session.mistakes + 1, firstMismatch: session.firstMismatch || itemId } };
     }
     const sandIds = session.sandIds.filter(id => id !== itemId);
@@ -129,9 +130,42 @@
     const circuitComplete = complete && session.roundIndex === ROUND_COUNT - 1 && !session.mistakes && !session.practice;
     const groupComplete = circuitComplete && new Set([...session.creditedSlots, session.circuit]).size === 3;
     const placed = { ...session.placed, [poolId]: [...session.placed[poolId], itemId] };
-    return { ok: true, outcome: "correct", matching, response, session: {
+    return { ok: true, outcome: "correct", matching, response, assisted, corrected: response > 1, session: {
       ...session, matchup, sandIds, placed, complete, circuitComplete, groupComplete
     } };
+  }
+
+  function hint(session, selectedItemId) {
+    if (session.complete) return null;
+    const itemId = session.sandIds.includes(selectedItemId) ? selectedItemId : session.sandIds[0];
+    const item = itemById(session, itemId);
+    const pool = session.pools.find(entry => accepts(item, entry.id, session));
+    if (!pool) return null;
+    return {
+      itemId, poolId: pool.id,
+      session: session.hinted.includes(itemId) ? session : { ...session, hinted: [...session.hinted, itemId] }
+    };
+  }
+
+  function cancelPlacement(session) {
+    return session.complete ? session : { ...session, cancellations: session.cancellations + 1 };
+  }
+
+  function evidence(session) {
+    const accepted = Object.values(session.placed).flat();
+    const counts = { firstIndependent: 0, firstAssisted: 0, independentCorrections: 0, assistedCorrections: 0 };
+    for (const id of accepted) {
+      const assisted = session.hinted.includes(id);
+      if (session.matchup[id] === 1) counts[assisted ? "firstAssisted" : "firstIndependent"]++;
+      else counts[assisted ? "assistedCorrections" : "independentCorrections"]++;
+    }
+    return {
+      collectionId: session.collectionId, attributes: session.attributes, group: session.group,
+      circuit: session.circuit, round: session.roundIndex + 1, practice: session.practice,
+      practiceCue: session.practiceHint, opportunities: session.items.length, accepted: accepted.length,
+      attempted: Object.keys(session.matchup).length, hints: session.hinted.length,
+      mistakes: session.mistakes, cancellations: session.cancellations, ...counts
+    };
   }
 
   function nextCircuit(session, random) {
@@ -159,5 +193,5 @@
     return nextCircuit(session, random);
   }
 
-  return { ROUND_COUNT, PAIRS, collections, makePools, savedPairOrder, createSession, currentRound, itemById, accepts, drop, advance, playAgain };
+  return { ROUND_COUNT, PAIRS, collections, makePools, savedPairOrder, createSession, currentRound, itemById, accepts, drop, hint, cancelPlacement, evidence, advance, playAgain };
 });

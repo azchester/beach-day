@@ -3,6 +3,7 @@
   const reconnect = document.getElementById("pilot-status");
   const games = document.getElementById("exhibits");
   games.hidden = true;
+  games.classList.add("hidden");
   try {
     const response = await fetch("/api/player/state");
     if (response.status === 401 || response.status === 403) {
@@ -22,11 +23,15 @@
       if (image?.ok) avatar = URL.createObjectURL(await image.blob());
     }
     document.getElementById("player-settings").textContent = JSON.stringify({
-      pilot: true, childId: state.childId, difficulty: state.difficulty || {}, avatar
+      pilot: true, childId: state.childId, difficulty: state.difficulty || {}, avatar,
+      avatarPath: avatar ? state.avatar : null
     });
     const script = document.createElement("script");
     script.src = "app.js";
-    script.addEventListener("load", () => { games.hidden = false; });
+    script.addEventListener("load", () => {
+      games.hidden = false;
+      games.classList.remove("hidden");
+    });
     document.body.append(script);
   } catch {
     reconnect.hidden = false;

@@ -7,10 +7,11 @@ const readinessRounds = {
   "picnic-set": [1, 2], "picnic-serve": [1], "sound-picture": [2, 3, 4], "sound-letter": [2, 3, 4]
 };
 
-async function postJson(fetchModel, url, input) {
+async function postJson(fetchModel, url, input, token) {
   const response = await fetchModel(url, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(4000),
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(input)
   });
   if (!response.ok) {
@@ -46,7 +47,7 @@ function sentences(title, facts) {
   return choices;
 }
 
-function localBriefInterpreter(origin, fetchModel = fetch) {
+function localBriefInterpreter(origin, fetchModel = fetch, token) {
   if (!origin) return null;
   const cache = new Map();
   return function interpret(report) {
@@ -62,7 +63,7 @@ function localBriefInterpreter(origin, fetchModel = fetch) {
     cache.set(key, entry);
     void (async () => {
       try {
-        const { activityIndex, option } = await postJson(fetchModel, `${origin}/v1/brief`, { observations: input });
+        const { activityIndex, option } = await postJson(fetchModel, `${origin}/v1/brief`, { observations: input }, token);
         if (!Number.isInteger(activityIndex) || !options.includes(option) || !choices[activityIndex]?.[option]) {
           throw new Error("Unsupported interpretation");
         }
@@ -76,7 +77,7 @@ function localBriefInterpreter(origin, fetchModel = fetch) {
   };
 }
 
-function localGameRecommender(origin, fetchModel = fetch) {
+function localGameRecommender(origin, fetchModel = fetch, token) {
   return async function suggest(body) {
     const { activity, round, options: offered, evidence } = body;
     if (!origin || typeof activity !== "string" || !Object.hasOwn(readinessRounds, activity) ||
@@ -94,7 +95,7 @@ function localGameRecommender(origin, fetchModel = fetch) {
     try {
       const result = await postJson(fetchModel, `${origin}/v1/recommendation`, {
         activity, round, options: [...permitted], evidence: { cleanBoards, hints, mistakes, distinctTargets }
-      });
+      }, token);
       return permitted.has(result.recommendation) ? result.recommendation : null;
     } catch {
       return null;

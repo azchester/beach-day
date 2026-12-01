@@ -36,9 +36,24 @@ npm run test:browser:games -- "$SNAPDLY_DEMO_DIR/household.json" "$SNAPDLY_DEMO_
 
 Use a newly generated household for each browser acceptance run. It expects zero prior reports. Terminal test counts include files with their own internal assertions. Runtime storage, credentials, mail and screenshots belong outside source control.
 
+For the deeper activity checks, run these against fresh households. The optional WebKit run has the same acceptance assertions as Chromium.
+
+```sh
+npm run test:browser:paint -- "$PAINT_FIXTURE" "$SNAPDLY_DEMO_DIR/paint"
+SNAPDLY_TEST_BROWSER=webkit npm run test:browser:paint -- "$WEBKIT_FIXTURE" "$SNAPDLY_DEMO_DIR/paint-webkit"
+npm run test:browser:crayon -- "$CRAYON_FIXTURE" "$SNAPDLY_DEMO_DIR/crayon"
+node test/browser-activity-runs.cjs "$PICNIC_FIXTURE" "$SNAPDLY_DEMO_DIR/picnic" picnic
+node test/browser-activity-runs.cjs "$SOUND_FIXTURE" "$SNAPDLY_DEMO_DIR/sound" sound
+node test/browser-activity-runs.cjs "$BOARDS_FIXTURE" "$SNAPDLY_DEMO_DIR/boards" boards
+node test/browser-activity-runs.cjs "$ADAPTIVE_FIXTURE" "$SNAPDLY_DEMO_DIR/adaptive" adaptive
+node test/browser-activity-runs.cjs "$PUZZLE_FIXTURE" "$SNAPDLY_DEMO_DIR/puzzle" puzzle
+```
+
+See the [operations runbook](pilot-operations.md) for the authenticated local model and relay services, the synthetic benchmark and release data-flow review.
+
 ## Build the tablet apps
 
-The app bundles the activity engine, fonts, art and Sound Hunt clips inside each Capacitor project. The native bridge sends API requests to the configured HTTPS origin. For a physical synthetic check, bind the backend to loopback behind a private HTTPS reverse proxy that uses a certificate trusted by both devices. Set `BEACH_DAY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to that exact origin, leave mail in preview mode, and generate a fresh synthetic household there. The default `pilot.example.test` bundle is for source and asset inspection.
+The app bundles the activity engine, fonts, art and Sound Hunt clips inside each Capacitor project. The native bridge sends API requests to the configured HTTPS origin. iPad keeps its session and queue encryption key in the device-only Keychain. Browser and Android packages use a non-exportable Web Crypto key for queue records and local drawings. For a physical synthetic check, bind the backend to loopback behind a private HTTPS reverse proxy that uses a certificate trusted by both devices. Set `BEACH_DAY_ORIGIN` and `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` to that exact origin, leave mail in preview mode, and generate a fresh synthetic household there. The default `pilot.example.test` bundle is for source and asset inspection.
 
 ```sh
 npm ci
@@ -52,16 +67,35 @@ For iPad, install Xcode 27 or later with the iOS SDK and select it with `xcode-s
 xcrun simctl list devices available
 xcodebuild -project ios/App/App.xcodeproj -scheme App \
   -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$PWD/.beachday/ios-build" CODE_SIGNING_ALLOWED=NO build
+  -derivedDataPath "$PWD/.beachday/ios-build" CODE_SIGN_IDENTITY=- build
 open ios/App/App.xcodeproj
 ```
 
-Simulator output is under `.beachday/ios-build/Build/Products/Debug-iphonesimulator/`. The Android project uses JDK 21 and Android SDK Platform 37. Configure `JAVA_HOME` and `ANDROID_HOME` for those installations.
+Simulator output is under `.beachday/ios-build/Build/Products/Debug-iphonesimulator/`. To install it on a booted test iPad simulator, run the commands below with its UUID. Use a separate, disposable simulator for a private HTTPS test, and import the synthetic CA into that simulator's keychain. Open the caregiver portal separately to confirm the report after reconnecting.
 
 ```sh
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37"
+xcrun simctl boot "$TEST_IPAD_UUID"
+xcrun simctl bootstatus "$TEST_IPAD_UUID" -b
+xcrun simctl keychain "$TEST_IPAD_UUID" add-root-cert /path/to/local-test-ca.pem
+xcrun simctl install "$TEST_IPAD_UUID" .beachday/ios-build/Build/Products/Debug-iphonesimulator/App.app
+xcrun simctl launch "$TEST_IPAD_UUID" com.snapdly.beachday
+```
+
+The Android project uses JDK 21 and Android SDK Platform 37. Configure `JAVA_HOME` and `ANDROID_HOME` for those installations.
+
+```sh
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;37.0.0" "platforms;android-37.0"
 (cd android && ./gradlew :app:assembleDebug)
 "$ANDROID_HOME/platform-tools/adb" install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+For the isolated Android check, boot a Pixel Tablet AVD using the Android 17 ARM64 image. Build a debug APK for the local TLS endpoint using a certificate trusted only by the test build, or use a device-trusted test endpoint. The WebView harness disconnects and reconnects an ADB reverse mapping, then validates the saved report from a separate host API session. Run it from the signed-out app with a new synthetic household.
+
+```sh
+export SNAPDLY_ADB="$ANDROID_HOME/platform-tools/adb"
+export SNAPDLY_EMULATOR_SERIAL=emulator-5560
+export NODE_EXTRA_CA_CERTS=/path/to/local-test-ca.pem
+node test/android-paint.cjs "$ANDROID_FIXTURE" "$SNAPDLY_DEMO_DIR/android"
 ```
 
 Use the web caregiver portal for photo upload. The tablet supports account setup, child profiles and caregiver access to local drawings.
@@ -79,7 +113,8 @@ Use the web caregiver portal for photo upload. The tablet supports account setup
 | `MAIL_PREVIEW_DIR` | Local file-only mail for preview runs. |
 | `SNAPDLY_MAIL_ORIGIN`, `SNAPDLY_MAIL_TOKEN` | Authenticated numeric-loopback mail adapter for hosted pilot delivery. The adapter must persist idempotency by delivery ID across process restarts. |
 | `BEACH_DAY_AVATARS` | `off` for the default character, `sample` for synthetic assets, or `local` for an approved Snapdly-controlled service. |
-| `SNAPDLY_INFERENCE_ORIGIN` | Numeric-loopback origin for the controlled inference service. Configure the service before enabling live illustration or model interpretation. |
+| `SNAPDLY_INFERENCE_ORIGIN`, `SNAPDLY_INFERENCE_TOKEN` | Numeric-loopback origin and authentication token for the controlled inference service. Configure the service before enabling live illustration or model interpretation. |
+| `SNAPDLY_SYNTHETIC_MAIL_RELAY` | Enables the authenticated preview relay for a synthetic pilot with reserved test addresses. |
 | `SNAPDLY_API_ORIGIN` | HTTPS endpoint compiled into the tablet bundles. |
 | `SNAPDLY_DEMO_EMAIL` | Optional unique address under a reserved `.test` domain for the synthetic command. |
 
@@ -112,23 +147,24 @@ node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID VERIFIED_
 
 ## Acceptance matrix
 
-**Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise Chromium touch input and separate sessions. They are distinct from operating-system emulators and real tablets.
+**Passed** means the named check ran in the stated environment. **Unverified** means the release check still needs evidence. Browser tablet contexts exercise touch input and separate sessions. The baseline at the prototype was 12 passing tests. The integrated unit and API suite has 55 passing tests.
 
 | Activity or workflow | Result | Evidence and remaining gate |
 | --- | --- | --- |
-| Paint by Number | Passed, Chromium and API | [Browser journey](../test/browser-pilot.cjs) exercises offline finish, correction, hint, original child, lost acknowledgement, cold restart and revocation. Factual report refreshed in 12.6 seconds. Physical touch and all mixed-label stages remain unverified on tablets. |
-| Beach Picnic · Set a Place | Passed, model and API | [Game scenarios](../test/picnic.test.js) and [concurrency fixtures](../test/pilot-backend.test.js) cover round and run credit, both upload orders, new runs and partial visits. Physical two-tablet play is unverified. |
-| Beach Picnic · Serve the Guests | Passed, model and API | [Game scenarios](../test/picnic.test.js) and [completion fixture](../test/pilot-backend.test.js) cover separate activity credit. Physical coverage and drag behavior are unverified. |
-| Beach Sound Hunt · Pictures | Passed, model and API | [Content and board fixtures](../test/pilot-board-content.test.js) validate the content roster, audio files and picture-mode boards. Content audition, image recognition and physical offline playback are unverified. |
-| Beach Sound Hunt · Letters | Passed, model and API | [Content and board fixtures](../test/pilot-board-content.test.js) validate letter boards, cues and the X exception. Pronunciation approval and physical offline playback are unverified. |
-| Tide Pool Tidy | Passed, model and API | [Collection and practice fixtures](../test/pilot-board-content.test.js) and [completion fixture](../test/pilot-backend.test.js) cover pair rules and three-slot credit. Physical size/color readability and full progression are unverified. |
-| Crab Path | Passed, model and API | [Route fixtures](../test/pilot-board-content.test.js) cover all bundled transition cuts, guided practice and the nine-round path. Physical playthrough and cross-device readiness UI are unverified. |
-| Beach Puzzle | Passed, model and API | [Puzzle tests](../test/puzzle.test.js), [layout tests](../test/puzzle-layout.test.js), and [completion fixture](../test/pilot-backend.test.js) cover neighbor joins and 25-piece report qualification. Full timed progression and drag behavior on installed apps are unverified. |
-| Crayon | Passed, Chromium and API | Signed-in caregiver exported one local PNG, and the [completion fixture](../test/pilot-backend.test.js) verifies a page receipt without art data. Physical export and injected receipt/PNG file failures are unverified. |
+| Paint by Number | Passed, Chromium, WebKit and API | The [offline journey](../test/browser-pilot.cjs) covers lost acknowledgement, sibling switch and revocation. The [progression fixture](../test/browser-paint-progression.cjs) plays five pictures offline, verifies all eight scenes with mixed labels, checks gallery resume and rejects a shared-border tap. The [API suite](../test/pilot-backend.test.js) covers both threshold upload orders and date-filtered stage evidence. |
+| Beach Picnic · Set a Place | Passed, Chromium, model and API | The [full activity run](../test/browser-activity-runs.cjs) covers both upload orders, both tablets’ evidence, one report and delivery, interrupted acknowledgement and a new full run. It also exercises accepted readiness and a hinted return to the source round. |
+| Beach Picnic · Serve the Guests | Passed, Chromium, model and API | The [full activity run](../test/browser-activity-runs.cjs) completes the four-round progression. The [API suite](../test/pilot-backend.test.js) verifies separate completion credit. |
+| Beach Sound Hunt · Pictures | Passed, Chromium, model and API | The [full activity run](../test/browser-activity-runs.cjs) completes six levels with an offline finish, both tablets’ evidence and a terminal replay without duplicate credit. Educator recognition review remains pending. |
+| Beach Sound Hunt · Letters | Passed, Chromium, model and API | The [full activity run](../test/browser-activity-runs.cjs) covers six levels, offline finish, terminal replay, two tablets and both supported and unsupported recommendation paths. Educator pronunciation review remains pending. |
+| Tide Pool Tidy | Passed, Chromium, model and API | The [full activity run](../test/browser-activity-runs.cjs) completes three circuits, exercises mandatory practice after two errors and finishes the third circuit offline. [Collection and practice fixtures](../test/pilot-board-content.test.js) cover the rule and photo fixtures. |
+| Crab Path | Passed, Chromium, model and API | The [full activity run](../test/browser-activity-runs.cjs) traverses all nine rounds, including the last two offline. [Route fixtures](../test/pilot-board-content.test.js) cover transition cuts, guided practice and the harder check. |
+| Beach Puzzle | Passed, Chromium, model and API | The [browser run](../test/browser-activity-runs.cjs) finishes the 9-, 16- and 25-piece boards offline through the drag handlers and verifies the two timed advances, one completion report, and earned level on gallery replay. [Puzzle rules](../test/puzzle.test.js) and [layout tests](../test/puzzle-layout.test.js) cover neighbor joins and geometry. Installed-app drag and physical timing are unverified. |
+| Crayon | Passed, Chromium and API | Signed-in caregiver exported a local PNG. The [recovery fixture](../test/browser-crayon.cjs) injects a failed receipt, failed PNG save and lost receipt acknowledgement. The [API suite](../test/pilot-backend.test.js) verifies date-sliced foreground time and a page receipt without art data. |
 | Caregiver portal, consent and recovery | Passed, Chromium and API | Separate desktop, phone and tablet browser sessions verified invite, recovery, signed core consent with optional photo consent unset, live and saved reports, original-date filters, device sign-out and protected links. |
 | Weekly close and mail retries | Passed, API and file preview | [Calendar and worker fixtures](../test/pilot-backend.test.js) cover late Sunday upload after zero-play close, zone changes, provider acceptance before worker stop, failure retry and immutable reports. Live provider behavior is unverified. |
 | Deletion and backup restore | Passed, synthetic API fixture | [Restore fixture](../test/pilot-backend.test.js) holds gameplay, avatar and mail during removal, restores a prior database with the ledger, and verifies sibling access. Encrypted production backups and external adapter cancellation remain unverified. |
-| Native build and distribution | Unverified | Capacitor assets synchronized into both native projects. This Mac lacks Xcode and JDK/Android SDK. No binaries, OS-simulator sessions or physical-device runs exist. |
-| Hosted inference, release consent and stores | Unverified | The fallback and synthetic adapters were exercised. Provision controlled inference and mail, verify consent eligibility and storage policies, and complete store checks after approval. |
+| Android debug app | Passed, Android 17 Pixel Tablet emulator | The [installed-app test](../test/android-paint.cjs) covers landscape sign-in, offline Paint, app termination, sync to one report and offline playback of a Sound Hunt cue. Physical-device and store distribution checks are unverified. |
+| iPad debug app | Passed, iPadOS 27.2 Simulator | Xcode 27.2 built and launched the iPad Pro 11-inch (M5) simulator app. The WebKit Inspector run covered landscape sign-in, a Paint correction and hint, offline finish, process termination, and reconnection to one immutable saved report and preview delivery. Physical-device and store distribution checks are unverified. |
+| Local inference, avatars and mail | Passed, synthetic integration | The authenticated services ran a real local text model and an image-model benchmark using fictional art. The [operations suite](../test/pilot-operations.test.js) checks payload validation, draft expiry, failed replacement and restart-safe delivery. Approved avatar weights, production host and provider, consent eligibility and store checks remain release gates. |
 
 Use only synthetic families until all release gates are verified and invitations are authorized.

@@ -433,8 +433,8 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", [
-      "default-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:",
+      "default-src 'self'", "style-src 'self' 'unsafe-inline'",
+      "font-src 'self'", "img-src 'self' data:",
       "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"
     ].join("; "));
     try {
@@ -509,8 +509,8 @@ if (require.main === module) {
     mailPreview: Boolean(config.mail.previewDir),
     avatarMode: config.avatar.mode,
     renderAvatar: avatarRenderer(config.avatar),
-    interpretBrief: localBriefInterpreter(config.pilot?.inferenceOrigin),
-    recommendGame: localGameRecommender(config.pilot?.inferenceOrigin),
+    interpretBrief: localBriefInterpreter(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
+    recommendGame: localGameRecommender(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
     pilotProvider: config.pilot && (
       config.mail.previewDir ? previewProvider(config.mail.previewDir)
         : config.mail.localOrigin && localMailProvider(config.mail.localOrigin, config.mail.localToken)

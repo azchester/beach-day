@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { randomBytes, randomUUID } = require("node:crypto");
+const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const { mkdtemp, readdir, readFile, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
@@ -167,6 +167,109 @@ test("Paint keeps original child, date, observations, saved report and mail afte
   assert.equal((await caregiver.request(`/api/parent/live/${quinn.id}`)).result.activities[0].visits, 1);
 });
 
+test("Paint awards each threshold once, including with concurrent finishes and date-filtered reports", async t => {
+  const { family, store, worker, inbox } = await fixture(t);
+  const { caregiver, profiles, tablet } = await family("paint-thresholds@example.test");
+  for (const [order, child] of profiles.entries()) {
+    const a = await tablet(child), b = await tablet(child);
+    const upload = async (player, ...attempts) => {
+      const { result } = await player.request("/api/player/sync", { attempts });
+      assert.deepEqual(result.accepted, attempts.map(attempt => attempt.id));
+      return result.progress.paint;
+    };
+    const first = paint(child.id, terminal - 2 * DAY);
+    const second = paint(child.id, terminal - DAY, { counts: { one: 1 } });
+    await upload(a, first, second);
+    const offline = {
+      a: paint(child.id, terminal - 90_000, { counts: { one: 2 } }),
+      b: paint(child.id, terminal - 80_000, { counts: { one: 2 } })
+    };
+    const both = order ? [[b, offline.b], [a, offline.a]] : [[a, offline.a], [b, offline.b]];
+    const [creditedDevice, threshold] = both[0];
+    await upload(...both[0]); // Simulate losing this successful acknowledgement.
+    const afterAccept = (await creditedDevice.request("/api/player/state")).result.progress.paint;
+    assert.ok(afterAccept.acceptedAttemptIds.includes(threshold.id));
+    assert.deepEqual(afterAccept.counts, { one: 3, two: 0, random: 0 });
+    const afterBoth = await upload(...both[1]);
+    assert.deepEqual(afterBoth.counts, { one: 4, two: 0, random: 0 });
+    assert.equal(afterBoth.stage, "two");
+    assert.ok(!afterBoth.acceptedAttemptIds.includes(threshold.id), "only this installation's receipts are returned");
+    await upload(...both[0]);
+    await upload(...both[1]);
+
+    const list = async () => (await caregiver.request(`/api/parent/reports?childId=${child.id}`)).result.reports;
+    const saved = async id => {
+      for (const report of await list()) {
+        const { result } = await caregiver.request(`/api/parent/reports/${report.id}`);
+        if (result.snapshot.activities[0].observations[0].id === id) return result;
+      }
+    };
+    const archive = await saved(threshold.id);
+    assert.match(archive.snapshot.activities[0].observations[0].progression, /three one-type pictures/);
+    assert.equal((await saved(both[1][1].id)).snapshot.activities[0].observations[0].progression, undefined);
+    const live = async () => (await caregiver.request(
+      `/api/parent/live/${child.id}?from=2026-11-29&to=2026-11-29`
+    )).result.activities[0].observations;
+    assert.equal((await live()).filter(observation => observation.progression).length, 1);
+
+    const fourth = paint(child.id, terminal - 60_000, { counts: { one: 4, two: 0 } });
+    fourth.evidence.stageCount = 0;
+    fourth.evidence.previousAttemptId = offline.a.id;
+    const fifth = paint(child.id, terminal - 40_000, { counts: { one: 4, two: 1 }, mismatch: true });
+    const cell = Paint.layout(0)[0];
+    fifth.events.splice(1, 0, { id: uid(), action: "hint", regionId: cell.id, potId: cell.color, shown: true });
+    assert.equal((await upload(a, fourth)).stage, "two");
+    assert.equal((await upload(b, fifth)).stage, "random");
+    assert.equal((await upload(b, fifth)).stage, "random");
+    const finished = await saved(fifth.id);
+    const [observation] = finished.snapshot.activities[0].observations;
+    assert.match(observation.progression, /mix all four label types/);
+    assert.deepEqual(observation.evidence.credit.thresholdAttemptIds, [fourth.id, fifth.id]);
+    assert.equal(observation.evidence.assistedCorrections, 1);
+    assert.equal(Object.values(observation.evidence.byLabelType).reduce((total, type) => total + type.filled, 0), 20);
+    const replay = (await live()).find(item => item.id === fourth.id);
+    assert.equal(replay.evidence.previousAttemptId, offline.a.id);
+    assert.equal(replay.evidence.stageCount, 0);
+    assert.deepEqual((await saved(threshold.id)).snapshot, archive.snapshot);
+    await worker.drain();
+    assert.equal((await inbox()).filter(message => message.includes(`/reports/${finished.id}`)).length, 1);
+    assert.deepEqual(store.pilot.progress(child.id).paint.counts, { one: 4, two: 2, random: 0 });
+    assert.equal((await list()).length, 6);
+  }
+});
+
+test("Paint retries still acknowledge receipts written with the earlier evidence schema", async t => {
+  const { family, file } = await fixture(t);
+  const { caregiver, profiles: [child], tablet } = await family("paint-upgrade@example.test", ["June"]);
+  const player = await tablet(child);
+  const attempt = paint(child.id, terminal - 10_000);
+  const payload = { attempts: [attempt] };
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [attempt.id]);
+  const { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt } = attempt;
+  const layout = Paint.layout(0);
+  const labels = attempt.evidence.labels.map(({ type, id: labelId }) => ({ type, id: labelId }));
+  const matchedLabels = [...new Set(layout.map(region => region.color))].map(pot => labels[pot - 1]);
+  const evidence = { stage: "one", labels, labelTypes: ["numbers"], offered: 20, attempted: 20, filled: 20,
+    firstIndependent: 20, firstAssisted: 0, mistakes: 0, corrections: 0, hints: 0, matchedLabels, activeMs: 2300 };
+  const events = attempt.events.map(event => ({
+    ...event, first: true, match: true, assisted: false, regionSize: layout[event.regionId].size
+  }));
+  const signature = createHash("sha256").update(JSON.stringify({
+    childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events
+  })).digest("hex");
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("UPDATE pilot_attempts SET evidence = ?, signature = ? WHERE id = ?")
+      .run(JSON.stringify(evidence), signature, attempt.id);
+  } finally {
+    db.close();
+  }
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [attempt.id]);
+  const changed = { ...attempt, endedAt: attempt.endedAt + 1 };
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [changed] })).result.rejected, [attempt.id]);
+  assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 1);
+});
+
 function ordinaryBoards(childId, activity, num, round, start, number = 3, visitId = uid()) {
   const activityRun = runId(childId, activity, num);
   return Array.from({ length: number }, (_, index) => ({
@@ -209,7 +312,11 @@ test("Picnic retains both tablets' ordinary evidence and awards one logical fini
       assert.deepEqual(result.acceptedPreferences, [preference.id]);
       await player.request("/api/player/sync", batch);
     }
-    assert.equal((await a.request("/api/player/state")).result.progress[activity].selectedRound, expected);
+    const selected = (await a.request("/api/player/state")).result.progress[activity];
+    assert.equal(selected.selectedRound, expected);
+    assert.deepEqual(selected.roundPreference, {
+      changedAt: terminal - 10000, deviceId: [...devices].sort().at(-1), sequence: 1
+    });
     const { result: live } = await caregiver.request(`/api/parent/live/${child.id}`);
     assert.equal(live.activities[0].visits, 24);
     assert.equal((await caregiver.request(`/api/parent/reports?childId=${child.id}`)).result.reports.length, 1);
@@ -219,11 +326,83 @@ test("Picnic retains both tablets' ordinary evidence and awards one logical fini
     await b.request("/api/player/sync", { attempts: [], preferences: [newer] });
     await a.request("/api/player/sync", { attempts: [], preferences: [older] });
     assert.equal((await b.request("/api/player/state")).result.progress[activity].selectedRound, 3);
+    const [replay] = ordinaryBoards(child.id, activity, 2, 1, terminal - 21_000, 1);
+    replay.outcome = "left";
+    replay.evidence.accepted = 1;
+    replay.evidence.clean = false;
+    const nextRun = (await a.request("/api/player/sync", { attempts: [replay] })).result.progress[activity];
+    assert.equal(nextRun.runNumber, 2);
+    assert.deepEqual(nextRun.clearedRounds, []);
+    assert.equal(nextRun.finished, false);
     const second = [];
     for (let round = 1; round <= 6; round++) second.push(...ordinaryBoards(child.id, activity, 2, round, terminal - 20_000 + round * 2_000));
     assert.equal((await a.request("/api/player/sync", { attempts: second })).result.progress[activity].runNumber, 2);
     assert.equal((await caregiver.request(`/api/parent/reports?childId=${child.id}`)).result.reports.length, 2);
   }
+});
+
+test("Readiness credit uses varied sound classes, basket orders or guest settings and independent destination play", async t => {
+  const { family } = await fixture(t);
+  const { profiles, tablet } = await family("readiness-evidence@example.test", ["Same examples", "Varied examples", "Assisted"]);
+  for (const [index, child] of profiles.entries()) {
+    const varied = index > 0;
+    const player = await tablet(child);
+    for (const activity of ["sound-picture", "picnic-set", "picnic-serve"]) {
+      const source = activity === "sound-picture" ? 2 : 1;
+      const roundsBefore = source === 2 ? ordinaryBoards(child.id, activity, 1, 1, terminal - 90_000) : [];
+      const visitId = uid();
+      const ordinary = ordinaryBoards(child.id, activity, 1, source, terminal - 70_000, 2, visitId);
+      const extras = activity === "sound-picture"
+        ? [{ targets: ["cup"], targetClasses: ["sound-6b"] }, {
+          targets: [varied ? "dog" : "kite"], targetClasses: ["sound-64"] // Server uses the actual word.
+        }]
+        : activity === "picnic-set"
+          ? [{ basketOrder: ["plate", "cup", "fork", "napkin"] }, {
+            basketOrder: varied ? ["cup", "plate", "fork", "napkin"] : ["plate", "cup", "fork", "napkin"]
+          }]
+          : [{ guestExemplar: "crab", guestSeatId: "seat-1" }, { guestExemplar: "crab", guestSeatId: varied ? "seat-2" : "seat-1" }];
+      for (const [i, board] of ordinary.entries()) Object.assign(board.evidence, extras[i], { independent: 4 });
+      const [check] = ordinaryBoards(child.id, activity, 1, source + 2, terminal - 60_000, 1, visitId);
+      Object.assign(check.evidence, {
+        boardType: "readiness", boardInVisit: 3, adaptiveFrom: source, adaptiveTo: source + 2,
+        independent: index === 2 ? 3 : 4
+      });
+      const { result } = await player.request("/api/player/sync", { attempts: [...roundsBefore, ...ordinary, check] });
+      assert.equal(result.progress[activity].nextRequired, index === 1 ? source + 2 : source);
+    }
+  }
+});
+
+test("Crayon attributes foreground time across midnight without repeating the visit or receipt", async t => {
+  const midnight = Date.parse("2026-11-30T00:00:00-05:00");
+  const { family } = await fixture(t, { now: () => midnight + 180_000 });
+  const { caregiver, profiles: [child], tablet } = await family("crayon-midnight@example.test", ["June"]);
+  const player = await tablet(child);
+  const id = uid(), pageId = uid();
+  const visit = {
+    id, runId: id, childId: child.id, activity: "crayon", contentId: "visit", contentVersion: 1,
+    startedAt: midnight - 120_000, endedAt: midnight + 60_000, outcome: "left", events: [],
+    evidence: { receipt: false, activeMs: 180_000,
+      foregroundRanges: [[midnight - 50_000, midnight + 15_000], [midnight + 30_000, midnight + 60_000]] }
+  };
+  const page = { ...visit, id: pageId, runId: pageId, contentId: "page", startedAt: midnight + 60_000,
+    endedAt: midnight + 60_000, outcome: "completed", evidence: { receipt: true, visitId: id, activeMs: 0 } };
+  const payload = { attempts: [visit, page] };
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
+  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
+  const day = async date => (await caregiver.request(
+    `/api/parent/live/${child.id}?from=${date}&to=${date}`
+  )).result.activities[0];
+  const sunday = await day("2026-11-29"), monday = await day("2026-11-30");
+  assert.deepEqual([sunday.visits, sunday.activeMs, sunday.completed], [1, 50_000, 0]);
+  assert.deepEqual([monday.visits, monday.activeMs, monday.completed], [0, 45_000, 1]);
+  assert.equal("foregroundRanges" in sunday.observations[0].evidence, false);
+  assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 1);
+  const invalid = { ...visit, id: uid(), evidence: { foregroundRanges: [
+    [midnight - 30_000, midnight + 30_000], [midnight + 15_000, midnight + 60_000]
+  ] } };
+  invalid.runId = invalid.id;
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [invalid] })).result.rejected, [invalid.id]);
 });
 
 test("Weekly snapshot stays fixed after late Sunday upload, clock validation and zone correction", async t => {

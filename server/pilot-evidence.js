@@ -2,6 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const Paint = require("../paint");
+const SoundContent = require("../sound-hunt-content");
 
 const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/;
 const ACTIVITY = Object.freeze({
@@ -25,6 +26,18 @@ const safeId = value => typeof value === "string" && SAFE_ID.test(value);
 const safeIds = (values, limit = 32) => Array.isArray(values) ? values.slice(0, limit).filter(
   value => typeof value === "string" && safeId(value.replaceAll(":", "-"))
 ) : [];
+const soundClasses = new Map(SoundContent.words.map(({ id, phoneme }) => [
+  id, `sound-${Array.from(phoneme, letter => letter.codePointAt(0).toString(16)).join("-")}`
+]));
+const soundLetters = new Set(SoundContent.letters.map(letter => letter.id));
+const picnicGuests = new Set(["crab", "shell", "castle", "starfish"]);
+const picnicItems = new Set(["plate", "napkin", "cup", "fork"]);
+
+function soundTargetClasses(activity, targets) {
+  if (activity === "sound-picture") return targets.map(id => soundClasses.get(id)).filter(Boolean);
+  if (activity === "sound-letter") return targets.filter(id => soundLetters.has(id));
+  return [];
+}
 
 function runId(childId, activity, runNumber) {
   const scope = activity.startsWith("picnic-") ? "picnic" : "sound";
@@ -47,10 +60,15 @@ function paintEvidence(raw, events, scene) {
   if (labelTypes.length !== expectedTypes || (raw.stage === "two" && labels.filter(label => label.type === labels[0].type).length !== 4)) return null;
   const regions = Paint.layout(index);
   const filled = new Set();
-  const attempted = new Set();
-  const helped = new Set();
+  const attempted = new Map();
+  const helped = new Map();
   const matched = new Set();
-  const measurements = { firstIndependent: 0, firstAssisted: 0, mistakes: 0, corrections: 0, hints: 0 };
+  const measurements = { firstIndependent: 0, firstAssisted: 0, mistakes: 0, corrections: 0, hints: 0,
+    independentCorrections: 0, assistedCorrections: 0 };
+  const byLabelType = Object.fromEntries(labelTypes.map(type => [
+    type, { offered: 0, attempted: 0, filled: 0, ...measurements }
+  ]));
+  for (const region of regions) byLabelType[labels[region.color - 1].type].offered++;
   const stored = [];
   for (const event of events) {
     const { id, action, regionId, potId } = event;
@@ -60,23 +78,36 @@ function paintEvidence(raw, events, scene) {
     }
     if (!integer(regionId, 0, regions.length - 1) || !integer(potId, 1, 8) || filled.has(regionId)) return null;
     const match = regions[regionId].color === potId;
+    const type = byLabelType[labels[regions[regionId].color - 1].type];
     if (action === "hint" && match && event.shown === true) {
       measurements.hints++;
-      helped.add(regionId);
+      type.hints++;
+      helped.set(regionId, id);
       stored.push({ id, action, regionId, potId, shown: true });
       continue;
     }
     if (action !== "response") return null;
-    const first = !attempted.has(regionId);
+    const responseOrder = (attempted.get(regionId) || 0) + 1;
+    const first = responseOrder === 1;
     const wasHelped = helped.has(regionId);
-    attempted.add(regionId);
+    if (first) type.attempted++;
+    attempted.set(regionId, responseOrder);
+    let metric = "mistakes";
     if (match) {
       filled.add(regionId);
       matched.add(potId);
-      if (first) measurements[wasHelped ? "firstAssisted" : "firstIndependent"]++;
-      else measurements.corrections++;
-    } else measurements.mistakes++;
-    stored.push({ id, action, regionId, potId, first, match, assisted: wasHelped, regionSize: regions[regionId].size });
+      type.filled++;
+      if (first) metric = wasHelped ? "firstAssisted" : "firstIndependent";
+      else {
+        measurements.corrections++;
+        type.corrections++;
+        metric = wasHelped ? "assistedCorrections" : "independentCorrections";
+      }
+    }
+    measurements[metric]++;
+    type[metric]++;
+    stored.push({ id, action, regionId, potId, first, match, assisted: wasHelped, regionSize: regions[regionId].size,
+      responseOrder, corrected: match && !first, ...(match && wasHelped ? { hintEventId: helped.get(regionId) } : {}) });
   }
   return {
     complete: filled.size === regions.length,
@@ -84,7 +115,10 @@ function paintEvidence(raw, events, scene) {
     evidence: {
       stage: raw.stage, labels: labels.map(({ type, id }) => ({ type, id })), labelTypes,
       offered: regions.length, attempted: attempted.size, filled: filled.size, ...measurements,
-      matchedLabels: [...matched].map(pot => ({ type: labels[pot - 1].type, id: labels[pot - 1].id }))
+      matchedLabels: [...matched].map(pot => ({ type: labels[pot - 1].type, id: labels[pot - 1].id })),
+      regions: regions.map(({ id, color, size }) => ({ id, potId: color, size })), byLabelType,
+      ...(integer(raw.stageCount, 0, 1_000_000) ? { stageCount: raw.stageCount } : {}),
+      ...(isUuid(raw.previousAttemptId) ? { previousAttemptId: raw.previousAttemptId } : {})
     }
   };
 }
@@ -99,12 +133,18 @@ function runBoardEvidence(raw, attempt) {
   if (runId(childId, activity, raw.runNumber) !== attempt.runId) return null;
   if (raw.runNumber > 1 && runId(childId, activity, raw.runNumber - 1) !== predecessorRunId) return null;
   if (!integer(raw.opportunities, 1, 32) || !integer(raw.accepted, 0, raw.opportunities)) return null;
+  const targets = safeIds(raw.targets, 2);
+  const basketOrder = safeIds(raw.basketOrder, 4);
   const evidence = {
     runNumber: raw.runNumber, visitId: raw.visitId, boardInVisit: raw.boardInVisit, round,
     boardType: raw.boardType, opportunities: raw.opportunities, accepted: raw.accepted,
     mistakes: count(raw.mistakes), hints: count(raw.hints),
     clean: raw.clean === true && raw.mistakes === 0 && raw.accepted === raw.opportunities,
-    firstIndependent: count(raw.independent, raw.accepted), targets: safeIds(raw.targets, 2),
+    firstIndependent: count(raw.independent, raw.accepted), targets,
+    ...(activity.startsWith("sound-") && Array.isArray(raw.targetClasses) ? { targetClasses: soundTargetClasses(activity, targets) } : {}),
+    ...(activity === "picnic-serve" && picnicGuests.has(raw.guestExemplar) ? { guestExemplar: raw.guestExemplar } : {}),
+    ...(activity === "picnic-serve" && safeId(raw.guestSeatId) ? { guestSeatId: raw.guestSeatId } : {}),
+    ...(activity === "picnic-set" && new Set(basketOrder).size === 4 && basketOrder.every(item => picnicItems.has(item)) ? { basketOrder } : {}),
     seatsCompleted: safeIds(raw.seatsCompleted, 5), requiredZones: safeIds(raw.requiredZones),
     guidance: safeId(raw.guidance) ? raw.guidance : null,
     gesture: ["tap", "drag"].includes(raw.gesture) ? raw.gesture : null
@@ -115,6 +155,72 @@ function runBoardEvidence(raw, attempt) {
     evidence.adaptiveTo = raw.adaptiveTo;
   }
   return { complete: raw.accepted === raw.opportunities, evidence };
+}
+
+function crayonEvidence(raw, attempt) {
+  const { contentId, startedAt, endedAt, runId: logicalRun, id } = attempt;
+  if (contentId === "page" && raw.receipt === true && isUuid(raw.visitId) && logicalRun === id) {
+    return { complete: true, evidence: { receipt: true, visitId: raw.visitId }, activeMs: 0 };
+  }
+  if (contentId !== "visit" || raw.receipt === true) return null;
+  const evidence = { receipt: false, visitId: id };
+  const ranges = raw.foregroundRanges;
+  if (ranges === undefined) return { complete: false, evidence };
+  if (!Array.isArray(ranges) || ranges.length > 1500) return null;
+  let previousEnd = startedAt;
+  let activeMs = 0;
+  for (const range of ranges) {
+    if (!Array.isArray(range) || range.length !== 2 ||
+      !integer(range[0], previousEnd, endedAt) || !integer(range[1], range[0] + 1, endedAt)) return null;
+    activeMs += range[1] - range[0];
+    previousEnd = range[1];
+  }
+  return { complete: false, activeMs, evidence: { ...evidence, foregroundRanges: ranges } };
+}
+
+function measuredCounts(raw, fields, max = 10_000) {
+  return Object.fromEntries(fields.flatMap(field => integer(raw[field], 0, max) ? [[field, raw[field]]] : []));
+}
+
+function pathEvidence(raw) {
+  const cells = measuredCounts(raw, ["startCell", "goalCell", "entranceCell", "finalCell"], 23);
+  const obstacles = Array.isArray(raw.obstacles) ? raw.obstacles.slice(0, 9).flatMap(obstacle => {
+    if (!integer(obstacle?.cell, 0, 23) || !["rock", "water"].includes(obstacle.type) ||
+      !["opening", "carried", "added"].includes(obstacle.origin)) return [];
+    return [{ cell: obstacle.cell, type: obstacle.type, origin: obstacle.origin }];
+  }) : null;
+  const checkOutcome = raw.hardCheck && ["incomplete", "supported", "passed"].includes(raw.checkOutcome)
+    ? raw.checkOutcome : null;
+  return {
+    complete: cells.finalCell === undefined || cells.goalCell === undefined || cells.finalCell === cells.goalCell,
+    evidence: {
+      round: raw.round, hints: count(raw.hints), moves: count(raw.moves), shortest: count(raw.shortest),
+      guided: raw.guided === true, hardCheck: raw.hardCheck === true, obstacleTaps: count(raw.obstacleTaps),
+      ...cells, ...measuredCounts(raw, ["layout", "guidedSteps", "invalidTaps", "ignoredTaps", "revisits", "extraMoves"]),
+      ...(["opening", "detour", "check"].includes(raw.role) ? { role: raw.role } : {}),
+      ...(obstacles ? { obstacles } : {}), ...(checkOutcome ? { checkOutcome } : {}),
+      ...(Array.isArray(raw.checkAttempts) ? { checkAttempts: raw.checkAttempts.slice(0, 2).filter(isUuid) } : {})
+    }
+  };
+}
+
+function tidyEvidence(raw) {
+  const task = measuredCounts(raw, ["opportunities", "accepted", "attempted"], 6);
+  const attributes = Array.isArray(raw.attributes) ? raw.attributes.slice(0, 2).filter(
+    attribute => ["kind", "color", "size"].includes(attribute)
+  ) : null;
+  const cue = raw.practiceCue;
+  return {
+    complete: task.opportunities === undefined || task.accepted === task.opportunities,
+    evidence: {
+      round: raw.round, circuit: raw.circuit, group: count(raw.group, 1000) || 1,
+      mistakes: count(raw.mistakes), practice: raw.practice === true, ...task,
+      ...measuredCounts(raw, ["hints", "cancellations", "firstIndependent", "firstAssisted", "independentCorrections", "assistedCorrections"]),
+      ...(safeId(raw.collectionId) ? { collectionId: raw.collectionId } : {}),
+      ...(attributes ? { attributes } : {}),
+      ...(raw.practice && safeId(cue?.itemId) && safeId(cue?.poolId) ? { practiceCue: { itemId: cue.itemId, poolId: cue.poolId } } : {})
+    }
+  };
 }
 
 function validatedAttempt(attempt, now) {
@@ -136,29 +242,22 @@ function validatedAttempt(attempt, now) {
   } else if (activity.startsWith("picnic-") || activity.startsWith("sound-")) {
     verified = runBoardEvidence(raw, attempt);
   } else if (activity === "crayon") {
-    if (!["visit", "page"].includes(contentId) || (contentId === "page" && !isUuid(raw.visitId))) return null;
-    if (contentId === "visit" && raw.receipt === true) return null;
-    verified = { complete: contentId === "page" && raw.receipt === true && logicalRun === id,
-      evidence: { receipt: raw.receipt === true, visitId: contentId === "page" ? raw.visitId : id } };
+    verified = crayonEvidence(raw, attempt);
   } else if (activity === "puzzle" && [9, 16, 25].includes(raw.pieces)) {
     verified = { complete: true, evidence: {
       pieces: raw.pieces, hints: count(raw.hints), largestGroup: count(raw.largestGroup, raw.pieces),
-      joins: count(raw.joins, raw.pieces - 1), previews: count(raw.previews), tidyUses: count(raw.tidyUses)
+      joins: count(raw.joins, raw.pieces - 1), previews: count(raw.previews), tidyUses: count(raw.tidyUses),
+      ...(["gallery", "continue", "retry"].includes(raw.entry) ? { entry: raw.entry } : {}),
+      ...(isUuid(raw.previousAttemptId) ? { previousAttemptId: raw.previousAttemptId } : {}),
+      ...(integer(raw.assistedJoins, 0, raw.pieces - 1) ? { assistedJoins: raw.assistedJoins } : {})
     } };
   } else if (activity === "path" && integer(raw.round, 1, 9)) {
-    verified = { complete: true, evidence: {
-      round: raw.round, hints: count(raw.hints), moves: count(raw.moves), shortest: count(raw.shortest),
-      guided: raw.guided === true, hardCheck: raw.hardCheck === true, obstacleTaps: count(raw.obstacleTaps)
-    } };
+    verified = pathEvidence(raw);
   } else if (activity === "tidy" && integer(raw.round, 1, 4) && integer(raw.circuit, 1, 3)) {
-    verified = {
-      complete: true,
-      evidence: { round: raw.round, circuit: raw.circuit, group: count(raw.group, 1000) || 1,
-        mistakes: count(raw.mistakes), practice: raw.practice === true }
-    };
+    verified = tidyEvidence(raw);
   }
   if (!verified || (outcome === "completed" && !verified.complete) || (activity === "paint" && verified.complete && outcome !== "completed")) return null;
-  const evidence = { ...verified.evidence, activeMs: count(raw.activeMs, attempt.endedAt - attempt.startedAt) };
+  const evidence = { ...verified.evidence, activeMs: verified.activeMs ?? count(raw.activeMs, attempt.endedAt - attempt.startedAt) };
   const storedEvents = verified.events || (activity === "crayon" ? [] : events.filter(event => safeId(event.action)).map(event => {
     const allowed = Object.fromEntries(["itemId", "targetId", "slotId", "seatId", "outcome", "gesture", "soundId", "letterId"].flatMap(
       key => typeof event[key] === "string" && SAFE_ID.test(event[key]) ? [[key, event[key]]] : []
@@ -167,10 +266,22 @@ function validatedAttempt(attempt, now) {
       id: event.id, action: event.action, ...allowed,
       ...(integer(event.response, 1, 500) ? { response: event.response } : {}),
       ...(typeof event.corrected === "boolean" ? { corrected: event.corrected } : {}),
-      ...(typeof event.assisted === "boolean" ? { assisted: event.assisted } : {})
+      ...(typeof event.assisted === "boolean" ? { assisted: event.assisted } : {}),
+      ...(activity === "puzzle" && isUuid(event.dropId) ? { dropId: event.dropId } : {}),
+      ...(activity === "puzzle" && integer(event.groupSize, 1, 25) ? { groupSize: event.groupSize } : {}),
+      ...(activity === "puzzle" && event.action === "join" && event.outcome === "assisted" &&
+        events.some(hint => hint.id === event.hintEventId && hint.action === "hint") ? { hintEventId: event.hintEventId } : {}),
+      ...(activity === "path" ? {
+        ...measuredCounts(event, ["origin", "target"], 23),
+        ...measuredCounts(event, ["guidanceCount"]),
+        ...(["sand", "rock", "water", "bucket"].includes(event.targetKind) ? { targetKind: event.targetKind } : {}),
+        ...(["guided", "regular"].includes(event.mode) ? { mode: event.mode } : {}),
+        ...Object.fromEntries(["adjacent", "followedCue", "revisit"].flatMap(field =>
+          typeof event[field] === "boolean" ? [[field, event[field]]] : []))
+      } : {})
     };
   }));
   return { ...attempt, contentId, evidence, events: storedEvents };
 }
 
-module.exports = { ACTIVITY, DAY, UUID, isUuid, integer, runId, validatedAttempt };
+module.exports = { ACTIVITY, DAY, UUID, isUuid, integer, runId, soundTargetClasses, validatedAttempt };

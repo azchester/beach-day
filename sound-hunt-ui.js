@@ -2,6 +2,7 @@
   "use strict";
   const { PICTURE, LETTER } = window.SoundHunt;
   const titles = { [PICTURE]: "Match pictures", [LETTER]: "Match letters" };
+  const defaultAvatar = "assets/kid.png";
   const local = new Map();
   let current;
 
@@ -31,6 +32,13 @@
   function stopSpeech(game) {
     game.audio?.pause();
     game.audio = null;
+    game.playingSpeaker?.removeAttribute("data-playing");
+    game.playingSpeaker = null;
+  }
+
+  function stopDrag(game) {
+    game.drag?.ghost.remove();
+    game.drag = null;
   }
 
   function muteObserver(event) {
@@ -55,6 +63,7 @@
   function close() {
     if (!current) return;
     stopSpeech(current);
+    stopDrag(current);
     end(current, "left");
     current.screen.replaceChildren();
     document.removeEventListener("click", muteObserver);
@@ -83,6 +92,7 @@
   function picker(game) {
     end(game, "left");
     stopSpeech(game);
+    stopDrag(game);
     game.board = null;
     game.activity = null;
     game.visit = null;
@@ -95,14 +105,15 @@
 
   async function newRun(game) {
     const previous = game.run;
+    const activity = game.activity;
     const number = previous.number + 1;
-    const id = await SoundHunt.runId(game.childId, game.activity, number);
-    if (game !== current || previous !== game.run) return;
+    const id = await SoundHunt.runId(game.childId, activity, number);
+    if (game !== current || previous !== game.run || activity !== game.activity) return;
     game.run = {
       id, number, predecessor: previous.id, selected: 1, done: false,
       cleared: new Set(), unlocked: new Set(previous.unlocked)
     };
-    local.set(`${game.childId}:${game.activity}`, game.run);
+    local.set(`${game.childId}:${activity}`, game.run);
     selectLevel(game, 1);
   }
 
@@ -126,6 +137,7 @@
       } else if (run.number === remote.runNumber) {
         for (const round of remote.clearedRounds || []) run.cleared.add(round);
         for (const round of remote.unlockedRounds || []) run.unlocked.add(round);
+        if (remote.roundPreference && run.unlocked.has(remote.selectedRound)) run.selected = remote.selectedRound;
         run.done ||= Boolean(remote.finished);
       }
       if (current !== game || game.activity !== activity) return;
@@ -144,6 +156,7 @@
 
   function selectLevel(game, level) {
     stopSpeech(game);
+    stopDrag(game);
     end(game, "left");
     game.run.selected = level;
     game.pilot?.preference?.(game.activity, "round", level);
@@ -153,15 +166,18 @@
 
   function nextBoard(game, level, offer) {
     stopSpeech(game);
+    stopDrag(game);
     const mode = offer?.kind || "ordinary";
-    const board = SoundHunt.createBoard(game.activity, level, { previous: game.board?.signature, requested: offer?.requested });
+    const previous = game.board?.signature;
+    const board = SoundHunt.createBoard(game.activity, level, { previous, requested: offer?.requested, contrast: offer?.contrast })
+      || SoundHunt.createBoard(game.activity, level, { previous });
     game.board = board;
     game.offer = offer || null;
     game.hint = null;
-    game.drag = null;
     if (!board) {
       render(game);
       game.status.textContent = "No board is available. Try another level or return to Games.";
+      game.actions.append(button("↻ Try another board", () => nextBoard(game, level, offer)));
       return;
     }
     game.attempt = game.pilot?.begin(game.activity, {
@@ -187,20 +203,35 @@
     }
     const audio = new Audio(entry.audio);
     game.audio = audio;
+    game.playingSpeaker = control;
+    audio.addEventListener("ended", () => {
+      if (game.audio === audio) stopSpeech(game);
+    }, { once: true });
     try {
       await audio.play();
       if (current !== game || game.board !== board || game.audio !== audio) return;
       control.textContent = "▶";
+      control.setAttribute("data-playing", "true");
+      if (game.status.dataset.audio === "failed") {
+        game.status.textContent = "";
+        delete game.status.dataset.audio;
+        game.actions.querySelector("[data-audio-retry]")?.remove();
+      }
       record(game, { ...info, outcome: "played" });
     } catch {
       if (current !== game || game.board !== board || game.audio !== audio) return;
       control.textContent = "↻";
       game.status.textContent = "Could not play the clip. Try the speaker again.";
+      game.status.dataset.audio = "failed";
       record(game, { ...info, outcome: "failed" });
-      if (!board.complete) game.actions.replaceChildren(button("↻ Get another board", () => {
-        end(game, "interrupted");
-        nextBoard(game, board.level, game.offer);
-      }));
+      if (!board.complete && !game.actions.querySelector("[data-audio-retry]")) {
+        const retry = button("↻ Get another board", () => {
+          end(game, "interrupted");
+          nextBoard(game, board.level, game.offer);
+        });
+        retry.dataset.audioRetry = "true";
+        game.actions.append(retry);
+      }
     }
   }
 
@@ -248,8 +279,10 @@
   }
 
   function addDrag(game, node, word) {
+    const board = game.board;
+    const isCurrent = () => current === game && game.board === board && node.isConnected;
     node.addEventListener("pointerdown", event => {
-      if (game.drag || !event.isPrimary || event.button !== 0) return;
+      if (!isCurrent() || game.drag || !event.isPrimary || event.button !== 0) return;
       node.setPointerCapture(event.pointerId);
       const ghost = picture(word);
       ghost.classList.add("hunt-ghost");
@@ -259,14 +292,13 @@
       game.screen.append(ghost);
     });
     node.addEventListener("pointermove", event => {
-      if (game.drag?.id !== event.pointerId) return;
+      if (!isCurrent() || game.drag?.id !== event.pointerId) return;
       game.drag.ghost.style.left = `${event.clientX}px`;
       game.drag.ghost.style.top = `${event.clientY}px`;
     });
     function release(event, canceled) {
-      if (game.drag?.id !== event.pointerId) return;
-      game.drag.ghost.remove();
-      game.drag = null;
+      if (!isCurrent() || game.drag?.id !== event.pointerId) return;
+      stopDrag(game);
       const targets = [...game.targets.children];
       const index = canceled ? -1 : targets.findIndex(target => {
         const zone = target.getBoundingClientRect();
@@ -278,7 +310,7 @@
     node.addEventListener("pointercancel", event => release(event, true));
     node.addEventListener("lostpointercapture", event => release(event, true));
     node.addEventListener("keydown", event => {
-      if (!["1", "2"].includes(event.key)) return;
+      if (!isCurrent() || !["1", "2"].includes(event.key)) return;
       event.preventDefault();
       commit(game, word.id, Number(event.key) - 1);
     });
@@ -287,6 +319,7 @@
   function render(game) {
     const heading = make("header", "", "hunt-heading");
     const avatar = button("", () => {
+      if (game.drag) return;
       const hint = SoundHunt.hint(game.board);
       if (!hint) return;
       game.hint = hint;
@@ -295,9 +328,11 @@
     }, "hunt-avatar");
     avatar.setAttribute("aria-label", "Show a sound match");
     const image = make("img");
-    image.src = game.avatar || "assets/kid.png";
+    image.src = game.avatar || defaultAvatar;
     image.alt = "";
-    image.addEventListener("error", () => { image.src = "assets/kid.png"; }, { once: true });
+    image.addEventListener("error", () => {
+      if (image.getAttribute("src") !== defaultAvatar) image.src = defaultAvatar;
+    });
     avatar.append(image);
     heading.append(button("‹ Sound Hunt", () => picker(game)), make("h2", titles[game.activity]), button("‹ Games", () => goGames(game)));
     if (game.board) heading.append(avatar);
@@ -342,8 +377,8 @@
     if (!first || !second) return null;
     if (level >= 2 && level <= 4 && first.clean && second.clean && !first.hints && !second.hints &&
       new Set([...first.targets, ...second.targets]).size >= 2) return { kind: "readiness", from: level, to: level + 2 };
-    const sharedError = first.errors.find(error => second.errors.includes(error));
-    if (sharedError) return { kind: "practice", from: level, to: 1, requested: [sharedError] };
+    const sharedError = second.errors.find(error => first.errors.some(prior => prior.target === error.target));
+    if (sharedError) return { kind: "practice", from: level, to: 1, requested: [sharedError.target], contrast: sharedError.item };
     return null;
   }
 
@@ -369,9 +404,9 @@
         }
       }
       const matchingKey = target => game.activity === PICTURE ? target.phoneme : target.id;
-      const errors = board.events.filter(event => event.outcome.startsWith("wrong")).map(event =>
-        matchingKey(board.targets.find(target => target.id === event.targetId))
-      );
+      const errors = board.events.filter(event => event.outcome.startsWith("wrong")).map(event => ({
+        target: matchingKey(board.targets.find(target => target.id === event.targetId)), item: event.itemId
+      }));
       visit.recent.push({ ...evidence, targets: board.targets.map(matchingKey), errors });
     } else if (offer.kind === "readiness" && evidence.clean && !evidence.hints && evidence.independent === evidence.opportunities) {
       for (let level = offer.from; level <= offer.to; level++) run.unlocked.add(level);
@@ -407,5 +442,12 @@
     picker(current);
   }
 
-  window.SoundHuntUI = { open, close };
+  function setAvatar(src) {
+    if (!current) return;
+    current.avatar = src;
+    const image = current.screen.querySelector(".hunt-avatar img");
+    if (image && image.getAttribute("src") !== (src || defaultAvatar)) image.src = src || defaultAvatar;
+  }
+
+  window.SoundHuntUI = { open, close, setAvatar };
 })();

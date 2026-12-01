@@ -24,6 +24,28 @@ async function main() {
   trackErrors(tablet);
   const notes = [];
 
+  // Start with an existing queue encryption key, as on a returning browser tablet.
+  await tablet.goto(origin + "/?tablet=1");
+  await tablet.evaluate(async () => {
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    const database = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("snapdly-play-queue", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("records", { keyPath: "id" });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction("records", "readwrite");
+        transaction.objectStore("records").add({ id: "storage-key", key });
+        transaction.oncomplete = resolve;
+        transaction.onabort = () => reject(transaction.error);
+      });
+    } finally {
+      database.close();
+    }
+  });
+
   async function signIn(page, path) {
     await page.goto(origin + path);
     await page.getByLabel("Email address", { exact: true }).fill(email);

@@ -2,6 +2,7 @@
   "use strict";
   const backend = new URL(document.querySelector('meta[name="snapdly-backend"]').content);
   const webFetch = window.fetch.bind(window);
+  let restoreSession;
 
   window.SnapdlyNative = true;
   window.fetch = async (input, options = {}) => {
@@ -12,6 +13,11 @@
     if (options.signal?.aborted) throw options.signal.reason;
     const client = window.Capacitor?.Plugins?.CapacitorHttp;
     if (!client) throw new Error("Native network bridge is unavailable");
+    const session = window.Capacitor.getPlatform() === "ios" ? window.Capacitor.Plugins.SnapdlyQueueCipher : null;
+    if (session) await (restoreSession ||= session.restoreSession().catch(error => {
+      restoreSession = null;
+      throw error;
+    }));
     const headers = Object.fromEntries(new Headers(options.headers));
     headers.Origin = backend.origin;
     const method = options.method || "GET";
@@ -24,6 +30,9 @@
       responseType: binary ? "arraybuffer" : "json"
     });
     const result = await request;
+    if (session && (result.headers?.["set-cookie"] || (url.pathname === "/api/player/state" && [401, 403].includes(result.status)))) {
+      await session.persistSession({ clear: url.pathname === "/api/logout" || [401, 403].includes(result.status) });
+    }
     const content = binary && result.status === 200
       ? Uint8Array.from(atob(result.data), value => value.charCodeAt(0))
       : typeof result.data === "string" ? result.data : JSON.stringify(result.data);

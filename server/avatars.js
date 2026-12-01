@@ -47,7 +47,7 @@ async function normalizeAvatar(bytes) {
   return input.resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true }).png().toBuffer();
 }
 
-function avatarRenderer({ mode, apiKey, localOrigin }, fetchImage = fetch) {
+function avatarRenderer({ mode, apiKey, localOrigin, localToken }, fetchImage = fetch) {
   if (mode === "sample") {
     const samples = ["kid-look.png", "kid-cele-1.png", "kid-think.png", "kid-cele-3.png"];
     let index = 0;
@@ -56,7 +56,8 @@ function avatarRenderer({ mode, apiKey, localOrigin }, fetchImage = fetch) {
   if (mode === "local") {
     return async function renderLocal(photo, signal) {
       const response = await fetchImage(`${localOrigin}/v1/avatar`, {
-        method: "POST", redirect: "error", headers: { "Content-Type": "image/jpeg", Accept: "image/png" }, body: photo, signal
+        method: "POST", redirect: "error", headers: { "Content-Type": "image/jpeg", Accept: "image/png",
+          ...(localToken ? { Authorization: `Bearer ${localToken}` } : {}) }, body: photo, signal
       });
       const maxBytes = 8 * 1024 * 1024;
       if (!response.ok || !response.body || response.headers.get("content-type") !== "image/png") {
@@ -65,12 +66,16 @@ function avatarRenderer({ mode, apiKey, localOrigin }, fetchImage = fetch) {
       }
       const chunks = [];
       let length = 0;
-      for await (const chunk of response.body) {
-        length += chunk.length;
-        if (length > maxBytes) throw new Error("The local illustration is too large.");
-        chunks.push(chunk);
+      try {
+        for await (const chunk of response.body) {
+          chunks.push(chunk);
+          length += chunk.length;
+          if (length > maxBytes) throw new Error("The local illustration is too large.");
+        }
+        return Buffer.concat(chunks);
+      } finally {
+        for (const chunk of chunks) chunk.fill(0);
       }
-      return Buffer.concat(chunks);
     };
   }
   if (mode !== "openai") return null;

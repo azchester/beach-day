@@ -4,6 +4,15 @@
   const MAX_BATCH = 12;
   const retryDelay = 8000;
   const idleLimit = 30000;
+  const queueLifetime = 90 * 86400000;
+
+  function laterPreference(next, previous) {
+    if (!next) return false;
+    if (!previous) return true;
+    if (next.changedAt !== previous.changedAt) return next.changedAt > previous.changedAt;
+    if (next.deviceId !== previous.deviceId) return next.deviceId > previous.deviceId;
+    return next.sequence > previous.sequence;
+  }
 
   function openQueue() {
     return new Promise((resolve, reject) => {
@@ -24,16 +33,17 @@
     });
   }
 
-  async function storageKey(db) {
-    const existing = await queueRequest(db, "readonly", store => store.get("storage-key"));
-    if (existing) return existing.key;
+  async function storageKey(db, create = true) {
+    const readKey = () => queueRequest(db, "readonly", store => store.get("storage-key"));
+    const existing = await readKey();
+    if (existing || !create) return existing?.key;
     const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
     try {
       await queueRequest(db, "readwrite", store => store.add({ id: "storage-key", key }));
       return key;
-    } catch {
-      const winningKey = await queueRequest(db, "readonly", store => store.get("storage-key"));
-      if (!winningKey) throw new Error("Local queue key could not be created");
+    } catch (error) {
+      const winningKey = await readKey();
+      if (!winningKey) throw error;
       return winningKey.key;
     }
   }
@@ -44,6 +54,7 @@
     db: null,
     pending: new Map(),
     active: new Map(),
+    writingPreferences: new Map(),
     serverProgress: {},
     operation: null,
     blocked: false,
@@ -66,16 +77,27 @@
     },
     async openStorage() {
       if (!api.db) api.db = await openQueue();
-      if (!api.key) api.key = await storageKey(api.db);
+      if (api.key || api.nativeCipher) return;
+      if (root.Capacitor?.getPlatform() === "ios") {
+        const cipher = root.Capacitor.Plugins.SnapdlyQueueCipher;
+        await cipher.prepare();
+        api.key = await storageKey(api.db, false);
+        api.nativeCipher = cipher;
+      } else {
+        api.key = await storageKey(api.db);
+      }
     },
     async clearStorage() {
       await api.openStorage();
       await Promise.allSettled(api.writeChains.values());
       await queueRequest(api.db, "readwrite", store => store.clear());
+      await api.nativeCipher?.clear();
+      api.nativeCipher = null;
       api.key = null;
       api.device = null;
       api.pending.clear();
       api.active.clear();
+      api.writingPreferences.clear();
     },
     async requestState() {
       return fetch("/api/player/state", { cache: "no-store", signal: AbortSignal.timeout(5000) });
@@ -100,6 +122,9 @@
         return;
       }
       api.device = state.deviceId;
+      api.pending.clear();
+      api.active.clear();
+      api.writingPreferences.clear();
       const records = await queueRequest(api.db, "readonly", store => store.getAll());
       for (const encrypted of records) {
         if (encrypted.id === "storage-key") continue;
@@ -124,7 +149,7 @@
     },
     async probe() {
       if (!api.profile) return true;
-      if (api.blocked || !api.key) return false;
+      if (api.blocked || (!api.key && !api.nativeCipher)) return false;
       try {
         const response = await api.requestState();
         if (response.status === 401 || response.status === 403) {
@@ -142,7 +167,8 @@
           location.replace("/?tablet=1");
           return false;
         }
-        api.serverProgress = state.progress || {};
+        api.applyServerProgress(state.progress);
+        document.dispatchEvent(new CustomEvent("pilot-player-state", { detail: state }));
         return true;
       } catch {
         api.status("Reconnect to open a game.");
@@ -150,7 +176,7 @@
       }
     },
     async persist(record) {
-      if (!api.db || api.blocked) return false;
+      if (!api.db || api.blocked || record.deviceId !== api.device) return false;
       try {
         const snapshot = structuredClone(record);
         await api.writeRecord(snapshot);
@@ -165,6 +191,11 @@
       const previous = api.writeChains.get(record.id);
       const write = (async () => {
         await previous?.catch(() => {});
+        if (api.nativeCipher) {
+          const { sealed } = await api.nativeCipher.seal({ text: JSON.stringify(record) });
+          await queueRequest(api.db, "readwrite", store => store.put({ id: record.id, nativeSealed: sealed }));
+          return;
+        }
         const nonce = crypto.getRandomValues(new Uint8Array(12));
         const bytes = new TextEncoder().encode(JSON.stringify(record));
         const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, api.key, bytes);
@@ -177,6 +208,10 @@
       }
     },
     async readRecord(stored) {
+      if (stored.nativeSealed) {
+        const { text } = await api.nativeCipher.open({ sealed: stored.nativeSealed });
+        return JSON.parse(text);
+      }
       if (!stored.sealed) return stored;
       const bytes = await crypto.subtle.decrypt({ name: "AES-GCM", iv: stored.nonce }, api.key, stored.sealed);
       return JSON.parse(new TextDecoder().decode(bytes));
@@ -204,10 +239,28 @@
       api.pending.delete(record.id);
       api.active.delete(record.id);
     },
+    applyServerProgress(progress) {
+      if (!progress) return;
+      const current = api.serverProgress;
+      const next = { ...progress };
+      for (const activity of ["paint", "puzzle"]) {
+        if (next[activity]?.evidenceRevision < current[activity]?.evidenceRevision) next[activity] = current[activity];
+      }
+      for (const activity of Object.keys(next)) {
+        if (laterPreference(current[activity]?.roundPreference, next[activity]?.roundPreference)) {
+          const { roundPreference, selectedRound } = current[activity];
+          next[activity] = { ...next[activity], roundPreference, selectedRound };
+        }
+      }
+      api.serverProgress = next;
+    },
     progress(activity) {
       const server = api.serverProgress[activity] || {};
+      const accepted = new Set(server.acceptedAttemptIds);
+      const oldestUpload = Date.now() - queueLifetime;
       const pending = [...api.pending.values()].filter(record =>
-        record.childId === api.profile?.childId && record.activity === activity
+        record.childId === api.profile?.childId && record.activity === activity &&
+        (record.startedAt ?? record.changedAt) >= oldestUpload && !accepted.has(record.id)
       );
       if (activity === "paint") {
         const counts = { one: 0, two: 0, random: 0, ...server.counts };
@@ -229,6 +282,18 @@
         }
         return { ...server, counts, pieces };
       }
+      if (activity.startsWith("picnic-") || activity.startsWith("sound-")) {
+        let preference = server.roundPreference;
+        let selectedRound = server.selectedRound;
+        for (const record of [...pending, ...api.writingPreferences.values()]) {
+          if (record.activity !== activity || record.childId !== api.profile?.childId || record.field !== "round") continue;
+          if (laterPreference(record, preference)) {
+            selectedRound = record.value;
+            preference = record;
+          }
+        }
+        return { ...server, selectedRound, roundPreference: preference };
+      }
       return server;
     },
     begin(activity, { runId, contentId, contentVersion = 1, evidence = {}, durable = true }) {
@@ -248,16 +313,30 @@
     clocks: new WeakMap(),
     resume(record) {
       if (record?.outcome === "open" && !api.clocks.has(record) && !document.hidden) {
-        api.clocks.set(record, performance.now());
+        api.clocks.set(record, { startedAt: Date.now(), monotonicStart: performance.now() });
       }
     },
     pause(record, checkpoint = true) {
       if (!record || !api.clocks.has(record)) return;
-      const elapsed = performance.now() - api.clocks.get(record);
-      const foreground = record.activity === "puzzle" || record.activity === "crayon";
-      record.evidence.activeMs += foreground ? elapsed : Math.min(elapsed, idleLimit);
+      const clock = api.clocks.get(record);
+      const elapsed = performance.now() - clock.monotonicStart;
+      const now = Date.now();
+      if (record.activity === "crayon" && record.contentId === "visit") {
+        const ranges = record.evidence.foregroundRanges ||= [];
+        const last = ranges.at(-1);
+        const start = Math.max(record.startedAt, clock.startedAt, last?.[1] || 0);
+        const end = Math.min(now, clock.startedAt + Math.floor(elapsed));
+        if (end > start) {
+          if (last?.[1] === start) last[1] = end;
+          else ranges.push([start, end]);
+          record.evidence.activeMs += end - start;
+        }
+      } else {
+        const foreground = record.activity === "puzzle" || record.activity === "crayon";
+        record.evidence.activeMs += foreground ? elapsed : Math.min(elapsed, idleLimit);
+      }
       api.clocks.delete(record);
-      record.lastAt = Date.now();
+      record.lastAt = now;
       if (checkpoint) void api.persist(record);
     },
     touch(record, checkpoint = false) {
@@ -267,8 +346,10 @@
     event(record, event, terminal = false) {
       if (!record || record.outcome !== "open") return;
       api.touch(record);
-      record.events.push({ ...event, id: crypto.randomUUID() });
+      const id = crypto.randomUUID();
+      record.events.push({ ...event, id });
       if (!terminal) void api.persist(record);
+      return id;
     },
     async finish(record, outcome, evidence = {}, completionKey) {
       if (!record) return false;
@@ -277,7 +358,13 @@
         record.outcome = outcome;
         record.endedAt = Math.max(Date.now(), record.startedAt);
         record.evidence = { ...record.evidence, ...evidence };
-        record.evidence.activeMs = Math.min(Math.floor(record.evidence.activeMs), record.endedAt - record.startedAt);
+        if (record.activity === "puzzle") {
+          // Whole milliseconds rounded up preserve the exact timed eligibility boundary.
+          record.evidence.activeMs = Math.min(Math.ceil(record.evidence.activeMs), 86_400_000);
+          record.endedAt = Math.max(record.endedAt, record.startedAt + record.evidence.activeMs);
+        } else {
+          record.evidence.activeMs = Math.min(Math.floor(record.evidence.activeMs), record.endedAt - record.startedAt);
+        }
         if (completionKey) record.completionKey = completionKey;
       }
       const saved = await api.persist(record);
@@ -293,18 +380,25 @@
         id: crypto.randomUUID(), deviceId: api.device, childId: api.profile.childId,
         activity, field, value, changedAt: Date.now(), sequence: ++api.sequence, outcome: "preference"
       };
-      await api.writeRecord({
-        id: "__sequence__", deviceId: api.device, sequence: api.sequence
-      });
-      const saved = await api.persist(record);
-      if (saved) void api.flush();
-      return saved;
+      api.writingPreferences.set(record.id, record);
+      try {
+        await api.writeRecord({ id: "__sequence__", deviceId: record.deviceId, sequence: record.sequence });
+        const saved = await api.persist(record);
+        if (saved) void api.flush();
+        return saved;
+      } catch {
+        api.status("This tablet could not save the round choice. Try again.");
+        return false;
+      } finally {
+        api.writingPreferences.delete(record.id);
+      }
     },
     sequence: 0,
     async drain() {
       if (!api.profile || !api.db || !await api.probe()) return;
       while (api.pending.size && !api.blocked) {
-        const records = [...api.pending.values()].slice(0, MAX_BATCH);
+        const records = [...api.pending.values()].sort((a, b) => (a.startedAt ?? a.changedAt) - (b.startedAt ?? b.changedAt))
+          .slice(0, MAX_BATCH);
         const attempts = records.filter(record => record.outcome !== "preference").map(
           ({ deviceId, lastAt, ...attempt }) => attempt
         );
@@ -321,6 +415,7 @@
         }
         if (!response.ok) throw new Error("Sync failed");
         const result = await response.json();
+        api.applyServerProgress(result.progress);
         const sent = new Set(records.map(record => record.id));
         const settled = [
           ...result.accepted, ...(result.rejected || []),
@@ -330,7 +425,6 @@
           await queueRequest(api.db, "readwrite", store => store.delete(id));
           api.pending.delete(id);
         }
-        api.serverProgress = result.progress || api.serverProgress;
         if (!settled.length) return;
       }
       api.status("");

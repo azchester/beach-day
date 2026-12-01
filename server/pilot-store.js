@@ -5,12 +5,22 @@ const { mkdirSync } = require("node:fs");
 const { dirname } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { ACTIVITY, DAY, isUuid, integer, validatedAttempt } = require("./pilot-evidence");
-const { activityCompletions, gameProgress } = require("./pilot-progress");
+const { activityCompletions, gameProgress, paintCredit, puzzleCredit } = require("./pilot-progress");
 
 const digest = input => createHash("sha256").update(input).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const NOTICE_VERSION = "beach-day-pilot-1";
+
+function attemptSignature(attempt, legacyPaint = false) {
+  let { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events } = attempt;
+  if (legacyPaint) {
+    const { independentCorrections, assistedCorrections, regions, byLabelType, stageCount, previousAttemptId, ...priorEvidence } = evidence;
+    evidence = priorEvidence;
+    events = events.map(({ responseOrder, corrected, hintEventId, ...priorEvent }) => priorEvent);
+  }
+  return digest(JSON.stringify({ childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events }));
+}
 
 function localDate(at, zone) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -226,6 +236,36 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
     sql("INSERT OR REPLACE INTO pilot_zones VALUES (?, ?, ?)").run(householdId, now(), zone);
   }
 
+  function foregroundByDate(householdId, ranges) {
+    const totals = {};
+    if (!ranges.length) return totals;
+    const changes = sql(`SELECT changed_at AS at, zone FROM pilot_zones WHERE household_id = ?
+      AND changed_at > ? AND changed_at < ? ORDER BY changed_at`).all(householdId, ranges[0][0], ranges.at(-1)[1]);
+    let zone = currentZone(householdId, ranges[0][0]);
+    let change = 0;
+    for (const [start, end] of ranges) {
+      let at = start;
+      while (at < end) {
+        while (changes[change]?.at <= at) zone = changes[change++].zone;
+        const day = localDate(at, zone);
+        let limit = Math.min(end, changes[change]?.at ?? end);
+        if (localDate(limit - 1, zone) !== day) {
+          // Find the next civil midnight without assuming a 24-hour day.
+          let lower = at + 1, upper = limit - 1;
+          while (lower < upper) {
+            const middle = Math.floor((lower + upper) / 2);
+            if (localDate(middle, zone) === day) lower = middle + 1;
+            else upper = middle;
+          }
+          limit = lower;
+        }
+        totals[day] = (totals[day] || 0) + limit - at;
+        at = limit;
+      }
+    }
+    return totals;
+  }
+
   function registerHousehold(householdId, zone) {
     transaction(() => {
       sql("INSERT OR IGNORE INTO pilot_accounts VALUES (?, NULL, ?)").run(householdId, now());
@@ -353,7 +393,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
   }
 
   function reads(childId, activity) {
-    const fields = `SELECT id, device_id AS deviceId, activity, run_id AS runId, outcome,
+    const fields = `SELECT id, rowid AS acceptanceOrder, device_id AS deviceId, activity, run_id AS runId, outcome,
       content_id AS contentId, ended_at AS endedAt, accepted_at AS acceptedAt, play_date AS playDate, evidence
       FROM pilot_attempts WHERE child_id = ?`;
     const tail = " ORDER BY ended_at, id";
@@ -361,14 +401,29 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
     return rows.map(row => ({ ...row, evidence: JSON.parse(row.evidence) }));
   }
 
-  function progress(childId) {
+  function progress(childId, deviceId) {
     if (!childId || consent(childId, "core") !== "confirmed") return {};
     const all = reads(childId);
-    const preferences = sql("SELECT activity, value FROM pilot_preferences WHERE child_id = ?").all(childId);
-    const selected = Object.fromEntries(preferences.map(pref => [pref.activity, JSON.parse(pref.value)]));
-    return Object.fromEntries(Object.keys(ACTIVITY).map(activity => [
-      activity, gameProgress(childId, activity, all.filter(row => row.activity === activity), selected[activity])
-    ]));
+    const preferences = sql(`SELECT activity, field, value, changed_at AS changedAt, device_id AS deviceId, sequence
+      FROM pilot_preferences WHERE child_id = ?`).all(childId);
+    const selected = Object.fromEntries(preferences.map(pref => [pref.activity, pref]));
+    const unexpired = now() - 90 * DAY;
+    return Object.fromEntries(Object.keys(ACTIVITY).map(activity => {
+      const attempts = all.filter(row => row.activity === activity);
+      const preference = selected[activity];
+      const state = gameProgress(childId, activity, attempts, preference && JSON.parse(preference.value));
+      if (preference?.field === "round") {
+        const { changedAt, deviceId: preferredDevice, sequence } = preference;
+        state.roundPreference = { changedAt, deviceId: preferredDevice, sequence };
+      }
+      if (deviceId && ["paint", "puzzle"].includes(activity)) {
+        // Recover completion credit when an accepted sync response was lost.
+        state.acceptedAttemptIds = attempts.filter(row => row.deviceId === deviceId &&
+          row.outcome === "completed" && row.acceptedAt >= unexpired).map(row => row.id);
+        state.evidenceRevision = attempts.reduce((revision, row) => Math.max(revision, row.acceptanceOrder), 0);
+      }
+      return [activity, state];
+    }));
   }
 
   function preferenceValue(activity, field, value) {
@@ -406,14 +461,38 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
         const attempt = validatedAttempt(raw, now());
         if (!attempt || !childAllowed(session, attempt.childId)) { rejected.push(raw.id); continue; }
         const { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events } = attempt;
-        const signature = digest(JSON.stringify({ childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events }));
+        const signature = attemptSignature(attempt);
         const existing = sql("SELECT device_id, signature FROM pilot_attempts WHERE id = ?").get(id);
         if (existing) {
-          (existing.signature === signature && existing.device_id === session.device_id ? accepted : rejected).push(id);
+          const samePlay = existing.signature === signature || (
+            activity === "paint" && existing.signature === attemptSignature(attempt, true)
+          );
+          (samePlay && existing.device_id === session.device_id ? accepted : rejected).push(id);
           continue;
         }
         if (events.some(event => sql("SELECT 1 FROM pilot_events WHERE id = ?").get(event.id))) { rejected.push(id); continue; }
-        const playDate = localDate(endedAt, currentZone(session.household_id, endedAt));
+        if (activity === "paint") {
+          if (evidence.previousAttemptId && !sql(`SELECT 1 FROM pilot_attempts WHERE id = ? AND child_id = ?
+            AND activity = 'paint' AND content_id = ? AND outcome = 'completed'`).get(evidence.previousAttemptId, childId, contentId)) {
+            delete evidence.previousAttemptId;
+          }
+          if (outcome === "completed") evidence.credit = paintCredit(childId,
+            reads(childId, "paint").sort((a, b) => a.acceptanceOrder - b.acceptanceOrder), attempt);
+        }
+        if (activity === "puzzle" && outcome === "completed" && evidence.pieces < 25) {
+          evidence.credit = puzzleCredit(reads(childId, "puzzle"), attempt);
+        }
+        if (evidence.boardType === "readiness") evidence.readinessRuleVersion = 2;
+        if (activity === "path" && evidence.checkAttempts) {
+          evidence.checkAttempts = evidence.checkAttempts.filter(priorId => sql(`SELECT 1 FROM pilot_attempts
+            WHERE id = ? AND child_id = ? AND activity = 'path' AND outcome = 'completed'`).get(priorId, childId));
+        }
+        const originalPlayTime = activity === "crayon" && contentId === "visit" ? startedAt : endedAt;
+        if (evidence.foregroundRanges) {
+          evidence.foregroundByDate = foregroundByDate(session.household_id, evidence.foregroundRanges);
+          delete evidence.foregroundRanges;
+        }
+        const playDate = localDate(originalPlayTime, currentZone(session.household_id, originalPlayTime));
         sql("INSERT INTO pilot_attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(id, childId, session.device_id, activity, runId, outcome, contentId, contentVersion, startedAt, endedAt,
             playDate, now(), JSON.stringify(evidence), signature);
@@ -460,35 +539,72 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
         }
       }
     });
-    return { accepted, rejected, acceptedPreferences, rejectedPreferences, progress: progress(session.child_id) };
+    return { accepted, rejected, acceptedPreferences, rejectedPreferences, progress: progress(session.child_id, session.device_id) };
   }
 
-  function observationGroups(rows) {
+  function paintHistory(childId) {
+    const completed = reads(childId, "paint").filter(row => row.outcome === "completed")
+      .sort((a, b) => a.acceptanceOrder - b.acceptanceOrder);
+    const prior = [];
+    return new Map(completed.map(attempt => {
+      const credit = attempt.evidence.credit || paintCredit(childId, prior, attempt);
+      prior.push(attempt);
+      return [attempt.id, credit];
+    }));
+  }
+
+  function observationGroups(rows, historicalCredits, from, to) {
+    const inPeriod = day => day >= from && day <= to;
     return Object.entries(ACTIVITY).flatMap(([activity, [title, nextStep]]) => {
       const matches = rows.filter(row => row.activity === activity);
       if (!matches.length) return [];
-      let one = 0, two = 0;
       const observations = matches.map(({ id, playDate, contentId, evidence, outcome }) => {
         let progression;
         if (activity === "paint" && outcome === "completed") {
-          if (evidence.stage === "one" && ++one === 3) progression = "After three one-type pictures, the next picture will mix two label types.";
-          if (evidence.stage === "two" && ++two === 2) progression = "After two two-type pictures, the next picture will mix all four label types.";
+          const credit = evidence.credit || historicalCredits.get(id);
+          if (credit) evidence = { ...evidence, credit };
+          if (credit?.stageBefore === "one" && credit.stageAfter === "two") {
+            progression = "After three one-type pictures, the next picture will mix two label types.";
+          } else if (credit?.stageBefore === "two" && credit.stageAfter === "random") {
+            progression = "After two two-type pictures, the next picture will mix all four label types.";
+          } else if (credit?.stageBefore === "one" && credit.stageAfter === "random") {
+            progression = "Three one-type pictures and two two-type pictures are now recorded. The next picture will mix all four label types.";
+          }
+        }
+        if (activity === "puzzle" && evidence.credit?.nextPieces) {
+          const { timed, tally, nextPieces, targetMs } = evidence.credit;
+          const target = "a hint-free finish within " + (targetMs / 60_000) + " minutes";
+          const tallyReason = "three hint-free finishes";
+          const reason = timed && tally ? target + " and " + tallyReason : timed ? target : tallyReason;
+          progression = "Earned the " + nextPieces + "-piece level with " + reason + ". It is ready for the next picture.";
         }
         return { id, playDate, contentId, evidence, outcome, ...(progression ? { progression } : {}) };
       });
-      const visits = activity === "crayon" ? new Set(matches.map(row => row.evidence.visitId)).size : matches.length;
+      const crayon = activity === "crayon";
+      const visits = crayon ? matches.filter(row => row.contentId === "visit" && inPeriod(row.playDate)).length : matches.length;
+      const activeMs = crayon ? matches.reduce((total, row) => {
+        const { foregroundByDate: daily, activeMs: elapsed } = row.evidence;
+        if (daily) return total + Object.entries(daily).reduce((sum, [day, ms]) => sum + (inPeriod(day) ? ms : 0), 0);
+        return total + (row.contentId === "visit" && inPeriod(row.playDate) ? elapsed : 0);
+      }, 0) : 0;
       return [{
-        activity, title, nextStep, visits, completed: matches.filter(row => row.outcome === "completed").length, observations
+        activity, title, nextStep, visits, completed: matches.filter(row => row.outcome === "completed").length, observations,
+        ...(crayon ? { activeMs } : {})
       }];
     });
   }
 
   function reportContent(householdId, childId, from, to, rows) {
     const child = sql("SELECT nickname FROM children WHERE household_id = ? AND id = ?").get(householdId, childId);
+    const inPeriod = day => day >= from && day <= to;
+    const selected = rows.filter(row => inPeriod(row.playDate) || (row.activity === "crayon" &&
+      Object.keys(row.evidence.foregroundByDate || {}).some(inPeriod)));
+    const historicalCredits = selected.some(row => row.activity === "paint" && row.outcome === "completed" && !row.evidence.credit)
+      ? paintHistory(childId) : new Map();
     return {
       childId, childName: child?.nickname || "Child", from, to, timeZone: currentZone(householdId),
-      updatedAt: rows.length ? rows.reduce((latest, row) => Math.max(latest, row.acceptedAt), 0) : null,
-      interpretation: "unavailable", activities: observationGroups(rows)
+      updatedAt: selected.length ? selected.reduce((latest, row) => Math.max(latest, row.acceptedAt), 0) : null,
+      interpretation: "unavailable", activities: observationGroups(selected, historicalCredits, from, to)
     };
   }
 
@@ -499,7 +615,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
     to ||= today;
     if (!validDate(from) || !validDate(to) || from > to) return null;
     noteAccess(childId, now());
-    return reportContent(householdId, childId, from, to, reads(childId).filter(row => row.playDate >= from && row.playDate <= to));
+    return reportContent(householdId, childId, from, to, reads(childId));
   }
 
   function addDelivery(householdId, email, reportId, subject, message) {
@@ -557,7 +673,7 @@ function openPilot({ db, transaction, now, ledgerPath, synthetic }) {
         let week = last ? datePlus(last, 7) : started;
         while (week < openWeek) {
           const end = datePlus(week, 6);
-          const rows = reads(id).filter(row => row.playDate >= week && row.playDate <= end && localDate(row.acceptedAt, zone) <= end);
+          const rows = reads(id).filter(row => localDate(row.acceptedAt, zone) <= end);
           if (publish(householdId, id, "weekly", "", week, week, end, rows, origin)) created++;
           week = datePlus(week, 7);
         }

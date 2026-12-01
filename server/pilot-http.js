@@ -46,7 +46,8 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
           )),
           avatar: version ? `/api/player/avatar/${version}` : null,
           difficulty: activeChild ? store.preferences(activeChild) : {},
-          progress: pilot.progress(activeChild)
+          timeZone: pilot.account(session.household_id).timeZone,
+          progress: pilot.progress(activeChild, session.device_id)
         });
       }
       if (path === "/api/parent/devices") return reply(res, 200, { devices: pilot.devices(session) });

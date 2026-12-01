@@ -189,6 +189,7 @@
   function boardEvidence(board) {
     const required = zones(board).filter(zone => zone.required);
     const placements = board.events.filter(event => event.result === "accepted");
+    const firstGuest = board.seats.find(seat => seat.character && seat.character !== "host" && seat.zones.some(zone => zone.required));
     return {
       opportunities: required.length, accepted: placements.length, mistakes: board.mistakes,
       hints: board.hinted.size, hintRequests: board.hintedRequests,
@@ -196,6 +197,7 @@
       independent: placements.filter(event => event.response === 1 && !event.assisted).length,
       requiredZones: required.map(zone => zone.id),
       guests: board.seats.map(seat => seat.character).filter(Boolean),
+      guestExemplar: firstGuest?.character, guestSeatId: firstGuest?.id, basketOrder: [...board.order],
       seatsCompleted: board.seats.filter(seat => seat.zones.some(zone => zone.required) && seat.zones.every(zone => zone.occupied)).map(seat => seat.id)
     };
   }

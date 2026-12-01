@@ -10,6 +10,7 @@
     starfish: "assets/puzzles/12-starfish.jpg"
   };
   const svgNs = "http://www.w3.org/2000/svg";
+  const defaultAvatar = "assets/kid.png";
   const localRuns = new Map();
   let current;
 
@@ -122,6 +123,7 @@
       if (local.number === remote.runNumber) {
         for (const round of remote.clearedRounds || []) local.cleared.add(round);
         for (const round of remote.unlockedRounds || []) local.unlocked.add(round);
+        if (remote.roundPreference && local.unlocked.has(remote.selectedRound)) local.selected = remote.selectedRound;
         local.finished ||= Boolean(remote.finished);
       }
       return local;
@@ -164,15 +166,16 @@
 
   async function playAgain(game) {
     const previous = game.run;
+    const activity = game.activity;
     const number = previous.number + 1;
-    const id = await Model.runId(game.childId, game.activity, number);
-    if (current !== game || game.run !== previous) return;
+    const id = await Model.runId(game.childId, activity, number);
+    if (current !== game || game.activity !== activity || game.run !== previous) return;
     const run = {
       id, number, predecessor: previous.id, selected: 1, finished: false,
       cleared: new Set(), unlocked: new Set(previous.unlocked)
     };
     game.run = run;
-    localRuns.set(`${game.childId}:${game.activity}`, run);
+    localRuns.set(`${game.childId}:${activity}`, run);
     selectRound(game, 1);
   }
 
@@ -187,6 +190,7 @@
     game.selected = null;
     game.hint = null;
     game.drag = null;
+    game.pointer = null;
     game.status = "";
     game.offer = null;
     if (mode === "ordinary") {
@@ -239,9 +243,12 @@
       const hint = button("", () => showHint(game), "picnic-host");
       hint.setAttribute("aria-label", "Show a picnic hint");
       const image = el("img");
-      image.src = game.avatar || "assets/kid.png";
+      image.src = game.avatar || defaultAvatar;
       image.alt = "";
-      image.addEventListener("error", () => { image.src = "assets/kid.png"; }, { once: true });
+      image.dataset.profileAvatar = "true";
+      image.addEventListener("error", () => {
+        if (image.getAttribute("src") !== defaultAvatar) image.src = defaultAvatar;
+      });
       hint.append(image);
       heading.append(hint);
     }
@@ -272,12 +279,13 @@
     game.svg = board;
     game.statusNode = status;
     game.actions = actions;
-    board.addEventListener("pointerdown", event => pointerDown(game, event));
-    board.addEventListener("pointermove", event => pointerMove(game, event));
-    board.addEventListener("pointerup", event => pointerUp(game, event));
-    board.addEventListener("pointercancel", event => cancelPointer(game, event));
-    board.addEventListener("lostpointercapture", event => cancelPointer(game, event));
-    board.addEventListener("keydown", event => keyboard(game, event));
+    const listeners = { pointerdown: pointerDown, pointermove: pointerMove, pointerup: pointerUp,
+      pointercancel: cancelPointer, lostpointercapture: cancelPointer, keydown: keyboard };
+    for (const [name, listener] of Object.entries(listeners)) {
+      board.addEventListener(name, event => {
+        if (current === game && game.svg === board && board.isConnected) listener(game, event);
+      });
+    }
     renderBoard(game);
   }
 
@@ -313,11 +321,15 @@
       const mat = svg("g", { class: className, "data-seat": seat.id });
       mat.append(svg("rect", { x: seat.x, y: seat.y, width: Model.MAT.width, height: Model.MAT.height, rx: 14, class: "picnic-mat" }));
       if (seat.character) {
-        const href = seat.character === "host" ? game.avatar || "assets/kid.png" : pictures[seat.character];
+        const isHost = seat.character === "host";
+        const href = isHost ? game.avatar || defaultAvatar : pictures[seat.character];
         const image = svg("image", { href, x: seat.x + 65, y: seat.y - 33, width: 50, height: 48, "aria-hidden": "true" });
-        image.addEventListener("error", () => {
-          if (seat.character === "host") image.setAttribute("href", "assets/kid.png");
-        }, { once: true });
+        if (isHost) {
+          image.dataset.profileAvatar = "true";
+          image.addEventListener("error", () => {
+            if (image.getAttribute("href") !== defaultAvatar) image.setAttribute("href", defaultAvatar);
+          });
+        }
         mat.append(image);
       }
       for (const zone of seat.zones) {
@@ -454,8 +466,12 @@
     if (recent.length < 2) return null;
     const [previous, last] = recent.slice(-2);
     const independent = [previous, last].every(board => board.clean && !board.hints && board.independent === 4);
-    const varied = game.activity === SET || previous.guest !== last.guest;
-    if (independent && varied && (round === 1 || (round === 2 && game.activity === SET))) return { kind: "readiness", from: round, to: round + 2 };
+    const changed = key => Boolean(previous[key] && last[key] && previous[key] !== last[key]);
+    const varied = game.activity === SET ? previous.basketOrder.join() !== last.basketOrder.join() :
+      changed("guestExemplar") || changed("guestSeatId");
+    const allowedRound = round === 1 || (round === 2 && game.activity === SET);
+    const nextRequired = Array.from({ length: Model.LAST[game.activity] }, (_, index) => index + 1).find(value => !game.run.cleared.has(value));
+    if (independent && varied && allowedRound && round === nextRequired) return { kind: "readiness", from: round, to: round + 2 };
     const repeatedError = previous.errors.some(error => last.errors.includes(error));
     if (round > 1 && repeatedError) return { kind: "practice", from: round, to: 1 };
     return null;
@@ -480,10 +496,10 @@
       const errors = board.events.flatMap(event => {
         if (game.activity === SET && event.result === "wrong-item") return [`${event.item}/${event.zoneId}`];
         const seat = board.seats.find(seat => seat.id === event.seatId);
-        if (game.activity === SERVE && seat && seat.zones.every(zone => !zone.required)) return ["complete-seat"];
+        if (game.activity === SERVE && ["reference", "occupied"].includes(event.result) && seat?.zones.every(zone => !zone.required)) return ["complete-seat"];
         return [];
       });
-      visit.recent.push({ ...evidence, errors, guest: board.seats.find(seat => seat.character && seat.character !== "host")?.character });
+      visit.recent.push({ ...evidence, errors });
     }
     submitBoard(game, "completed", { roundCleared: credit.cleared, adaptivePassed: passed }, credit.finished ? run.id : undefined);
     renderControls(game);
@@ -520,5 +536,14 @@
     picker(game);
   }
 
-  window.PicnicUI = { open, close };
+  function setAvatar(src) {
+    if (!current) return;
+    current.avatar = src;
+    for (const image of current.screen.querySelectorAll("[data-profile-avatar]")) {
+      const attr = image.namespaceURI === svgNs ? "href" : "src";
+      if (image.getAttribute(attr) !== (src || defaultAvatar)) image.setAttribute(attr, src || defaultAvatar);
+    }
+  }
+
+  window.PicnicUI = { open, close, setAvatar };
 })();

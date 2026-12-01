@@ -1625,7 +1625,7 @@ body {
   cursor: pointer;
 }
 
-.paint-pot svg {
+.paint-pot > svg {
   width: 1.25em;
   height: 1.25em;
   display: block;
@@ -1635,6 +1635,11 @@ body {
 .paint-blobs path.kid-hint-target {
   stroke: #08838b;
   stroke-width: 2.2;
+}
+
+.paint-blobs path.paint-mismatch {
+  stroke: #ba3240;
+  stroke-width: 2.1;
 }
 
 #pilot-status {

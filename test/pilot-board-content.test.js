@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -93,6 +94,28 @@ test("Crab guidance counts separate shown cues, restricts moves, and resets on a
   assert.equal(board.guided, false);
   assert.equal(board.hintCount, 0);
   assert.deepEqual(Crab.eraseLoops([11, 10, 4, 10, 9, 8, 7, 6]), [11, 10, 9, 8, 7, 6]);
+});
+
+test("Crab evidence separates an invalid tap, backtracking and following a shown hint", () => {
+  let board = Crab.createSessionAt(0, { random: () => 0 });
+  const start = board.crab;
+  const invalid = Crab.step(board, start.x, start.y);
+  assert.equal(invalid.outcome, "invalid");
+  assert.equal(invalid.origin, invalid.target);
+  board = invalid.session;
+  const cue = Crab.requestHint(board);
+  assert.equal(cue.guidanceCount, 1);
+  const next = Crab.point(cue.target);
+  const moved = Crab.step(cue.session, next.x, next.y);
+  assert.equal(moved.followedCue, true);
+  const backtrack = Crab.step(moved.session, start.x, start.y);
+  assert.equal(backtrack.revisit, true);
+  const evidence = Crab.evidence(shortestPath(backtrack.session));
+  assert.equal(evidence.invalidTaps, 1);
+  assert.equal(evidence.revisits, 2);
+  assert.equal(evidence.hints, 1);
+  assert.equal(evidence.extraMoves, 2);
+  assert.equal(evidence.finalCell, evidence.goalCell);
 });
 
 test("Two independently completed Crab detours queue and consume the next certified harder check", () => {
@@ -191,9 +214,16 @@ test("Sound Hunt ships 127 distinct art and word IDs and 26 nonempty local cue f
   assert.equal(letters.length, 26);
   assert.equal(new Set(words.map(word => word.id)).size, 127);
   assert.equal(new Set(words.map(word => word.art)).size, 127);
+  const artDigests = new Set();
   for (const letter of letters) assert.equal(words.filter(word => word.letter === letter.id).length, letter.id === "X" ? 2 : 5);
   for (const entry of [...words, ...letters]) {
-    if (entry.art) assert.equal(readFileSync(join(__dirname, "..", entry.art)).toString("hex", 0, 8), "89504e470d0a1a0a");
+    if (entry.art) {
+      const artwork = readFileSync(join(__dirname, "..", entry.art));
+      assert.equal(artwork.toString("hex", 0, 8), "89504e470d0a1a0a");
+      const digest = createHash("sha256").update(artwork).digest("hex");
+      assert.ok(!artDigests.has(digest), entry.id + " duplicates another pictured word");
+      artDigests.add(digest);
+    }
     const cue = readFileSync(join(__dirname, "..", entry.audio));
     assert.equal(cue.toString("ascii", 0, 4), "RIFF");
     assert.ok(cue.length > 4000);
@@ -253,4 +283,42 @@ test("Sound Hunt ignores canceled drags, preserves hint attribution and records 
   assert.equal(evidence(board).accepted, 2);
   assert.equal(evidence(board).mistakes, 1);
   assert.equal(board.complete, true);
+});
+
+test("Tidy distinguishes a canceled gesture from an independent mismatch and assisted correction", () => {
+  let board = Tidy.createSession({ childId: "synthetic", random: () => 0 });
+  const piece = Tidy.itemById(board, board.sandIds[0]);
+  const wrong = board.pools.find(pool => !Tidy.accepts(piece, pool.id, board));
+  board = Tidy.cancelPlacement(board);
+  const mismatch = Tidy.drop(board, piece.id, wrong.id);
+  assert.equal(mismatch.assisted, false);
+  assert.equal(mismatch.response, 1);
+  const cue = Tidy.hint(mismatch.session, piece.id);
+  const corrected = Tidy.drop(cue.session, piece.id, cue.poolId);
+  assert.equal(corrected.assisted, true);
+  assert.equal(corrected.corrected, true);
+  const evidence = Tidy.evidence(corrected.session);
+  assert.equal(evidence.attempted, 1);
+  assert.equal(evidence.cancellations, 1);
+  assert.equal(evidence.mistakes, 1);
+  assert.equal(evidence.hints, 1);
+  assert.equal(evidence.assistedCorrections, 1);
+  assert.equal(evidence.firstIndependent, 0);
+  assert.equal(evidence.practiceCue, null);
+});
+
+test("Sound Hunt practice keeps a feasible mistaken contrast and changes the picture in a minimal bank", () => {
+  const words = SoundContent.words.filter(word => ["cup", "kite", "dog"].includes(word.id));
+  const make = previous => SoundHunt.createBoard(SoundHunt.PICTURE, 1, {
+    words, requested: ["k"], contrast: "dog", previous, random: () => 0
+  });
+  const first = make();
+  const second = make(first.signature);
+  for (const board of [first, second]) {
+    assert.equal(board.choices.find(card => card.target === -1).word.id, "dog");
+    assert.deepEqual(SoundHunt.evidence(board).targetClasses, ["sound-6b"]);
+  }
+  assert.equal(first.targets[0].id, "cup");
+  assert.equal(second.targets[0].id, "kite");
+  assert.notEqual(first.signature, second.signature);
 });
