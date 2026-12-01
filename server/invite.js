@@ -1,17 +1,33 @@
 "use strict";
 
+const { randomUUID } = require("node:crypto");
 const { settings } = require("./settings");
 const { openStore } = require("./store");
+const { openOperator } = require("./operator");
 
-process.umask(0o077);
-const config = settings();
-const store = openStore(config.database, Date.now, config.pilot);
-try {
+async function main() {
+  process.umask(0o077);
+  const config = settings();
   const email = process.argv[2]?.trim().toLowerCase();
-  if (config.pilot && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email || "")) {
-    throw new Error("Usage: npm run invite -- caregiver@example.test");
+  if (config.pilot) {
+    if (!config.pilot.synthetic) throw new Error("Issue pilot invitations through the restricted operator invite command.");
+    const operator = openOperator(config);
+    try {
+      await operator.run("invite", [email, randomUUID()]);
+    } finally {
+      operator.close();
+    }
+    return;
   }
-  console.log(`${config.origin}/#invite=${store.issueInvite(email)}`);
-} finally {
-  store.close();
+  const store = openStore(config.database);
+  try {
+    console.log(`${config.origin}/#invite=${store.issueInvite()}`);
+  } finally {
+    store.close();
+  }
 }
+
+main().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

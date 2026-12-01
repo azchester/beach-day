@@ -32,26 +32,36 @@ function previewProvider(directory) {
   };
 }
 
+async function acceptedDelivery(pilot, provider, id) {
+  for (const candidate of pilot.deliveryIds(id)) {
+    if (await provider.lookup(candidate)) return true;
+  }
+  return false;
+}
+
 function createDeliveryWorker(pilot, provider) {
   return {
     async sendOne({ afterProviderAccept } = {}) {
-      pilot.reconcile();
+      await pilot.reconcile();
       const delivery = pilot.claimDelivery();
       if (!delivery) return false;
-      let success = false;
       try {
-        const sent = await provider.lookup(delivery.id);
-        pilot.reconcile();
-        if (!pilot.deliveryAllowed(delivery.id)) return true;
-        if (!sent) await provider.send(delivery);
-        success = true;
+        if (!await acceptedDelivery(pilot, provider, delivery.id)) {
+          await pilot.reconcile();
+          if (delivery.lookup_until !== null) {
+            pilot.discardLegacyDelivery(delivery.id);
+            return true;
+          }
+          const payload = pilot.deliveryForSend(delivery.id);
+          if (!payload) return true;
+          await provider.send(payload);
+        }
       } catch {
         pilot.finishDelivery(delivery.id, false);
+        return true;
       }
-      if (success) {
-        await afterProviderAccept?.(delivery);
-        pilot.finishDelivery(delivery.id, true);
-      }
+      await afterProviderAccept?.(delivery);
+      pilot.finishDelivery(delivery.id, true);
       return true;
     },
     async drain(limit = 20) {
@@ -83,4 +93,4 @@ function localMailProvider(origin, token) {
   };
 }
 
-module.exports = { createDeliveryWorker, localMailProvider, previewProvider };
+module.exports = { acceptedDelivery, createDeliveryWorker, localMailProvider, previewProvider };

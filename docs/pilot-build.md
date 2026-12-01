@@ -35,7 +35,7 @@ Open the [caregiver portal](http://127.0.0.1:8767/) and [tablet browser entry](h
 
 ```sh
 node --env-file-if-exists=.env server/operator.js consent-queue
-node --env-file-if-exists=.env server/operator.js approve CHILD_UUID core SYNTHETIC-001
+node --env-file-if-exists=.env server/operator.js approve CHILD_UUID core CASE_UUID
 npm test
 npx playwright install chromium
 npm run test:browser -- "$SNAPDLY_DEMO_DIR/household.json" "$SNAPDLY_DEMO_DIR/evidence"
@@ -118,7 +118,9 @@ Use the web caregiver portal for photo upload. The tablet supports account setup
 | `SNAPDLY_SYNTHETIC` | Set to `1` for a synthetic fixture with preview mail. It disables production relay settings. |
 | `SNAPDLY_SYNTHETIC_HTTPS_ORIGIN` | Exact private HTTPS origin for installed synthetic tests through a reverse proxy. The backend must bind to loopback. |
 | `PORT`, `HOST`, `SNAPDLY_ORIGIN` | Local bind and browser origin. Use HTTPS for a hosted service and set the exact public origin. |
-| `SNAPDLY_DB`, `SNAPDLY_REMOVAL_LEDGER` | App database and separate restore ledger. Put the ledger on a durable restricted volume excluded from app snapshots. Reuse the ledger when testing an older database. |
+| `SNAPDLY_DB` | App SQLite database. |
+| `SNAPDLY_REMOVAL_ORIGIN`, `SNAPDLY_REMOVAL_ID`, `SNAPDLY_REMOVAL_READ_TOKEN` | Loopback tunnel, ledger ID and app read credential for the off-host removal authority. A synthetic run can use the local ledger instead. |
+| `SNAPDLY_ACCOUNT_MAIL_KEY` | Separate 32-byte account-mail key encoded as 64 hexadecimal characters. Set a stable key for a rehearsal covering process restarts. |
 | `SNAPDLY_BACKUP_DIR`, `SNAPDLY_BACKUP_KEY` | Restricted backup destination and 32-byte encryption key encoded as 64 hexadecimal characters. Supply the key from secure configuration. |
 | `MAIL_PREVIEW_DIR` | Local file-only mail for preview runs. |
 | `SNAPDLY_MAIL_ORIGIN`, `SNAPDLY_MAIL_TOKEN` | Authenticated numeric-loopback mail adapter for hosted pilot delivery. The adapter must persist idempotency by delivery ID across process restarts. |
@@ -130,14 +132,14 @@ Use the web caregiver portal for photo upload. The tablet supports account setup
 
 The mail adapter uses `GET /v1/mail/:deliveryId` to reconcile acceptance and `PUT /v1/mail/:deliveryId` to submit a delivery. The inference adapter sends structured observations to `POST /v1/brief` and offers validated lesson options to `POST /v1/recommendation`. The local photo adapter posts a normalized JPEG to `POST /v1/avatar` and expects a PNG. snapdly still needs to provision and validate these services, their network boundaries, storage encryption, scheduled backup rotation, and operational ownership. The pilot uses the signed-form method until production email-plus eligibility and follow-up delivery are approved.
 
-Create and prune encrypted backups through the backup CLI. Restore into a new path with the original deletion ledger available. The restore command applies the ledger before the restored database can serve requests.
+Create and prune encrypted backups through the backup CLI. Follow the removal checkpoint, receipt canary, and new database path workflow in the [pilot operations runbook](pilot-operations.md#schedule-backups-and-restore).
 
 ```sh
 node --env-file-if-exists=.env server/pilot-backup.js create
 node --env-file-if-exists=.env server/pilot-backup.js prune
 node --env-file-if-exists=.env server/pilot-backup.js restore BACKUP_PATH NEW_TEST_DB_PATH
 node --env-file-if-exists=.env server/operator.js privacy-queue
-node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID VERIFIED_REFERENCE
+node --env-file-if-exists=.env server/operator.js fulfill REQUEST_UUID
 ```
 
 ### Integration identifiers

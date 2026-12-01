@@ -165,9 +165,9 @@ function createAvatarDrafts({ render, now = Date.now, draftLifetime = DRAFT_LIFE
     void (async () => {
       try {
         const output = await render(draft.source, signal);
-        if (get(draft.childId) !== draft || (canUse && !canUse(draft.childId))) return;
+        if ((canUse && !await canUse(draft.childId)) || get(draft.childId) !== draft) return;
         const preview = await normalizeAvatar(output);
-        if (get(draft.childId) !== draft || (canUse && !canUse(draft.childId))) {
+        if ((canUse && !await canUse(draft.childId)) || get(draft.childId) !== draft) {
           preview.fill(0);
           return;
         }

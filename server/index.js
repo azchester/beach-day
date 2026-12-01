@@ -149,8 +149,8 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
   const pilot = store.pilot;
   const avatars = renderAvatar ? createAvatarDrafts({
     render: renderAvatar, now, draftLifetime: pilot ? 24 * 60 * 60 * 1000 : undefined,
-    canUse: pilot && (childId => {
-      reconcileRemovals();
+    canUse: pilot && (async childId => {
+      await reconcileRemovals();
       return store.childExists(childId) && pilot.consent(childId, "photo") === "confirmed" && pilot.consent(childId, "core") === "confirmed";
     })
   }) : null;
@@ -194,10 +194,18 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     passwordHash, credentialPassword, emailAddress, reconcileRemovals, interpretBrief, recommendGame
   });
 
-  function reconcileRemovals() {
-    for (const row of pilot?.reconcile() || []) {
+  pilot?.onRemovals(rows => {
+    for (const row of rows) {
       if (row.child_id) avatars?.discard(row.child_id);
       else avatars?.discardWhere(childId => !store.childExists(childId));
+    }
+  });
+
+  async function reconcileRemovals() {
+    try {
+      await pilot?.reconcile();
+    } catch {
+      throw new HttpError(503, "Pilot data is temporarily unavailable.");
     }
   }
 
@@ -244,7 +252,8 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       try {
         source = await normalizePhoto(await readBody(req, MAX_PHOTO_BYTES));
         parentRequired(store.sessionFor(token));
-        reconcileRemovals();
+        await reconcileRemovals();
+        verifiedParent(store.sessionFor(token));
         if (!store.child(session.household_id, childId)) throw new HttpError(404, "Child profile not found.");
         photoAllowed(session, childId);
         avatars.start(childId, id, source);
@@ -257,8 +266,8 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     }
 
     const body = await jsonBody(req);
-    parentRequired(store.sessionFor(token));
-    reconcileRemovals();
+    await reconcileRemovals();
+    verifiedParent(store.sessionFor(token));
     if (!store.child(session.household_id, childId)) throw new HttpError(404, "Child profile not found.");
     switch (action) {
       case "regenerate":
@@ -326,6 +335,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     if (req.method !== "POST") throw new HttpError(404, "Page not found.");
     if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
     const body = await jsonBody(req);
+    await reconcileRemovals();
     const session = store.sessionFor(token);
     const ip = req.socket.remoteAddress;
 
@@ -352,7 +362,11 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         const key = `login:email:${email}`;
         throttle(key, 12);
         const household = store.householdByEmail(email);
-        if (!await passwordMatches(password, household?.password_hash)) throw new HttpError(401, "Email or password is incorrect.");
+        const matches = await passwordMatches(password, household?.password_hash);
+        if (pilot) await reconcileRemovals();
+        const current = store.householdByEmail(email);
+        if (!matches || !current || current.id !== household.id || current.password_hash !== household.password_hash
+          || pilot?.recoveryRequired(current.id)) throw new HttpError(401, "Email or password is incorrect.");
         attempts.delete(key);
         if (pilot) pilot.registerHousehold(household.id, "UTC");
         writeSession(res, store.startSession(household.id, pilot ? now() + unlockLifetime : 0, token, deviceMetadata(req, body)), secure);
@@ -370,6 +384,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         const password = credentialPassword(body.password);
         const household = store.householdByEmail(session.email);
         if (!await passwordMatches(password, household?.password_hash)) throw new HttpError(403, "The caregiver password is incorrect.");
+        await reconcileRemovals();
         const newToken = store.switchSession(session, null, now() + unlockLifetime);
         if (!newToken) throw new HttpError(401, "Sign in to continue.");
         attempts.delete(key);
@@ -397,7 +412,6 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
         if (!child) throw new HttpError(404, "Child profile not found.");
         if (pilot) {
           if (pilot.consent(child.id, "core") !== "confirmed") throw new HttpError(403, "Core consent is awaiting confirmation.");
-          pilot.selectChild(session.device_id, child.id);
         }
         const newToken = store.switchSession(session, child.id, 0);
         if (!newToken) throw new HttpError(401, "Sign in to continue.");
@@ -452,14 +466,17 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
     ].join("; "));
     try {
       const pathname = new URL(req.url, origin).pathname;
-      reconcileRemovals();
-      if (pathname.startsWith("/api/")) return await handleApi(req, res, pathname);
+      if (pathname.startsWith("/api/")) {
+        await reconcileRemovals();
+        return await handleApi(req, res, pathname);
+      }
       if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(404, "Page not found.");
       if (pathname === "/" || (pilot && ["/privacy", "/account-deletion"].includes(pathname))
         || (pilot && pathname.startsWith("/reports/") && UUID.test(pathname.slice(9)))) {
         return await sendFile(res, "family.html", req.method);
       }
       if (pathname === "/games" || pathname === "/index.html") {
+        await reconcileRemovals();
         const session = store.sessionFor(sessionToken(req));
         const player = session?.child_id && store.child(session.household_id, session.child_id);
         if (!player || (pilot && pilot.consent(player.id, "core") !== "confirmed")) {
@@ -492,7 +509,7 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
       if (active) return;
       active = true;
       try {
-        reconcileRemovals();
+        await reconcileRemovals();
         if (now() >= nextMaintenance) {
           pilot.closeWeeks(origin);
           pilot.expire(origin);
@@ -511,10 +528,16 @@ function makeServer({ store, origin, sendDeletionRequest, mailPreview = false, a
   return server;
 }
 
-if (require.main === module) {
+async function main() {
   process.umask(0o077);
   const config = settings();
   const store = openStore(config.database, Date.now, config.pilot);
+  try {
+    await store.pilot?.reconcile();
+  } catch (error) {
+    store.close();
+    throw error;
+  }
   const server = makeServer({
     store,
     origin: config.origin,
@@ -532,5 +555,10 @@ if (require.main === module) {
   server.listen(config.port, config.host, () => console.log(`snapdly is ready at ${config.origin}`));
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => store.close()));
 }
+
+if (require.main === module) main().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
 
 module.exports = { makeServer };

@@ -4,6 +4,7 @@ const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { mkdirSync } = require("node:fs");
 const { dirname } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const { migrateSessionScope } = require("./pilot-migration");
 
 const DAY = 24 * 60 * 60 * 1000;
 const INVITE_LIFETIME = 7 * DAY;
@@ -78,11 +79,19 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
     }
   }
 
-  const pilot = pilotOptions && require("./pilot-store").openPilot({
-    db, transaction, now,
-    ledgerPath: pilotOptions.ledgerPath || (filename === ":memory:" ? filename : `${filename}.removals`),
-    synthetic: pilotOptions.synthetic
-  });
+  let pilot;
+  try {
+    pilot = transaction(() => {
+      migrateSessionScope(db);
+      return pilotOptions && require("./pilot-store").openPilot({
+        ...pilotOptions, db, transaction, now,
+        ledgerPath: pilotOptions.ledgerPath || (filename === ":memory:" ? filename : `${filename}.removals`)
+      });
+    });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 
   function issueInvite(email) {
     const token = newToken();
@@ -144,11 +153,15 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
 
   function switchSession(session, childId, parentUntil) {
     const token = newToken();
-    const result = db.prepare(`
-      UPDATE sessions SET token_hash = ?, child_id = ?, parent_until = ?, expires_at = ?
-      WHERE token_hash = ? AND expires_at > ?
-    `).run(hashToken(token), childId, parentUntil, now() + SESSION_LIFETIME, session.token_hash, now());
-    return result.changes ? token : null;
+    return transaction(() => {
+      const result = db.prepare(`
+        UPDATE sessions SET token_hash = ?, child_id = ?, parent_until = ?, expires_at = ?
+        WHERE token_hash = ? AND expires_at > ?
+      `).run(hashToken(token), childId, parentUntil, now() + SESSION_LIFETIME, session.token_hash, now());
+      if (!result.changes) return null;
+      if (pilot && childId) pilot.selectChild(session.device_id, childId);
+      return token;
+    });
   }
 
   function endSession(token) {
@@ -238,7 +251,11 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
   }
 
   return {
-    close: () => { pilot?.close(); db.close(); }, pilot, issueInvite, inviteAvailable, redeemInvite, householdByEmail,
+    close: () => { pilot?.close(); db.close(); },
+    checkpoint() {
+      if (db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get().busy) throw new Error("Stop app writers before checkpointing the migration.");
+    },
+    pilot, issueInvite, inviteAvailable, redeemInvite, householdByEmail,
     startSession, sessionFor, switchSession, endSession, children, child, childExists, addChild,
     renameChild, preferences, saveDifficulty, avatarVersion, avatarImage, saveAvatar, deleteAvatar,
     beginDeletionRequest, finishDeletionRequest

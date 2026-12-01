@@ -1,61 +1,137 @@
 "use strict";
 
-const { writeFileSync } = require("node:fs");
+const { readFileSync } = require("node:fs");
+const { resolve } = require("node:path");
 const { settings } = require("./settings");
 const { openStore } = require("./store");
-const { UUID } = require("./pilot-evidence");
+const { isUuid } = require("./pilot-evidence");
+const { operatorIdentity, openAudit } = require("./operator-audit");
 
-process.umask(0o077);
-const config = settings();
-if (!config.pilot) throw new Error("Set SNAPDLY_PILOT=1 for operator actions.");
-const [action, subject, scope, reference] = process.argv.slice(2);
-const store = openStore(config.database, Date.now, config.pilot);
-try {
-  if (action === "migrate") {
-    console.log("Pilot schema and removal ledger are ready.");
-  } else if (action === "approve" || action === "needs-correction") {
-    if (!UUID.test(subject) || !["core", "photo"].includes(scope) || !/^[A-Za-z0-9_-]{1,64}$/.test(reference || "")) {
-      throw new Error(`Usage: node server/operator.js ${action} CHILD_UUID core|photo VERIFIED_REFERENCE`);
-    }
-    const decision = action === "approve" ? "confirmed" : "needs-correction";
-    if (!store.pilot.approveConsent(subject, scope, reference, decision)) throw new Error("No pending consent form for a verified household.");
-    console.log(`Recorded ${decision} for ${scope} consent.`);
-  } else if (action === "consent-queue") {
-    const items = store.pilot.pendingConsents();
-    console.log(JSON.stringify(items, null, 2));
-  } else if (action === "export-form") {
-    if (!UUID.test(subject) || !["core", "photo"].includes(scope) || !reference) {
-      throw new Error("Usage: node server/operator.js export-form CHILD_UUID core|photo PRIVATE_OUTPUT_PATH");
-    }
-    const form = store.pilot.pendingConsentForm(subject, scope);
-    if (!form) throw new Error("No pending form matches this child and scope.");
-    try {
-      writeFileSync(reference, form, { flag: "wx", mode: 0o600 });
-      console.log("Exported the consent form to the specified private path.");
-    } finally {
-      form.fill(0);
-    }
-  } else if (action === "privacy-queue") {
-    console.log(JSON.stringify(store.pilot.pendingPrivacy(), null, 2));
-  } else if (action === "export-data") {
-    if (!UUID.test(subject) || !scope) throw new Error("Usage: node server/operator.js export-data REQUEST_UUID PRIVATE_OUTPUT_PATH");
-    const data = store.pilot.privacyExport(subject);
-    if (!data) throw new Error("No open review request matches this identifier.");
-    writeFileSync(scope, JSON.stringify(data, null, 2), { flag: "wx", mode: 0o600 });
-    console.log("Exported the scoped evidence to the specified private path.");
-  } else if (action === "fulfill") {
-    if (!UUID.test(subject) || !/^[A-Za-z0-9_-]{1,64}$/.test(scope || "")) {
-      throw new Error("Usage: node server/operator.js fulfill REQUEST_UUID VERIFIED_REFERENCE");
-    }
-    if (!store.pilot.fulfillPrivacy(subject, scope)) throw new Error("No open privacy request matches this identifier.");
-    console.log("Verified request fulfilled and restore protections applied.");
-  } else if (action === "maintain") {
-    const reports = store.pilot.closeWeeks(config.origin);
-    store.pilot.expire(config.origin);
-    console.log(`Closed weekly reports: ${reports}.`);
-  } else {
-    throw new Error("Choose migrate, consent-queue, export-form, approve, needs-correction, privacy-queue, export-data, fulfill, or maintain.");
+const staffRoles = new Map([
+  ["invite", "invites"],
+  ["consent-queue", "consent"], ["export-form", "consent"], ["approve", "consent"], ["needs-correction", "consent"],
+  ["privacy-queue", "privacy"], ["export-data", "privacy"], ["fulfill", "privacy"]
+]);
+
+async function operatorAction({ store, identity, audit, origin, output = process.stdout }, action, args) {
+  const role = staffRoles.get(action);
+  if (!role) throw new Error("Choose invite, consent-queue, export-form, approve, needs-correction, privacy-queue, export-data, or fulfill.");
+  const pilot = store.pilot;
+  const [subject, scope, reference] = args;
+  const consentScope = role === "consent" && ["core", "photo"].includes(scope) ? scope : null;
+  const auditReference = role === "privacy" ? subject : role === "consent" ? reference : scope;
+  const id = audit.begin({
+    actor: identity.actor, action, scope: consentScope || (role === "invites" ? "household" : role),
+    reference: isUuid(auditReference) ? auditReference : null
+  });
+  if (!identity.roles.includes(role)) {
+    audit.finish(id, "denied");
+    throw new Error("This operator role does not permit the requested action.");
   }
-} finally {
-  store.close();
+  let notice;
+  let response;
+  try {
+    await pilot.reconcile();
+    if (role === "privacy" && isUuid(subject)) {
+      const actualScope = pilot.privacyScope(subject);
+      if (actualScope) audit.setScope(id, actualScope);
+    }
+    if (action === "invite") {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(subject || "") || !isUuid(scope)) throw new Error("Provide a caregiver email and an opaque case UUID.");
+      response = `${origin}/#invite=${store.issueInvite(subject)}\n`;
+    } else if (action === "approve" || action === "needs-correction") {
+      if (!isUuid(subject) || !consentScope || !isUuid(reference)) throw new Error("Provide CHILD_UUID core|photo CASE_UUID.");
+      const decision = action === "approve" ? "confirmed" : "needs-correction";
+      const result = pilot.approveConsent(subject, consentScope, decision);
+      if (!result) throw new Error("No pending consent form for a verified household.");
+      notice = result.notice;
+      response = `Recorded ${decision} for ${consentScope} consent.\n`;
+    } else if (action === "export-form") {
+      if (!isUuid(subject) || !consentScope || !isUuid(reference)) throw new Error("Provide CHILD_UUID core|photo CASE_UUID.");
+      const form = pilot.pendingConsentForm(subject, consentScope);
+      if (!form) throw new Error("No pending form matches this child and scope.");
+      // The stream can retain the bytes until the write callback. The named operator owns redirection.
+      await new Promise((resolve, reject) => output.write(form, error => error ? reject(error) : resolve()))
+        .finally(() => form.fill(0));
+    } else if (action === "export-data") {
+      if (!isUuid(subject)) throw new Error("Provide REQUEST_UUID.");
+      const data = pilot.privacyExport(subject);
+      if (!data) throw new Error("No open review request matches this identifier.");
+      await new Promise((resolve, reject) => output.write(JSON.stringify(data, null, 2) + "\n", error => error ? reject(error) : resolve()));
+    } else if (action === "fulfill") {
+      if (!isUuid(subject)) throw new Error("Provide the UUID of the verified privacy request.");
+      if (!await pilot.fulfillPrivacy(subject)) throw new Error("No open privacy request matches this identifier.");
+      response = "Verified request fulfilled and restore protections applied.\n";
+    } else {
+      const items = action === "consent-queue" ? pilot.pendingConsents() : pilot.pendingPrivacy();
+      response = JSON.stringify(items, null, 2) + "\n";
+    }
+  } catch (error) {
+    audit.finish(id, "failed");
+    throw error;
+  }
+  audit.finish(id, "completed", notice);
+  if (response) output.write(response);
 }
+
+function openOperator(config) {
+  const identity = operatorIdentity({
+    synthetic: config.pilot.synthetic,
+    policy: process.env.SNAPDLY_OPERATOR_POLICY
+  });
+  const auditLocation = process.env.SNAPDLY_OPERATOR_AUDIT;
+  if (!auditLocation && !config.pilot.synthetic) throw new Error("Set SNAPDLY_OPERATOR_AUDIT to the restricted audit database.");
+  const auditPath = resolve(auditLocation || `${config.database}.audit`);
+  if ([config.database, config.pilot.ledgerPath].includes(auditPath)) throw new Error("Use a separate operator audit database.");
+  const store = openStore(config.database, Date.now, config.pilot);
+  let audit;
+  try {
+    audit = openAudit(auditPath);
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+  return {
+    run: (action, args, output) => operatorAction({ store, identity, audit, origin: config.origin, output }, action, args),
+    close() { audit.close(); store.close(); }
+  };
+}
+
+async function main() {
+  process.umask(0o077);
+  const config = settings();
+  if (!config.pilot) throw new Error("Set SNAPDLY_PILOT=1 for operator actions.");
+  const [action, ...args] = process.argv.slice(2);
+  if (action === "migrate" || action === "maintain") {
+    // Infrastructure service identity runs maintenance. The staff wrapper only exposes staff commands.
+    const store = openStore(config.database, Date.now, config.pilot);
+    try {
+      await store.pilot.reconcile();
+      if (action === "migrate") {
+        store.checkpoint();
+        console.log("Pilot schema and removal ledger are ready.");
+      } else {
+        const reports = store.pilot.closeWeeks(config.origin);
+        store.pilot.expire(config.origin);
+        console.log(`Closed weekly reports: ${reports}.`);
+      }
+    } finally {
+      store.close();
+    }
+    return;
+  }
+  const operator = openOperator(config);
+  try {
+    if (action === "invite") args.unshift(readFileSync(0, "utf8").trim().toLowerCase());
+    await operator.run(action, args);
+  } finally {
+    operator.close();
+  }
+}
+
+if (require.main === module) main().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+
+module.exports = { operatorAction, openOperator };

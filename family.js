@@ -4,8 +4,9 @@
   const byId = id => document.getElementById(id);
   const panels = ["account", "recovery", "verify", "picker", "unlock", "caregiver", "policy", "public-remove"];
   const query = new URLSearchParams(location.search);
-  let verificationToken = query.get("verify");
-  let resetToken = query.get("reset");
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  let verificationToken = fragment.get("verify") || query.get("verify");
+  let resetToken = fragment.get("reset") || query.get("reset");
   let recovering = Boolean(resetToken || query.get("recover") === "1");
   const pictures = {
     crab: ["Crab", "crab.png"],
@@ -15,7 +16,7 @@
     sun: ["Sun", "sun.png"],
     hut: ["Beach hut", "icon-beach-hut.png"]
   };
-  let invite = new URLSearchParams(location.hash.slice(1)).get("invite");
+  let invite = fragment.get("invite");
   let state = { signedIn: false };
   let busy = false;
   let removal = null;
@@ -112,6 +113,9 @@
   function clearAccountLink() {
     const url = new URL(location.href);
     for (const parameter of ["verify", "reset", "recover"]) url.searchParams.delete(parameter);
+    const hash = new URLSearchParams(url.hash.slice(1));
+    for (const parameter of ["verify", "reset"]) hash.delete(parameter);
+    url.hash = hash.toString();
     history.replaceState(null, "", url);
   }
 
