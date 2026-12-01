@@ -157,7 +157,7 @@
     hide(playAgainBtn);
     playAgainLabel.textContent = "Play again";
     hide(moreGamesBtn);
-    puzzleContinue.hidden = true;
+    hide(puzzleContinue);
     stopCelebrate();
     maybeStartKidIdle();
   }
@@ -944,7 +944,7 @@
   });
 
   puzzleContinue.addEventListener("click", function () {
-    if (!puzzleSession?.complete) return;
+    if (activeGame !== "puzzle" || !pilot || !puzzleSession?.complete) return;
     dealPuzzle(pilotPuzzleLevel(), puzzleSession.pictureIndex);
   });
 
@@ -1778,7 +1778,7 @@
     show(moreGamesBtn);
     if (pilot && played < 25) {
       puzzleContinue.textContent = BeachPilot.progress("puzzle").pieces > played ? "Continue" : "Try again";
-      puzzleContinue.hidden = false;
+      show(puzzleContinue);
       playAgainLabel.textContent = "Pick a picture";
     }
   }

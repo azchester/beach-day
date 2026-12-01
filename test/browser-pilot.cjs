@@ -66,6 +66,7 @@ async function main() {
       await touchRegion(id);
     }
     await tablet.getByRole("button", { name: "More games", exact: true }).waitFor();
+    assert.ok(await tablet.locator("#puzzle-continue").isHidden(), "Paint must hide the puzzle continuation button");
   }
   async function get(page, path) {
     const response = await page.request.get(origin + path);
@@ -97,6 +98,10 @@ async function main() {
     await tabletContext.setOffline(true);
     await fillPicture({ correctAndHint: true });
     await tablet.screenshot({ path: join(evidenceDir, "02-paint-offline-finish.png") });
+    await tablet.getByRole("button", { name: "Pick a picture", exact: true }).tap();
+    await tablet.locator("#picture-picker").waitFor();
+    await tablet.locator("#picture-picker .picker-close").tap();
+    await tablet.locator("#picture-picker").waitFor({ state: "hidden" });
     await tablet.getByRole("button", { name: "More games", exact: true }).tap();
     await tablet.getByRole("option", { name: /Crayon/ }).tap();
     await tablet.getByText("Reconnect to open a game.", { exact: true }).waitFor();
