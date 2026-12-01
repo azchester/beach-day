@@ -80,7 +80,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     if (req.headers.origin !== origin) throw new HttpError(403, "Open this request from snapdly.");
     const maxBytes = path === "/api/parent/consent" ? 8 * 1024 * 1024 : path === "/api/player/sync" ? 512 * 1024 : 4096;
     const body = await jsonBody(req, maxBytes);
-    reconcileRemovals?.();
+    await reconcileRemovals?.();
     const session = store.sessionFor(token);
     const ip = req.socket.remoteAddress;
 
@@ -97,7 +97,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       if (!playable(session.child_id)) throw new HttpError(403, "Choose an approved child to continue.");
       throttle(`recommend:${session.device_id}`, 120);
       const recommendation = await recommendGame?.(body) || null;
-      reconcileRemovals?.();
+      await reconcileRemovals?.();
       const active = store.sessionFor(token);
       if (!active) throw new HttpError(401, "Sign in to continue.");
       if (active.child_id !== session.child_id || !playable(active.child_id)) throw new HttpError(403, "Choose an approved child to continue.");
@@ -124,6 +124,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
     if (path === "/api/account/reset") {
       throttle(`reset:${ip}`, 10);
       const hash = await passwordHash(credentialPassword(body.password, true));
+      await reconcileRemovals?.();
       if (!pilot.consumeAccountLink(body.token, "reset", hash)) throw new HttpError(400, "This reset link has expired or already been used.");
       return reply(res, 200, { ok: true });
     }

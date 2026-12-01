@@ -17,6 +17,8 @@ const { localBriefInterpreter, localGameRecommender } = require("../server/pilot
 const { createDeliveryWorker, previewProvider } = require("../server/pilot-mail");
 const { localDate, weekStart } = require("../server/pilot-store");
 const { openStore } = require("../server/store");
+const { openRemovalLedger } = require("../server/removal-ledger");
+const { createRemovalService } = require("../services/removal-ledger");
 
 const origin = "http://snapdly.example.test";
 const password = "synthetic-beach-test";
@@ -39,10 +41,22 @@ function paint(childId, endedAt, { complete = true, scene = 0, counts = {}, mism
   };
 }
 
-async function fixture(t, { now = () => terminal, renderAvatar, recommendGame } = {}) {
+async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, remoteRemoval = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "snapdly-pilot-test-"));
   const file = join(dir, "pilot.sqlite");
   const options = { synthetic: true, ledgerPath: join(dir, "removal-ledger.sqlite") };
+  let authority;
+  let witnessPath;
+  if (remoteRemoval) {
+    witnessPath = join(dir, "removal-witness.sqlite");
+    const ledger = openRemovalLedger(options.ledgerPath, { initialize: true, witnessPath });
+    const readToken = randomBytes(32).toString("hex"), writeToken = randomBytes(32).toString("hex");
+    options.remoteLedger = { id: ledger.snapshot().id, readToken, writeToken };
+    authority = createRemovalService({ ledger, readToken, writeToken });
+    authority.listen(0, "127.0.0.1");
+    await once(authority, "listening");
+    options.remoteLedger.origin = `http://127.0.0.1:${authority.address().port}`;
+  }
   const store = openStore(file, now, options);
   const worker = createDeliveryWorker(store.pilot, previewProvider(join(dir, "mail")));
   const server = makeServer({ store, origin, now, pilotProvider: null, runPilotJobs: false,
@@ -52,6 +66,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame } 
   t.after(async () => {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     store.close();
+    if (authority) await new Promise(resolve => authority.close(resolve));
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -85,9 +100,9 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame } 
     })).status, 201);
     assert.equal((await caregiver.request("/api/children", { icon: "crab", nickname: "Denied", ageConfirmed: true })).status, 403);
     await worker.drain();
-    const mail = (await inbox()).find(message => message.includes(`To: ${email}`) && message.includes("?verify="));
+    const mail = (await inbox()).find(message => message.includes(`To: ${email}`) && message.includes("#verify="));
     assert(mail);
-    const token = mail.match(/\?verify=([A-Za-z0-9_-]{43})/)[1];
+    const token = mail.match(/#verify=([A-Za-z0-9_-]{43})/)[1];
     assert.equal((await caregiver.request("/api/account/verify", { token })).status, 200);
     assert.equal((await caregiver.request("/api/account/verify", { token })).status, 400);
     const profiles = [];
@@ -97,7 +112,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame } 
       assert.equal((await caregiver.request("/api/player/select", { childId: child.id })).status, 403);
       const form = Buffer.from("%PDF-1.4 synthetic test form").toString("base64");
       assert.equal((await caregiver.request("/api/parent/consent", { childId: child.id, scope: "core", form, attested: true })).status, 201);
-      assert(store.pilot.approveConsent(child.id, "core", "synthetic-fixture"));
+      assert(store.pilot.approveConsent(child.id, "core"));
       profiles.push(child);
     }
     async function tablet(child) {
@@ -110,7 +125,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame } 
     }
     return { caregiver, profiles, tablet, householdId: store.householdByEmail(email).id };
   }
-  return { dir, file, options, store, worker, family, inbox, client };
+  return { dir, file, options, store, worker, family, inbox, client, witnessPath };
 }
 
 test("Paint keeps original child, date, observations, saved report and mail after lost acknowledgement and retry", async t => {
@@ -481,11 +496,11 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
   let completeRender;
   let source;
   const renderAvatar = (photo) => new Promise(resolve => { source = photo; completeRender = resolve; });
-  const { family, store, dir, file, options, worker, inbox } = await fixture(t, { renderAvatar });
+  const { family, store, dir, file, options, worker, inbox, witnessPath } = await fixture(t, { renderAvatar, remoteRemoval: true });
   const { caregiver, profiles: [milo, quinn], tablet, householdId } = await family("privacy@example.test");
   const player = await tablet(milo);
   const sibling = await tablet(quinn);
-  assert(store.pilot.approveConsent(milo.id, "photo", "synthetic-photo"));
+  assert(store.pilot.approveConsent(milo.id, "photo"));
   await player.request("/api/player/sync", { attempts: [paint(milo.id, terminal)] });
   await sibling.request("/api/player/sync", { attempts: [paint(quinn.id, terminal - 2_000)] });
   const kidReport = store.pilot.reports(householdId, milo.id)[0];
@@ -496,12 +511,13 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
   const queued = paint(milo.id, terminal);
   const key = randomBytes(32);
   const backupDirectory = join(dir, "backups");
+  await caregiver.request("/api/account/recovery", { email: "privacy@example.test" });
   const encrypted = await createBackup({ database: file, directory: backupDirectory, key, now: () => terminal });
   assert.notEqual((await readFile(encrypted)).subarray(0, 15).toString(), "SQLite format 3");
 
   const { result: removal } = await caregiver.request("/api/parent/privacy", { scope: "child", childId: milo.id, action: "remove" });
   const operator = openStore(file, () => terminal, options);
-  assert(operator.pilot.fulfillPrivacy(removal.id, "verified-caregiver-request"));
+  assert(await operator.pilot.fulfillPrivacy(removal.id));
   operator.close();
   assert.equal((await caregiver.request(`/api/avatars/${milo.id}`)).status, 404);
   assert(source.every(byte => byte === 0), "draft source cleared after removal");
@@ -513,18 +529,72 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
   assert(!(await inbox()).some(message => message.includes(kidReport.id)), "pending child's report email was removed");
 
   const backupPath = join(dir, "recovered.sqlite");
-  await restoreBackup({ input: encrypted, ledgerPath: options.ledgerPath, output: backupPath, key, now: () => terminal });
+  const ledger = openRemovalLedger(options.ledgerPath, { witnessPath });
+  const { id, sequence, head } = ledger.snapshot();
+  ledger.close();
+  const provider = previewProvider(join(dir, "mail"));
+  const restoration = { input: encrypted, pilotOptions: options, provider, key, removalCheckpoint: `${id}:${sequence}:${head}` };
+  await assert.rejects(restoreBackup({ ...restoration, now: () => terminal, output: backupPath, removalCheckpoint: undefined }), /checkpoint/);
+  const emptyPath = join(dir, "empty-ledger.sqlite");
+  openRemovalLedger(emptyPath, { initialize: true }).close();
+  await assert.rejects(restoreBackup({ ...restoration, now: () => terminal, output: backupPath,
+    pilotOptions: { ...options, remoteLedger: null, ledgerPath: emptyPath } }), /checkpoint/);
+  await assert.rejects(restoreBackup({ ...restoration, now: () => terminal, output: backupPath,
+    provider: { async lookup() { throw new Error("Receipt lookup unavailable"); } } }), /Receipt lookup unavailable/);
+  const oldReset = (await inbox()).map(message => message.match(/#reset=([A-Za-z0-9_-]{43})/)?.[1]).find(Boolean);
+  assert(oldReset, "a reset link accepted after the snapshot existed");
+  await restoreBackup({ ...restoration, output: backupPath, now: () => terminal });
   const restored = openStore(backupPath, () => terminal, options);
   try {
     assert(!restored.child(householdId, milo.id));
     assert(!restored.pilot.savedReport(householdId, kidReport.id));
     assert(restored.child(householdId, quinn.id));
-    assert(restored.pilot.savedReport(householdId, siblingReport.id));
+    assert.equal(restored.pilot.savedReport(householdId, siblingReport.id).deliveryState, "sent");
+    assert(restored.pilot.recoveryRequired(householdId));
+    assert(!restored.pilot.consumeAccountLink(oldReset, "reset", "ignored"));
+    const sender = createDeliveryWorker(restored.pilot, { ...provider, async send() { assert.fail("Previously accepted mail was resent."); } });
+    await sender.drain();
+    assert.equal(restored.pilot.unreconciledDeliveries().length, 0);
+
+    const recoveredApp = makeServer({ store: restored, origin, now: () => terminal, runPilotJobs: false });
+    recoveredApp.listen(0, "127.0.0.1");
+    await once(recoveredApp, "listening");
+    let restoredCookie = caregiver.rawCookie();
+    const request = async (path, body) => {
+      const response = await fetch(`http://127.0.0.1:${recoveredApp.address().port}${path}`, {
+        method: body ? "POST" : "GET", headers: { Origin: origin, Cookie: restoredCookie, "Content-Type": "application/json" },
+        body: body && JSON.stringify(body)
+      });
+      if (response.headers.has("set-cookie")) restoredCookie = response.headers.get("set-cookie").split(";")[0];
+      await response.body.cancel();
+      return response.status;
+    };
+    try {
+      assert.equal(await request(`/api/parent/reports/${siblingReport.id}`), 401);
+      const email = "privacy@example.test";
+      assert.equal(await request("/api/login", { email, password }), 401);
+      assert.equal(await request("/api/account/recovery", { email }), 200);
+      await createDeliveryWorker(restored.pilot, provider).drain();
+      const freshToken = (await inbox()).map(message => message.match(/#reset=([A-Za-z0-9_-]{43})/)?.[1])
+        .find(token => token && token !== oldReset);
+      assert(freshToken);
+      const recoveredPassword = "fresh-synthetic-password";
+      assert.equal(await request("/api/account/reset", { token: freshToken, password: recoveredPassword }), 200);
+      assert.equal(await request("/api/login", { email, password: recoveredPassword }), 200);
+      assert.equal(await request(`/api/parent/reports/${siblingReport.id}`), 200);
+      assert.equal(await request(`/api/parent/reports/${kidReport.id}`), 404);
+      assert.equal(await request("/api/player/select", { childId: quinn.id }), 200);
+      assert.equal(await request("/api/player/sync", { attempts: [paint(quinn.id, terminal - 60_000)] }), 200);
+      assert.equal(restored.pilot.reports(householdId, quinn.id).length, 2);
+      assert.deepEqual(restored.pilot.unreconciledDeliveries(), []);
+    } finally {
+      await new Promise(resolve => recoveredApp.close(resolve));
+    }
   } finally {
     restored.close();
   }
-  await assert.rejects(restoreBackup({ input: encrypted, ledgerPath: options.ledgerPath,
-    output: join(dir, "expired.sqlite"), key, now: () => terminal + 30 * DAY }), /restore window/);
+  await assert.rejects(restoreBackup({ ...restoration, output: join(dir, "expired.sqlite"),
+    now: () => terminal + 30 * DAY }), /restore window/);
   assert.equal(await pruneBackups({ directory: backupDirectory, now: () => terminal + 30 * DAY }), 1);
   key.fill(0);
 });
@@ -652,9 +722,9 @@ test("Verified recovery opens the account and revokes its previous sessions", as
   assert.deepEqual((await unlocked.request("/api/account/recovery", { email: "missing@example.test" })).result, { ok: true });
   assert.deepEqual((await unlocked.request("/api/account/recovery", { email: "recover@example.test" })).result, { ok: true });
   await worker.drain();
-  const sent = (await inbox()).filter(message => message.includes("?reset="));
+  const sent = (await inbox()).filter(message => message.includes("#reset="));
   assert.equal(sent.length, 1);
-  const token = sent[0].match(/\?reset=([A-Za-z0-9_-]{43})/)[1];
+  const token = sent[0].match(/#reset=([A-Za-z0-9_-]{43})/)[1];
   const updatedPassword = "synthetic-new-password";
   assert.equal((await unlocked.request("/api/account/reset", { token, password: updatedPassword })).status, 200);
   assert.equal((await caregiver.request("/api/parent/reports")).status, 401);
@@ -714,4 +784,41 @@ test("Game recommendation falls back to standard progression on unsupported or u
   assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, null);
   assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, null);
   assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, "readiness");
+});
+
+test("Photo withdrawal preserves play and reports while core withdrawal and account removal purge report mail and old links", async t => {
+  const { family, worker, inbox, store } = await fixture(t);
+  const { caregiver, profiles: [first, sibling], tablet, householdId } = await family("withdrawals@example.test");
+  const player = await tablet(first);
+  const secondPlayer = await tablet(sibling);
+  assert(store.pilot.approveConsent(first.id, "photo"));
+  store.saveAvatar(first.id, uid(), Buffer.from("synthetic image"));
+  const reportFor = child => store.pilot.reports(householdId, child.id)[0];
+  await player.request("/api/player/sync", { attempts: [paint(first.id, terminal)] });
+  await secondPlayer.request("/api/player/sync", { attempts: [paint(sibling.id, terminal)] });
+  const firstReport = reportFor(first), siblingReport = reportFor(sibling);
+  const remove = async (scope, action, child) => {
+    const { result, status } = await caregiver.request("/api/parent/privacy", { scope, action, childId: child?.id });
+    assert.equal(status, 201);
+    assert(await store.pilot.fulfillPrivacy(result.id));
+  };
+
+  await remove("child", "withdraw-photo", first);
+  assert.equal(store.avatarVersion(first.id), null);
+  assert.equal(store.pilot.consent(first.id, "photo"), "not-submitted");
+  assert.equal(store.pilot.consent(first.id, "core"), "confirmed");
+  assert.equal((await player.request("/api/player/state")).result.childId, first.id);
+  assert.equal((await caregiver.request(`/api/parent/reports/${firstReport.id}`)).status, 200);
+  assert.equal(reportFor(first).deliveryState, "queued");
+
+  await remove("child", "withdraw-core", first);
+  assert.equal((await caregiver.request(`/api/parent/reports/${firstReport.id}`)).status, 404);
+  assert.deepEqual((await player.request("/api/player/sync", { attempts: [paint(first.id, terminal)] })).result.accepted, []);
+  assert.equal((await caregiver.request(`/api/parent/reports/${siblingReport.id}`)).status, 200);
+  await remove("household", "remove");
+  assert.equal((await caregiver.request(`/api/parent/reports/${siblingReport.id}`)).status, 401);
+  await worker.drain();
+  const messages = await inbox();
+  for (const report of [firstReport, siblingReport]) assert(!messages.some(message => message.includes(report.id)));
+  assert(messages.some(message => message.includes("privacy request complete")));
 });

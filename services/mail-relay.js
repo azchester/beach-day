@@ -79,7 +79,8 @@ function createMailRelay({ secret, database, provider, synthetic = false, now = 
       const id = match[1];
       if (request.method === "GET") {
         const existing = receipts.lookup(id);
-        if (!existing || !await reconcile(id, existing)) throw new ServiceError(404, "No accepted delivery.");
+        const accepted = existing ? await reconcile(id, existing) : await provider.lookup(id);
+        if (!accepted) throw new ServiceError(404, "No accepted delivery.");
         return reply(response, 200, { accepted: true });
       }
       if (request.method !== "PUT") throw new ServiceError(404, "Route unavailable.");

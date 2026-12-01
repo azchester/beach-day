@@ -2,6 +2,9 @@
 
 const { resolve } = require("node:path");
 const { localDataPath } = require("./local-data");
+const { isUuid } = require("./pilot-evidence");
+const { accountMailKey } = require("./account-mail");
+const { token } = require("../services/local-http");
 
 function localOrigin(value, variable) {
   if (!value) return undefined;
@@ -34,8 +37,26 @@ function settings(env = process.env) {
   if (!["off", "sample", "local", "openai"].includes(avatarMode)) throw new Error("SNAPDLY_AVATARS must be off, sample, local, or openai.");
   if (enabled && avatarMode === "openai") throw new Error("The pilot only supports a snapdly-controlled illustrator.");
   if (enabled && avatarMode === "sample" && !synthetic) throw new Error("Sample avatars require a synthetic pilot.");
-  if (enabled && !synthetic && !env.SNAPDLY_REMOVAL_LEDGER) {
-    throw new Error("Set SNAPDLY_REMOVAL_LEDGER to durable storage excluded from application backups.");
+  let remoteLedger;
+  let mailKey;
+  if (enabled) {
+    if (!synthetic || env.SNAPDLY_ACCOUNT_MAIL_KEY) mailKey = accountMailKey(env.SNAPDLY_ACCOUNT_MAIL_KEY);
+    if (env.SNAPDLY_ACCOUNT_MAIL_KEY && env.SNAPDLY_BACKUP_KEY &&
+      env.SNAPDLY_ACCOUNT_MAIL_KEY.toLowerCase() === env.SNAPDLY_BACKUP_KEY.toLowerCase()) {
+      throw new Error("Use different keys for account mail and backups.");
+    }
+    if (!synthetic || env.SNAPDLY_REMOVAL_ORIGIN) {
+      const removalOrigin = localOrigin(env.SNAPDLY_REMOVAL_ORIGIN, "SNAPDLY_REMOVAL_ORIGIN");
+      if (!removalOrigin || !isUuid(env.SNAPDLY_REMOVAL_ID)) {
+        throw new Error("Set SNAPDLY_REMOVAL_ORIGIN and SNAPDLY_REMOVAL_ID for the off-host removal authority.");
+      }
+      remoteLedger = {
+        origin: removalOrigin, id: env.SNAPDLY_REMOVAL_ID,
+        readToken: token(env.SNAPDLY_REMOVAL_READ_TOKEN, "SNAPDLY_REMOVAL_READ_TOKEN"),
+        writeToken: env.SNAPDLY_REMOVAL_WRITE_TOKEN && token(env.SNAPDLY_REMOVAL_WRITE_TOKEN, "SNAPDLY_REMOVAL_WRITE_TOKEN")
+      };
+      if (remoteLedger.readToken === remoteLedger.writeToken) throw new Error("Use separate removal read and write credentials.");
+    }
   }
   if (synthetic && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production" || env.SMTP_URL)) {
     throw new Error("Synthetic pilot mode requires loopback or an explicitly configured HTTPS test origin without an SMTP relay.");
@@ -71,7 +92,7 @@ function settings(env = process.env) {
     database,
     pilot: enabled ? {
       synthetic,
-      ledgerPath, inferenceOrigin, inferenceToken
+      ledgerPath, remoteLedger, mailKey, inferenceOrigin, inferenceToken
     } : null,
     avatar: {
       mode: avatarMode, apiKey: avatarMode === "openai" ? env.OPENAI_API_KEY : undefined,

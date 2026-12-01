@@ -35,6 +35,7 @@ jobs:
           fixture_dir="$(mktemp -d)"
           export SNAPDLY_DB="$fixture_dir/households.sqlite"
           export MAIL_PREVIEW_DIR="$fixture_dir/mail"
+          export SNAPDLY_ACCOUNT_MAIL_KEY="$(openssl rand -hex 32)"
           npm run pilot:migrate
           node server/index.js &
           server_pid=$!

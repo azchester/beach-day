@@ -1,11 +1,11 @@
 "use strict";
 
-const { randomBytes } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const { mkdir, readFile, readdir, writeFile } = require("node:fs/promises");
 const { dirname, join, resolve } = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const { settings } = require("../server/settings");
-const { openStore } = require("../server/store");
+const { openOperator } = require("../server/operator");
 
 async function main() {
   process.umask(0o077);
@@ -18,7 +18,7 @@ async function main() {
   const password = randomBytes(18).toString("base64url");
   const output = resolve(process.argv[2] || ".snapdly/synthetic-household.json");
   if (!process.argv[2]) await mkdir(dirname(output), { recursive: true, mode: 0o700 });
-  const store = openStore(config.database, Date.now, config.pilot);
+  const operator = openOperator(config);
   let cookie;
   async function post(path, body) {
     const headers = { Origin: config.origin, "Content-Type": "application/json" };
@@ -33,7 +33,8 @@ async function main() {
   }
 
   try {
-    const invite = store.issueInvite(email);
+    let invite;
+    await operator.run("invite", [email, randomUUID()], { write: link => { invite = new URL(link.trim()).hash.slice(8); } });
     await post("/api/register", { invite, email, password, kind: "web", timeZone: "America/New_York" });
     let verify;
     for (let i = 0; i < 45 && !verify; i++) {
@@ -43,7 +44,7 @@ async function main() {
       })) {
         if (!name.endsWith(".eml")) continue;
         const message = await readFile(join(config.mail.previewDir, name), "utf8");
-        if (message.startsWith(`To: ${email}\r\n`)) verify = message.match(/[?&]verify=([A-Za-z0-9_-]{43})/)?.[1];
+        if (message.startsWith(`To: ${email}\r\n`)) verify = message.match(/[#?&]verify=([A-Za-z0-9_-]{43})/)?.[1];
         if (verify) break;
       }
       if (!verify) await wait(500);
@@ -55,7 +56,7 @@ async function main() {
       const { id } = await post("/api/children", { nickname, icon, ageConfirmed: true });
       const form = Buffer.from("%PDF-1.4\n% Synthetic integration fixture. No child data.\n%%EOF").toString("base64");
       await post("/api/parent/consent", { childId: id, scope: "core", attested: true, form });
-      if (!store.pilot.approveConsent(id, "core", "SYNTHETIC-FIXTURE")) throw new Error("Synthetic consent approval failed.");
+      await operator.run("approve", [id, "core", randomUUID()]);
       children.push({ id, nickname, icon });
     }
     await writeFile(output, JSON.stringify({ origin: config.origin, email, password, children }, null, 2) + "\n", {
@@ -63,7 +64,7 @@ async function main() {
     });
     console.log(`Created a synthetic invited household. Credentials are saved in ${output}`);
   } finally {
-    store.close();
+    operator.close();
   }
 }
 

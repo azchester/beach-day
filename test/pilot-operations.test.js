@@ -203,6 +203,12 @@ test("Authenticated relay recovers an accepted delivery after restart through th
     assert.deepEqual(Object.keys(receipt), ["id", "digest", "accepted_at"]);
     assert(!JSON.stringify(receipt).includes(message.recipient));
   } finally { db.close(); }
+
+  const replacement = createMailRelay({ secret, database: join(home, "new-receipts.sqlite"), provider: counted, synthetic: true });
+  const replacementOrigin = await run(replacement);
+  t.after(() => stop(replacement));
+  assert.equal(await localMailProvider(replacementOrigin, secret).lookup(message.id), true);
+  assert.equal(deliveries, 1);
 });
 
 test("Approved avatar survives an unsuccessful replacement and an expiring draft through the authenticated local service", async t => {
@@ -246,13 +252,13 @@ test("Approved avatar survives an unsuccessful replacement and an expiring draft
   assert.equal(register.status, 201);
   await worker.drain();
   const messages = await Promise.all((await readdir(previewDir)).map(name => readFile(join(previewDir, name), "utf8")));
-  const verification = messages.map(message => message.match(/\?verify=([A-Za-z0-9_-]{43})/)?.[1]).find(Boolean);
+  const verification = messages.map(message => message.match(/#verify=([A-Za-z0-9_-]{43})/)?.[1]).find(Boolean);
   assert.equal((await request("account/verify", { token: verification })).status, 200);
   const { result: child } = await request("children", { nickname: "Synthetic", icon: "shell", ageConfirmed: true });
-  assert(db.pilot.approveConsent(child.id, "core", "synthetic-core"));
+  assert(db.pilot.approveConsent(child.id, "core"));
   const path = `avatars/${child.id}`;
   assert.equal((await request(path + "/photo", await fixtureImage())).status, 403);
-  assert(db.pilot.approveConsent(child.id, "photo", "synthetic-photo"));
+  assert(db.pilot.approveConsent(child.id, "photo"));
 
   const startedAt = performance.now();
   assert.equal((await request(path + "/photo", await fixtureImage())).status, 202);

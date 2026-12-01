@@ -1,6 +1,6 @@
 # Pilot operations
 
-Use the signed-form consent flow on the current pilot. Inference and mail run through authenticated loopback services. The web process is the public TLS entry point. Keep the model and mail listeners private and provision them independently of the web service.
+Use the signed-form consent flow on the current pilot. Inference and mail run through authenticated loopback services. The TLS ingress is the public entry point. Keep the model and mail listeners private and provision them independently of the web service.
 
 ## Synthetic rehearsal
 
@@ -12,6 +12,7 @@ export SNAPDLY_RUN_DIR="$(mktemp -d)"
 export SNAPDLY_SYNTHETIC=1
 export SNAPDLY_INFERENCE_TOKEN="$(openssl rand -hex 32)"
 export SNAPDLY_MAIL_TOKEN="$(openssl rand -hex 32)"
+export SNAPDLY_ACCOUNT_MAIL_KEY="$(openssl rand -hex 32)"
 ```
 
 Start inference with the local synthetic renderer and constrained text selector.
@@ -101,3 +102,99 @@ Start the inventory with the Capacitor core/native bridge, the Android and iOS d
 If the actual production configuration qualifies for email-plus, record the approved follow-up delay, notice revision, scope and dispatch evidence before enabling it. Use an explicit pending state until acceptance. A failed send keeps that scope pending and reuses its delivery ID. Route a late bounce to the operator so they can restrict affected collection, verify the caregiver's address and confirm again or use the signed-form path. Run pending, failure, bounce and sibling-isolation cases with synthetic households before changing the consent method.
 
 Use `server/operator.js consent-queue`, `export-form`, `approve`, `privacy-queue`, `export-data` and `fulfill` for the restricted consent and request workflows. Record verification, request scope, the receipt, the due date within the approved retention policy, resolution and caregiver confirmation. Assign named release, inference, mail and privacy owners before external rollout so every workflow has staffed coverage.
+
+## Prepare the single-host pilot
+
+```text
+Caregiver browser and tablet → public TLS ingress → app on 127.0.0.1:8766
+                                                    ├── private app SQLite and WAL
+                                                    ├── inference on 127.0.0.1:8769 → local models
+                                                    ├── mail relay on 127.0.0.1:8770 → provider adapter
+                                                    │   └── separate mail receipt SQLite
+                                                    └── authenticated SSH tunnel → off-host removal authority
+Named staff → named SSH login → restricted sudo wrapper → operator CLI and audit SQLite
+App SQLite → encrypted snapshot process → off-host backup storage
+Off-host removal authority → removal SQLite + independent checkpoint witness
+```
+
+Run TLS ingress, the app, inference, and mail relay as supervised services on the Snapdly-controlled host. Bind every backend to numeric loopback. Expose TLS ingress publicly and restrict SSH to authorized named accounts. Configure the site origin as HTTPS and suppress request query strings, POST bodies, cookies, authorization headers, and account link details in access logs. Review forwarded client address handling and configure rate limits for account endpoints at ingress. Use an encrypted app volume, private directories, a dedicated app service account without interactive login, and least-privilege access for inference and mail. Treat the earlier beta Render blueprint as historical.
+
+Use a separately managed 32-byte `SNAPDLY_ACCOUNT_MAIL_KEY` for account mail. Keep it separate from the backup key and restrict access to app and authorized recovery processes. Verification mail expires after 24 hours and reset mail after 30 minutes. A worker checks durable acceptance before using the encrypted body and clears ciphertext on acceptance. Drain or retire outstanding account jobs before rotating the key. Preview delivery intentionally writes readable mail and is limited to synthetic rehearsal.
+
+Keep `SNAPDLY_RELAY_DATABASE` on a restricted durable volume excluded from app snapshots and preserve the provider's authoritative, UUID-keyed acceptance history independently of the app host. Keep accepted evidence through the entire backup and possible retry window, including queued rows older than a snapshot. A valid 404 means the provider can establish that it did not accept that ID. An unavailable or incomplete acceptance history must result in a retriable error. Keep an accepted synthetic canary delivery UUID in the release record and test lookup across relay replacement. Provider acceptance, bounce handling, retention, and the canary are release gates.
+
+### Establish the removal authority
+
+On an independent Snapdly-controlled storage host, give the removal process exclusive write access to its SQLite database and its witness on a separate durable volume. Keep their recovery lifecycles independent. The authority commits a minimal removal record and its rolling checkpoint in a single SQLite rollback-journal transaction with synchronous writes. Verify the two volumes and filesystem support SQLite locking and crash-safe cross-database commits. Configure encrypted storage, monitoring of both volumes, and tested durable recovery. Preserve the live witness through any ledger recovery. Keep both files outside app snapshots.
+
+Set `SNAPDLY_REMOVAL_LEDGER` and `SNAPDLY_REMOVAL_WITNESS` on the authority. While the app and operators are paused, run `node services/removal-ledger.js initialize [OLD_LEDGER_COPY]` once as the authority service account. Supply a consistent existing ledger copy for pilot migration and capture its row count in the release record. Import preserves replay order and drops legacy free-text references. Provision numeric loopback and separate `SNAPDLY_REMOVAL_READ_TOKEN` and `SNAPDLY_REMOVAL_WRITE_TOKEN` credentials. Record the returned `ID:SEQUENCE:HEAD`. Start `node services/removal-ledger.js` under its supervisor. Missing files, accidental truncation and rollout of a stale ledger fail the witness check.
+
+Forward the authority's loopback service over a supervised SSH tunnel pinned to the authority's host key. Restrict the tunnel credential to local forwarding to the authority port. Set the app's `SNAPDLY_REMOVAL_ORIGIN` to the tunnel's numeric loopback origin and `SNAPDLY_REMOVAL_ID` to the recorded ID. Supply the read token to the app and both tokens to the restricted operator wrapper. The app checks live authority identity and history at startup and checks again before accessing family data. Verified removal returns success after independent durable append and app replay. A ledger outage stops household API access and mail workers until verification succeeds. Monitor this independently of the public TLS endpoint.
+
+The authority retains a request UUID, household UUID, optional child UUID, action and verified timestamp. The witness retains a ledger ID, sequence and digest. Preserve all removal records for the 30-day snapshot window plus a one-day margin. After confirming every affected app backup and legacy copy is gone and current snapshots have replayed the ledger, run `node services/removal-ledger.js prune --backups-expired` on the authority. The command drops the expired prefix and keeps its non-identifying sequence and digest so a database older than retained history fails closed. Give the privacy and release owners joint responsibility for verifying storage lifecycle and prune eligibility.
+
+### Migrate and roll back
+
+1. Pause public traffic, workers and staff changes. Record the installed revision and take an encrypted, consistent pre-migration SQLite backup. Preserve the independent mail receipts and legacy removal state. Set the account-mail key and connect the initialized authority.
+2. Run `npm run pilot:migrate` on the candidate database. SQLite validates existing session and device household associations and rolls back the migration on a mismatch. Keep traffic paused and review mismatching rows under restricted access. For a confirmed invalid session or association, revoke it and re-run validation. Keep immutable household ownership and the four-column saved-report uniqueness rule. Child deletion clears the session selection and device mappings. Routine inactivity expiry preserves archived reports.
+3. The migration keeps a single delivery per report. An already-sent row wins. Otherwise, the kept row carries the other UUIDs for lookup before its original message can be sent. Account and privacy notices continue to use null report IDs. Legacy verification and reset jobs lose their plaintext bodies and become lookup-only for up to 24 hours. A positive receipt marks them accepted. An unaccepted job is retired and the caregiver can request a fresh link under a new ID. Existing accepted tokens continue to expire normally. Checkpoint the WAL during the migration and let encrypted pre-migration backups age out under restricted access.
+4. Verify on synthetic data with the authority, relay and app using separate service credentials. Exercise both consent scopes, report links, receipt reconciliation, tablet revocation, and recovery. Reopen TLS ingress only after the release owner signs off on the gates below.
+5. For rollback, stop ingress and senders again. Keep the authority, witness, provider receipts and audit trail current. The predecessor binary expects the earlier outbox shape. Prefer a forward fix on the hardened database. If recovery needs the pre-migration backup, run the hardened restore workflow against it before exposing any service. Select the binary with the release and privacy owners after verifying the resulting deployment still enforces removal and outbox guarantees.
+
+### Schedule backups and restore
+
+Set `SNAPDLY_BACKUP_DIR` to restricted off-host storage that supports atomic hard links and the approved 30-day lifecycle. Supply the distinct `SNAPDLY_BACKUP_KEY` through the backup service and recovery role. A configurable timer should run the following commands with the pilot environment. Start the rehearsal at a proposed **one-hour snapshot interval**. Apply the same 30-day limit to replicas and staged copies and monitor snapshot age, off-host readability, independent credentials and expiration. Only sealed data is copied off the app volume. Use a separate maintenance schedule to verify the off-host lifecycle.
+
+```sh
+node --env-file-if-exists=.env server/pilot-backup.js create
+node --env-file-if-exists=.env server/pilot-backup.js prune
+```
+
+1. Close ingress and stop app writers and senders. Freeze staff removal and consent operations for the cutover. Verify the current signed-off authority, witness and provider at their independently managed locations. Capture `node services/removal-ledger.js checkpoint` from the authority and reconcile it against the independent release record. Export it as `SNAPDLY_RESTORE_CHECKPOINT` and supply `SNAPDLY_MAIL_RECEIPT_CANARY` as a known accepted UUID.
+2. Run `node --env-file-if-exists=.env server/pilot-backup.js restore ENCRYPTED_BACKUP NEW_DATABASE`. Use a new path. The command authenticates the backup, checks that the authority exactly matches the independent checkpoint, replays removals, clears sessions, devices, invites, outstanding account tokens and queued account mail, verifies current provider lookup, and reconciles all pending deliveries including aliases. It verifies the removal checkpoint again before publishing the restored database. If the authority advances, refresh the release record and repeat the restore. Any missing or unverified state blocks publishing the candidate.
+3. Set `SNAPDLY_DB` to the restored path and start the app with ingress still closed. Check the verification trail, mail receipts and sibling isolation. Caregivers with verified email must request a fresh reset before signing in. Establish an approved operator-assisted recovery path for accounts whose email was unverified in the snapshot. Re-enroll tablets and verify old cookies and links fail as expected.
+4. Record the recovery point, impacted scope, provider evidence and approval before reopening. A snapshot can lose play already acknowledged after its capture. The tablet removes acknowledged attempts from its local queue and discards old-device queued data on reenrollment, so lost progress can require replay. A report present in the snapshot keeps its ID and saved content unless removal revokes it. An already-emailed link to a report created after the snapshot can return 404. A recovered database still publishes reports in the portal and suppresses new automatic report notices while staff choose a publication recovery policy. Existing queued report deliveries are reconciled with the original UUIDs.
+
+Before launch, approve the recovery point objective and alert thresholds. An hourly timer bounds expected snapshot loss only while successful captures are current. Decide how published report IDs and immutable contents survive intermediate snapshot loss, including the fate of links already delivered and when automatic report notifications resume on a recovered database. Repeat the restore drill on the selected storage and mail adapter using fixtures with an accepted delivery, a pending removal, a removed child and an unaffected sibling.
+
+### Authenticate and audit staff operations
+
+Give each operator a named SSH identity with individual keys and role membership. Use a root-owned fixed-path sudo wrapper that changes to the deployed app directory, loads a root-controlled environment and executes the fixed Node binary and `server/operator.js`. Limit the wrapper to `invite`, `consent-queue`, `export-form`, `approve`, `needs-correction`, `privacy-queue`, `export-data` and `fulfill`. Run it as the dedicated app service UID so SQLite and WAL ownership stay consistent. In sudoers use environment reset and disallow arbitrary environment changes, shells, alternate binaries, and unrelated commands for that identity. Keep sudo operator metadata logging. Exclude command input and output from session recording for this wrapper because they can contain invitation links and case exports.
+
+For example, install this wrapper as a root-owned executable with root-owned parent directories. Store the named operator environment separately from the app environment so it can include the removal write credential. Use restrictive file permissions and a sudoers entry that lets the named staff group run only this wrapper as `snapdly`.
+
+```sh
+#!/bin/sh
+set -eu
+case "${1:-}" in
+  invite|consent-queue|export-form|approve|needs-correction|privacy-queue|export-data|fulfill) ;;
+  *) exit 64 ;;
+esac
+cd /opt/snapdly/current
+exec /usr/bin/node --env-file=/etc/snapdly/operator.env /opt/snapdly/current/server/operator.js "$@"
+```
+
+Point `SNAPDLY_OPERATOR_POLICY` to a root-owned policy file. Its `serviceUser` is the app service login and each `staff` key is a named OS user with their numeric `uid` and assigned `roles` array. Roles are `invites`, `consent` and `privacy`. The adapter matches both sudo-supplied identity fields against this policy. Run maintenance and backups under separate supervised commands. Verify real UID and role enforcement on the selected host with staff accounts representing each role.
+
+The following examples assume the wrapper is installed as `/usr/local/sbin/snapdly-operator`. Keep the invitation destination and URL in approved private channels and use a random case UUID for each decision. Use shell redirection as the named operator to put exports in an approved private location.
+
+```sh
+umask 077
+sudo -u snapdly /usr/local/sbin/snapdly-operator invite CASE_UUID < private-address.txt
+sudo -u snapdly /usr/local/sbin/snapdly-operator approve CHILD_UUID core CASE_UUID
+sudo -u snapdly /usr/local/sbin/snapdly-operator approve CHILD_UUID photo CASE_UUID
+sudo -u snapdly /usr/local/sbin/snapdly-operator export-form CHILD_UUID core CASE_UUID > private-form.pdf
+sudo -u snapdly /usr/local/sbin/snapdly-operator export-data REQUEST_UUID > private-export.json
+sudo -u snapdly /usr/local/sbin/snapdly-operator fulfill REQUEST_UUID
+```
+
+Keep `SNAPDLY_OPERATOR_AUDIT` in a separate restricted SQLite database outside app snapshots. Ship or replicate it to approved restricted storage according to the release owner's audit durability plan. The audit records actor, timestamp, action, scope, opaque case or request reference and outcome. For a signed-form decision it also stores the notice revision. An interrupted operation can leave a started row. Review those rows against the live authority and app state before reporting the result to a caregiver.
+
+Current consent state governs use of each scope independently. Pending forms are held for review and expire after 30 days. Approval or correction clears the form from current storage. Photo withdrawal clears consent and avatar artifacts while preserving play and reports. Verified core withdrawal and child removal delete that child's live data, saved reports and queued report mail. Account deletion removes the entire household. Generic mail already handed off to the provider can arrive after removal. Its former report link loses access when replay applies. Delete transient case exports after fulfillment under the approved process. Older encrypted backups containing evidence expire under the backup lifecycle. Choose a retention period for the minimal audit decision evidence, case linkage and any legally required evidence before the pilot reopens. Existing pre-migration consent approvals have legacy notice and decision timing, with staff attribution unavailable.
+
+### Stage household identity before building an admin dashboard
+
+1. Introduce user identities with their own IDs, verified contact and credentials. Backfill one identity per existing caregiver and retain an internal mapping to perform an idempotent backfill and verify counts.
+2. Add household memberships with a unique user and household pair. Map the existing caregiver to the initial household owner. Migrate session identity in stages and verify each household read still requires an active membership. Design removal and ownership transfer before enabling additional caregivers.
+3. Model staff identities and staff role grants separately from household memberships. Carry the authenticated staff identity into audit records and require explicit scoped authorization for exports, approvals and fulfillment. Reconcile staff roles and service identities during rollout.
+4. Model household entitlements as a separate association with capability, status and effective dates. Seed current eligible pilot households with pilot access. Change entitlement evaluation independently of identity and consent. Review authorization and data migrations before any admin dashboard or billing implementation.
