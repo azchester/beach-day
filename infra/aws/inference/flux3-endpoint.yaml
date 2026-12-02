@@ -88,6 +88,7 @@ Resources:
       ProductionVariants:
         - VariantName: avatar
           InstanceType: ml.g6.4xlarge
+          InferenceAmiVersion: al2023-ami-sagemaker-inference-gpu-4-1
           InitialInstanceCount: 1
           ManagedInstanceScaling:
             Status: ENABLED
