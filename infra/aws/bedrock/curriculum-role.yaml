@@ -11,11 +11,17 @@ Parameters:
     Type: String
     Description: Exact ARN of the existing IAM role or MFA-authenticated IAM user that can assume this role.
     AllowedPattern: 'arn:aws:iam::[0-9]{12}:(role|user)/([A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]+'
+  EnableHaiku55:
+    Type: String
+    Description: Allow the US Haiku 5.5 profile after verifying model entitlement.
+    Default: 'false'
+    AllowedValues: ['false', 'true']
 
 Conditions:
   TrustsIamUser: !Equals
     - !Select [0, !Split ['/', !Select [5, !Split [':', !Ref TrustedPrincipalArn]]]]
     - user
+  HaikuEnabled: !Equals [!Ref EnableHaiku55, 'true']
 
 Resources:
   CurriculumRole:
@@ -62,7 +68,42 @@ Resources:
                 Resource: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:project/${ProjectId}'
                 Condition:
                   ArnEquals:
-                    bedrock:ModelArn: 'arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0'
+                    bedrock:ModelArn:
+                      - 'arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0'
+                      - !If
+                        - HaikuEnabled
+                        - !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-5-5'
+                        - !Ref AWS::NoValue
+              - !If
+                - HaikuEnabled
+                - Sid: ReadHaikuProfile
+                  Effect: Allow
+                  Action: bedrock:GetInferenceProfile
+                  Resource: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-5-5'
+                - !Ref AWS::NoValue
+              - !If
+                - HaikuEnabled
+                - Sid: InvokeHaikuProfileInProject
+                  Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-5-5'
+                  Condition:
+                    ArnEquals:
+                      bedrock:ProjectArn: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:project/${ProjectId}'
+                - !Ref AWS::NoValue
+              - !If
+                - HaikuEnabled
+                - Sid: RouteHaikuThroughUSProfile
+                  Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource:
+                    - 'arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-5-5'
+                    - 'arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-5-5'
+                    - 'arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-5-5'
+                  Condition:
+                    ArnEquals:
+                      bedrock:InferenceProfileArn: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-5-5'
+                - !Ref AWS::NoValue
 
 Outputs:
   RoleArn:

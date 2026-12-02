@@ -74,12 +74,18 @@ class BedrockRoleTests(unittest.TestCase):
 
 class BedrockAuthorTests(unittest.TestCase):
     def setUp(self):
-        self.control = Mock(spec=["get_project", "get_model_invocation_logging_configuration"])
+        self.control = Mock(spec=["get_project", "get_model_invocation_logging_configuration", "get_inference_profile"])
         self.runtime = Mock(spec=["converse"])
         self.project = {"id": PROJECT_ID, "status": "active", "dataRetention": {"mode": "none"}}
         self.control.get_project.return_value = self.project
         self.control.get_model_invocation_logging_configuration.return_value = {
             "ResponseMetadata": {"HTTPStatusCode": 200},
+        }
+        self.control.get_inference_profile.return_value = {
+            "inferenceProfileId": "us.anthropic.claude-haiku-5-5",
+            "status": "ACTIVE",
+            "type": "SYSTEM_DEFINED",
+            "models": [{"modelArn": "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-5-5"}],
         }
         self.runtime.converse.return_value = {
             "stopReason": "end_turn",
@@ -89,7 +95,7 @@ class BedrockAuthorTests(unittest.TestCase):
     def draft(self):
         return author.draft_curriculum(self.control, self.runtime, PROJECT_ID, PROMPT)
 
-    def run_cli(self, command):
+    def run_cli(self, *arguments):
         stdout, stderr = io.StringIO(), io.StringIO()
         stdin = io.TextIOWrapper(io.BytesIO(PROMPT.encode("utf-8")))
         with (
@@ -100,7 +106,7 @@ class BedrockAuthorTests(unittest.TestCase):
             redirect_stdout(stdout),
             redirect_stderr(stderr),
         ):
-            status = author.main([command])
+            status = author.main(arguments)
         return status, stdout.getvalue(), stderr.getvalue()
 
     def test_draft_uses_verified_project_and_text_only(self):
@@ -137,6 +143,32 @@ class BedrockAuthorTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(output.strip(), DRAFT)
         self.assertEqual(diagnostics, "")
+
+    def test_haiku_uses_the_us_profile_in_the_verified_project(self):
+        status, output, diagnostics = self.run_cli("--model", "haiku-5.5", "curriculum")
+        self.assertEqual((status, output.strip(), diagnostics), (0, DRAFT, ""))
+        self.control.get_inference_profile.assert_called_once_with(
+            inferenceProfileIdentifier="us.anthropic.claude-haiku-5-5",
+        )
+        request = self.runtime.converse.call_args.kwargs
+        self.assertEqual(request["modelId"], "us.anthropic.claude-haiku-5-5")
+        self.assertEqual(request["projectIdentifier"], PROJECT_ID)
+        self.assertEqual(request["messages"], [{"role": "user", "content": [{"text": PROMPT}]}])
+
+    def test_haiku_check_validates_routing_without_invoking(self):
+        status, output, diagnostics = self.run_cli("--model", "haiku-5.5", "check")
+        self.assertEqual(status, 0)
+        self.assertIn("Haiku 5.5 inference profile is active", output)
+        self.assertEqual(diagnostics, "")
+        self.runtime.converse.assert_not_called()
+
+    def test_haiku_rejects_unapproved_destinations_before_sending_text(self):
+        profile = self.control.get_inference_profile.return_value
+        profile["models"].append({"modelArn": "arn:aws:bedrock:eu-west-1::foundation-model/anthropic.claude-haiku-5-5"})
+        status, output, diagnostics = self.run_cli("--model", "haiku-5.5", "curriculum")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("outside the approved destinations", diagnostics)
+        self.runtime.converse.assert_not_called()
 
     def test_project_must_be_active_explicitly_zero_retention_and_match_request(self):
         for project in (

@@ -8,7 +8,13 @@ import sys
 
 
 REGION = "us-east-1"
-MODEL_ID = "amazon.nova-micro-v1:0"
+NOVA_MICRO = "amazon.nova-micro-v1:0"
+HAIKU_PROFILE = "us.anthropic.claude-haiku-5-5"
+MODELS = {"nova-micro": NOVA_MICRO, "haiku-5.5": HAIKU_PROFILE}
+HAIKU_DESTINATIONS = {
+    f"arn:aws:bedrock:{region}::foundation-model/anthropic.claude-haiku-5-5"
+    for region in ("us-east-1", "us-east-2", "us-west-2")
+}
 MAX_PROMPT_BYTES = 64 * 1024
 
 
@@ -29,7 +35,7 @@ def named_project(project_id):
     return project_id
 
 
-def verify_configuration(control, project_id):
+def verify_configuration(control, project_id, *, model_id=NOVA_MICRO):
     named_project(project_id)
     try:
         project = control.get_project(projectIdentifier=project_id)
@@ -47,6 +53,8 @@ def verify_configuration(control, project_id):
         raise AuthoringError("Bedrock did not confirm the regional invocation logging configuration.")
     if logging_state.get("loggingConfig") is not None:
         raise AuthoringError("Curriculum authoring requires regional model invocation logging to be disabled.")
+    if model_id == HAIKU_PROFILE:
+        verify_haiku_profile(control)
 
 
 def read_prompt(stream):
@@ -60,6 +68,22 @@ def read_prompt(stream):
     if not prompt.strip() or "\x00" in prompt:
         raise AuthoringError("Supply a non-empty text prompt on standard input.")
     return prompt
+
+
+def verify_haiku_profile(control):
+    try:
+        profile = control.get_inference_profile(inferenceProfileIdentifier=HAIKU_PROFILE)
+    except Exception:
+        raise AuthoringError("Could not read the US Haiku 5.5 profile. Check account access and role permissions.") from None
+    destinations = {model.get("modelArn") for model in profile.get("models", [])}
+    if (
+        profile.get("inferenceProfileId") != HAIKU_PROFILE
+        or profile.get("status") != "ACTIVE"
+        or profile.get("type") != "SYSTEM_DEFINED"
+        or not destinations
+        or not destinations <= HAIKU_DESTINATIONS
+    ):
+        raise AuthoringError("The US Haiku 5.5 profile is inactive or routes outside the approved destinations.")
 
 
 def converse_failure(error):
@@ -78,11 +102,11 @@ def converse_failure(error):
     return f"Bedrock Converse failed before receiving AWS error details ({type(error).__name__})."
 
 
-def draft_curriculum(control, runtime, project_id, prompt):
-    verify_configuration(control, project_id)
+def draft_curriculum(control, runtime, project_id, prompt, *, model_id=NOVA_MICRO):
+    verify_configuration(control, project_id, model_id=model_id)
     try:
         response = runtime.converse(
-            modelId=MODEL_ID,
+            modelId=model_id,
             projectIdentifier=project_id,
             system=[{"text": "Help the Snapdly curriculum author draft material for educator review."}],
             messages=[{"role": "user", "content": [{"text": prompt}]}],
@@ -137,10 +161,13 @@ def aws_clients():
 
 def main(argv=None):
     parser = AuthoringParser(description=__doc__)
+    parser.add_argument("--model", choices=MODELS, default="nova-micro",
+                        help="Select the authoring model. Haiku 5.5 uses US cross-region inference.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="Verify Bedrock retention and logging without submitting a prompt.")
     commands.add_parser("curriculum", help="Read one general curriculum prompt from stdin and print the draft.")
     args = parser.parse_args(argv)
+    model_id = MODELS[args.model]
     # SDK debug logs can include serialized requests and responses.
     previous_logging_level = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
@@ -148,11 +175,13 @@ def main(argv=None):
         project_id = named_project(os.environ.get("SNAPDLY_BEDROCK_PROJECT_ID"))
         control, runtime = aws_clients()
         if args.command == "check":
-            verify_configuration(control, project_id)
+            verify_configuration(control, project_id, model_id=model_id)
+            if model_id == HAIKU_PROFILE:
+                print("The US Haiku 5.5 inference profile is active and its destinations are approved.")
             print("Bedrock project is active with retention set to none and regional invocation logging disabled.")
         else:
             prompt = read_prompt(sys.stdin.buffer)
-            print(draft_curriculum(control, runtime, project_id, prompt))
+            print(draft_curriculum(control, runtime, project_id, prompt, model_id=model_id))
         return 0
     except AuthoringError as error:
         print(error, file=sys.stderr)
