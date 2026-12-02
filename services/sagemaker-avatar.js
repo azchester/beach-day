@@ -7,9 +7,12 @@ const probeType = "application/vnd.snapdly.avatar-probe";
 const pngType = "image/png";
 const outputLimit = 8 * 1024 * 1024;
 
-function needsCapacity(error) {
-  return error.name === "ModelNotReadyException" || (error.name === "ValidationError" &&
-    /\b(?:no capacity|no (?:active |available )?copies|currently (?:has |have )?zero copies)\b/i.test(error.message));
+function needsCapacity(error, endpoint) {
+  if (error.name === "ModelNotReadyException") return true;
+  if (error.name !== "ValidationError") return false;
+  const startingEndpoint = /^Endpoint ([a-z0-9-]+) of account [0-9]{12} not found\.?$/i.exec(error.message)?.[1];
+  return startingEndpoint === endpoint ||
+    /\b(?:no capacity|no (?:active |available )?copies|currently (?:has |have )?zero copies)\b/i.test(error.message);
 }
 
 function sagemakerAvatar({ endpoint, component, region = "us-east-1", send, wait = delay }) {
@@ -38,7 +41,7 @@ function sagemakerAvatar({ endpoint, component, region = "us-east-1", send, wait
         }
         break;
       } catch (error) {
-        if (!needsCapacity(error)) throw error;
+        if (!needsCapacity(error, endpoint)) throw error;
         await wait(10_000, undefined, { signal });
       }
     }
