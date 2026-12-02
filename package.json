@@ -20,6 +20,7 @@
     "test:browser:curriculum": "node test/browser-curriculum.cjs"
   },
   "dependencies": {
+    "@aws-sdk/client-sagemaker-runtime": "3.1183.0",
     "@capacitor/android": "9.0.0",
     "@capacitor/core": "9.0.0",
     "@capacitor/ios": "9.0.0",

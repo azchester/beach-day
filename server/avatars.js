@@ -74,7 +74,7 @@ function avatarRenderer({ mode, localOrigin, localToken }, fetchImage = fetch) {
   return null;
 }
 
-function createAvatarDrafts({ render, now = Date.now, draftLifetime = DRAFT_LIFETIME, canUse }) {
+function createAvatarDrafts({ render, now = Date.now, draftLifetime = DRAFT_LIFETIME, renderTimeout = 180_000, canUse }) {
   const drafts = new Map();
   const expired = new Map();
 
@@ -126,7 +126,7 @@ function createAvatarDrafts({ render, now = Date.now, draftLifetime = DRAFT_LIFE
     draft.previewId = null;
     draft.status = "pending";
     draft.controller = new AbortController();
-    const signal = AbortSignal.any([draft.controller.signal, AbortSignal.timeout(180_000)]);
+    const signal = AbortSignal.any([draft.controller.signal, AbortSignal.timeout(renderTimeout)]);
     void (async () => {
       try {
         const output = await render(draft.source, signal);

@@ -1,0 +1,96 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Build the Snapdly FLUX 3 inference container without model weights or user images.
+Parameters:
+  ArtifactBucket:
+    Type: String
+  SourcePrefix:
+    Type: String
+    AllowedPattern: 'code/[a-zA-Z0-9/-]+'
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: snapdly-flux3-avatar
+      ImageTagMutability: IMMUTABLE
+  BuildLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/snapdly-flux3-image
+      RetentionInDays: 14
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/snapdly-flux3-image'
+      Policies:
+        - PolicyName: BuildAvatarContainer
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucket}/${SourcePrefix}/*'
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:763104351884:repository/pytorch'
+                  - !GetAtt Repository.Arn
+              - Effect: Allow
+                Action: [ecr:InitiateLayerUpload, ecr:UploadLayerPart, ecr:CompleteLayerUpload, ecr:PutImage]
+                Resource: !GetAtt Repository.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt BuildLogs.Arn
+  Build:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: snapdly-flux3-image
+      Artifacts:
+        Type: NO_ARTIFACTS
+      ServiceRole: !GetAtt BuildRole.Arn
+      TimeoutInMinutes: 20
+      QueuedTimeoutInMinutes: 10
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        Image: aws/codebuild/standard:7.0
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: ARTIFACT_BUCKET
+            Value: !Ref ArtifactBucket
+          - Name: SOURCE_PREFIX
+            Value: !Ref SourcePrefix
+          - Name: IMAGE_REPOSITORY
+            Value: !GetAtt Repository.RepositoryUri
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: |
+          version: 0.2
+          phases:
+            pre_build:
+              commands:
+                - aws ecr get-login-password | docker login --username AWS --password-stdin 763104351884.dkr.ecr.us-east-1.amazonaws.com
+                - aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE_REPOSITORY%%/*}"
+                - aws s3 cp "s3://$ARTIFACT_BUCKET/$SOURCE_PREFIX/Dockerfile.avatar" Dockerfile
+                - aws s3 cp "s3://$ARTIFACT_BUCKET/$SOURCE_PREFIX/sagemaker-avatar.py" sagemaker-avatar.py
+                - aws s3 cp "s3://$ARTIFACT_BUCKET/$SOURCE_PREFIX/diffusers-avatar.py" diffusers-avatar.py
+            build:
+              commands:
+                - test -n "$IMAGE_TAG"
+                - docker build --tag "$IMAGE_REPOSITORY:$IMAGE_TAG" .
+                - docker push "$IMAGE_REPOSITORY:$IMAGE_TAG"
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri

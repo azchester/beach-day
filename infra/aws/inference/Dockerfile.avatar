@@ -1,0 +1,4 @@
+FROM 763104351884.dkr.ecr.us-east-1.amazonaws.com/pytorch:2.12.1-cu130-amzn2023-sagemaker
+COPY sagemaker-avatar.py diffusers-avatar.py /opt/snapdly/
+ENV PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["python3", "-u", "/opt/snapdly/sagemaker-avatar.py"]

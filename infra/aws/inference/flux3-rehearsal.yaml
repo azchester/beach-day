@@ -1,0 +1,208 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private artifact staging and execution roles for the synthetic FLUX 3 rehearsal.
+Parameters:
+  RetainModelAssets:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+Conditions:
+  KeepWeights: !Equals [!Ref RetainModelAssets, 'true']
+Resources:
+  RehearsalBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - !If
+            - KeepWeights
+            - Id: ExpireRehearsalCode
+              Status: Enabled
+              Prefix: code/
+              ExpirationInDays: 2
+            - Id: ExpireRehearsalArtifacts
+              Status: Enabled
+              ExpirationInDays: 2
+          - !If
+            - KeepWeights
+            - Id: ExpireRehearsalReceipts
+              Status: Enabled
+              Prefix: receipts/
+              ExpirationInDays: 2
+            - !Ref AWS::NoValue
+  RehearsalBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RehearsalBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt RehearsalBucket.Arn
+              - !Sub '${RehearsalBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+  RehearsalRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sagemaker.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:training-job/snapdly-flux3-*'
+      Policies:
+        - PolicyName: Flux3SyntheticRehearsal
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetBucketLocation
+                Resource: !GetAtt RehearsalBucket.Arn
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt RehearsalBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - 'code/*'
+                      - 'receipts/*'
+                      - 'weights/*'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub '${RehearsalBucket.Arn}/code/*'
+                  - !Sub '${RehearsalBucket.Arn}/weights/*'
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:AbortMultipartUpload
+                Resource:
+                  - !Sub '${RehearsalBucket.Arn}/receipts/*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:763104351884:repository/pytorch'
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:DescribeLogStreams
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sagemaker/TrainingJobs'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sagemaker/TrainingJobs:*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sagemaker/TrainingJobs:log-stream:snapdly-flux3-*'
+  StagingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/snapdly-flux3-stage'
+      Policies:
+        - PolicyName: StageFlux3Artifacts
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/snapdly/rehearsal/flux3-hf-token'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt RehearsalBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: 'code/*'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${RehearsalBucket.Arn}/code/*'
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:AbortMultipartUpload
+                Resource: !Sub '${RehearsalBucket.Arn}/weights/*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/snapdly-flux3-stage'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/snapdly-flux3-stage:*'
+  StagingProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: snapdly-flux3-stage
+      Artifacts:
+        Type: NO_ARTIFACTS
+      ServiceRole: !GetAtt StagingRole.Arn
+      TimeoutInMinutes: 20
+      QueuedTimeoutInMinutes: 10
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        Image: aws/codebuild/standard:7.0
+        PrivilegedMode: false
+        EnvironmentVariables:
+          - Name: SNAPDLY_REHEARSAL_BUCKET
+            Value: !Ref RehearsalBucket
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: |
+          version: 0.2
+          phases:
+            install:
+              runtime-versions:
+                python: 3.12
+            build:
+              commands:
+                - mkdir -p /opt/ml/input/data/rehearsal
+                - aws s3 cp "s3://$SNAPDLY_REHEARSAL_BUCKET/$SNAPDLY_CODE_PREFIX/" /opt/ml/input/data/rehearsal --recursive --only-show-errors
+                - bash /opt/ml/input/data/rehearsal/rehearse-flux3.sh stage
+Outputs:
+  BucketName:
+    Value: !Ref RehearsalBucket
+  RoleArn:
+    Value: !GetAtt RehearsalRole.Arn
+  StagingProjectName:
+    Value: !Ref StagingProject

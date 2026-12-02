@@ -276,13 +276,13 @@
     byId("approve-avatar").textContent = saved ? "Approve replacement" : "Approve and save";
     byId("regenerate-avatar").hidden = pending;
     const avatarMessages = {
-      pending: "Drawing the avatar…",
+      pending: state.pilot ? "Drawing the avatar in the background. You can close this window and check back." : "Drawing the avatar…",
       failed: "The illustration couldn’t be made. Try again or choose a new photo.",
       expired: "This draft expired. Choose a new photo to start again."
     };
     message(avatarMessages[status?.status] || "", avatarStatus);
     clearTimeout(avatarPoll);
-    if (pending) avatarPoll = setTimeout(refreshAvatar, 900);
+    if (pending) avatarPoll = setTimeout(refreshAvatar, state.pilot ? 2500 : 900);
   }
 
   async function refreshAvatar() {

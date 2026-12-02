@@ -3,7 +3,8 @@ FROM node:24-bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nginx-light tini util-linux \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 12001 snapdly && useradd --uid 12001 --gid snapdly --no-create-home snapdly
+    && groupadd --gid 12001 snapdly && useradd --uid 12001 --gid snapdly --no-create-home snapdly \
+    && groupadd --gid 12002 illustrator && useradd --uid 12002 --gid illustrator --no-create-home illustrator
 
 WORKDIR /opt/snapdly
 COPY package.json package-lock.json ./
@@ -14,7 +15,7 @@ COPY public ./public
 COPY server ./server
 COPY services ./services
 COPY scripts/check-sound-approvals.js ./scripts/
-COPY infra/render/start.sh infra/render/readiness.js infra/render/nginx.conf.template ./infra/render/
+COPY infra/render/start.sh infra/render/readiness.js infra/render/check-avatar.js infra/render/nginx.conf.template ./infra/render/
 RUN chmod -R a+rX /opt/snapdly && chmod 0755 infra/render/start.sh
 
 EXPOSE 10000

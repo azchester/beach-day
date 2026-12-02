@@ -1,0 +1,187 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Network-isolated SageMaker FLUX avatar endpoint with an idle GPU count of zero.
+Parameters:
+  ArtifactBucket:
+    Type: String
+  ModelPrefix:
+    Type: String
+    AllowedPattern: 'weights/[a-zA-Z0-9-]+'
+  ContainerDigest:
+    Type: String
+    AllowedPattern: 'sha256:[a-f0-9]{64}'
+  RenderServiceCredential:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+Conditions:
+  NeedsRenderUser: !Equals [!Ref RenderServiceCredential, 'true']
+Resources:
+  EndpointLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/sagemaker/Endpoints/snapdly-flux3-avatar
+      RetentionInDays: 14
+  EndpointRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sagemaker.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:*'
+      Policies:
+        - PolicyName: ReadAvatarModel
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetBucketLocation
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucket}'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucket}'
+                Condition:
+                  StringLike:
+                    s3:prefix: [!Ref ModelPrefix, !Sub '${ModelPrefix}/*']
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucket}/${ModelPrefix}/*'
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/snapdly-flux3-avatar'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:DescribeLogStreams, logs:PutLogEvents]
+                Resource: !GetAtt EndpointLogs.Arn
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: 'AWS/SageMaker'
+  Model:
+    Type: AWS::SageMaker::Model
+    Properties:
+      EnableNetworkIsolation: true
+      ExecutionRoleArn: !GetAtt EndpointRole.Arn
+      PrimaryContainer:
+        Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/snapdly-flux3-avatar@${ContainerDigest}'
+        ModelDataSource:
+          S3DataSource:
+            S3Uri: !Sub 's3://${ArtifactBucket}/${ModelPrefix}/'
+            S3DataType: S3Prefix
+            CompressionType: None
+  Configuration:
+    Type: AWS::SageMaker::EndpointConfig
+    Properties:
+      ExecutionRoleArn: !GetAtt EndpointRole.Arn
+      EnableNetworkIsolation: true
+      ProductionVariants:
+        - VariantName: avatar
+          InstanceType: ml.g6.4xlarge
+          InitialInstanceCount: 1
+          EnableSSMAccess: false
+          ManagedInstanceScaling:
+            Status: ENABLED
+            MinInstanceCount: 0
+            MaxInstanceCount: 1
+          RoutingConfig:
+            RoutingStrategy: LEAST_OUTSTANDING_REQUESTS
+  Endpoint:
+    Type: AWS::SageMaker::Endpoint
+    Properties:
+      EndpointName: snapdly-flux3-avatar
+      EndpointConfigName: !GetAtt Configuration.EndpointConfigName
+  Component:
+    Type: AWS::SageMaker::InferenceComponent
+    Properties:
+      InferenceComponentName: snapdly-flux3-avatar
+      EndpointName: !GetAtt Endpoint.EndpointName
+      VariantName: avatar
+      Specification:
+        ModelName: !GetAtt Model.ModelName
+        StartupParameters:
+          ModelDataDownloadTimeoutInSeconds: 1200
+          ContainerStartupHealthCheckTimeoutInSeconds: 900
+        ComputeResourceRequirements:
+          MinMemoryRequiredInMb: 32768
+          NumberOfCpuCoresRequired: 4
+          NumberOfAcceleratorDevicesRequired: 1
+      RuntimeConfig:
+        CopyCount: 1
+  RenderUser:
+    Type: AWS::IAM::User
+    Condition: NeedsRenderUser
+    Properties:
+      UserName: snapdly-flux3-render-invoke
+      Policies:
+        - PolicyName: InvokeSnapdlyAvatarOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: sagemaker:InvokeEndpoint
+                Resource: [!GetAtt Endpoint.EndpointArn, !GetAtt Component.InferenceComponentArn]
+  Capacity:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Properties:
+      ServiceNamespace: sagemaker
+      ScalableDimension: sagemaker:inference-component:DesiredCopyCount
+      ResourceId: !Sub 'inference-component/${Component.InferenceComponentName}'
+      MinCapacity: 0
+      MaxCapacity: 1
+  IdleScaling:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: snapdly-flux3-avatar-idle
+      ScalingTargetId: !Ref Capacity
+      PolicyType: TargetTrackingScaling
+      TargetTrackingScalingPolicyConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: SageMakerInferenceComponentInvocationsPerCopy
+        TargetValue: 1
+        ScaleInCooldown: 300
+        ScaleOutCooldown: 300
+  WakeScaling:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: snapdly-flux3-avatar-wake
+      ScalingTargetId: !Ref Capacity
+      PolicyType: StepScaling
+      StepScalingPolicyConfiguration:
+        AdjustmentType: ChangeInCapacity
+        MetricAggregationType: Maximum
+        Cooldown: 60
+        StepAdjustments:
+          - MetricIntervalLowerBound: 0
+            ScalingAdjustment: 1
+  WakeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: snapdly-flux3-avatar-no-capacity
+      Namespace: AWS/SageMaker
+      MetricName: NoCapacityInvocationFailures
+      Dimensions:
+        - Name: InferenceComponentName
+          Value: !GetAtt Component.InferenceComponentName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!GetAtt WakeScaling.Arn]
+Outputs:
+  EndpointArn:
+    Value: !GetAtt Endpoint.EndpointArn
+  InferenceComponentName:
+    Value: !GetAtt Component.InferenceComponentName
