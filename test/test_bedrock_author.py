@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import sys
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import bedrock_author as author
+import bedrock_pilot as pilot
 
 
 PROJECT_ID = "proj_abcdefghijklmnopqrst"
@@ -94,6 +96,40 @@ class BedrockAuthorTests(unittest.TestCase):
 
     def draft(self):
         return author.draft_curriculum(self.control, self.runtime, PROJECT_ID, PROMPT)
+
+    def test_synthetic_pilot_uses_verified_sonnet_for_both_text_workflows(self):
+        cases = [
+            ("brief", {"observations": [{"activity": "paint", "options": ["assistance"]}]},
+             {"activityIndex": 0, "option": "assistance"}),
+            ("recommendation", {"activity": "sound-letter", "options": ["readiness"]},
+             {"recommendation": "readiness"}),
+        ]
+        for kind, evidence, result in cases:
+            with self.subTest(kind=kind):
+                self.runtime.converse.return_value["output"]["message"]["content"] = [{"text": json.dumps(result)}]
+                self.assertEqual(pilot.select_option(self.control, self.runtime, PROJECT_ID, kind, evidence), result)
+                request = self.runtime.converse.call_args.kwargs
+                self.assertEqual(request["modelId"], author.SONNET_PROFILE)
+                self.assertEqual(request["projectIdentifier"], PROJECT_ID)
+                self.assertEqual(request["messages"], [{"role": "user", "content": [
+                    {"text": json.dumps(evidence, separators=(",", ":"))}
+                ]}])
+        self.assertEqual(self.control.get_project.call_count, 2)
+        self.assertEqual(self.control.get_inference_profile.call_count, 2)
+        self.assertEqual(self.control.get_model_invocation_logging_configuration.call_count, 2)
+
+    def test_synthetic_pilot_fails_closed_on_logging_or_production(self):
+        self.control.get_model_invocation_logging_configuration.return_value["loggingConfig"] = {}
+        with self.assertRaisesRegex(author.AuthoringError, "logging"):
+            pilot.select_option(self.control, self.runtime, PROJECT_ID, "brief", {})
+        self.runtime.converse.assert_not_called()
+        with (
+            patch.dict(os.environ, {"NODE_ENV": "production", "SNAPDLY_SYNTHETIC": "1"}),
+            patch.object(pilot, "aws_clients") as clients,
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(pilot.main(["brief"]), 1)
+        clients.assert_not_called()
 
     def run_cli(self, *arguments):
         stdout, stderr = io.StringIO(), io.StringIO()

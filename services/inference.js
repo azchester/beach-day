@@ -1,8 +1,8 @@
 "use strict";
 
 const { createServer } = require("node:http");
-const { spawn } = require("node:child_process");
-const { isAbsolute } = require("node:path");
+const { execFile, spawn } = require("node:child_process");
+const { isAbsolute, join } = require("node:path");
 const sharp = require("sharp");
 const { ACTIVITY, integer } = require("../server/pilot-evidence");
 const { ServiceError, token, authorize, address, origin, expectType, readBytes, readJson, reply, fail } = require("./local-http");
@@ -70,7 +70,7 @@ function textOutput(kind, input, result) {
   return { recommendation };
 }
 
-function createInferenceServer({ secret, chooseText, renderImage }) {
+function createInferenceServer({ secret, chooseText, renderImage, syntheticTextOnly = false }) {
   let textInFlight = 0;
   let imageInFlight = 0;
   return createServer(async (request, response) => {
@@ -119,6 +119,9 @@ function createInferenceServer({ secret, chooseText, renderImage }) {
         return;
       }
       if (path !== "/v1/brief" && path !== "/v1/recommendation") throw new ServiceError(404, "Route unavailable.");
+      if (syntheticTextOnly && request.headers["x-snapdly-synthetic"] !== "1") {
+        throw new ServiceError(403, "This text service requires a synthetic household.");
+      }
       expectType(request, "application/json");
       if (!chooseText || textInFlight >= 2) throw new ServiceError(503, "The local text model is busy or unavailable.");
       textInFlight++;
@@ -219,21 +222,40 @@ function syntheticModels() {
   };
 }
 
+function bedrockModel(python, run = execFile) {
+  const worker = join(__dirname, "../scripts/bedrock_pilot.py");
+  return (kind, input, signal) => new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const child = run(python, [worker, kind], { signal, killSignal: "SIGKILL", maxBuffer: 2048 },
+      (error, stdout) => {
+        if (error) return reject(new Error("Bedrock pilot inference is unavailable."));
+        try { resolve(JSON.parse(stdout)); }
+        catch { reject(new Error("Bedrock pilot inference returned invalid JSON.")); }
+      });
+    child.stdin.on("error", reject);
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
 if (require.main === module) {
   process.umask(0o077);
   const env = process.env;
   const secret = token(env.SNAPDLY_INFERENCE_TOKEN, "SNAPDLY_INFERENCE_TOKEN");
   const bind = address(env.SNAPDLY_INFERENCE_HOST, env.SNAPDLY_INFERENCE_PORT, 8769);
   const synthetic = env.SNAPDLY_INFERENCE_MODE === "synthetic";
-  if (synthetic && (env.SNAPDLY_SYNTHETIC !== "1" || env.NODE_ENV === "production")) throw new Error("Synthetic inference requires a synthetic pilot.");
-  const models = synthetic ? syntheticModels() : {
+  const bedrock = env.SNAPDLY_INFERENCE_MODE === "bedrock";
+  if ((synthetic || bedrock) && (env.SNAPDLY_SYNTHETIC !== "1" || env.NODE_ENV === "production")) {
+    throw new Error("Synthetic inference requires a synthetic pilot.");
+  }
+  const models = synthetic || bedrock ? syntheticModels() : {
     chooseText: env.SNAPDLY_OLLAMA_MODEL && ollamaModel({
       endpoint: env.SNAPDLY_OLLAMA_ORIGIN || "http://127.0.0.1:11434", model: env.SNAPDLY_OLLAMA_MODEL
     }),
     renderImage: env.SNAPDLY_IMAGE_COMMAND && imageProcess(JSON.parse(env.SNAPDLY_IMAGE_COMMAND))
   };
+  if (bedrock) models.chooseText = bedrockModel(env.SNAPDLY_BEDROCK_PYTHON || "python3");
   if (!models.chooseText && !models.renderImage) throw new Error("Configure at least one local model.");
-  createInferenceServer({ secret, ...models }).listen(bind, () => console.log("Local inference is ready."));
+  createInferenceServer({ secret, ...models, syntheticTextOnly: bedrock }).listen(bind, () => console.log("Inference gateway is ready."));
 }
 
-module.exports = { createInferenceServer, imageProcess, ollamaModel, syntheticModels };
+module.exports = { bedrockModel, createInferenceServer, imageProcess, ollamaModel, syntheticModels };

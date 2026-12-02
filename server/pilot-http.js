@@ -127,7 +127,8 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
         }
         const report = pilot.live(session.household_id, live[1], from, to);
         if (!report) throw new HttpError(404, "No active report for this child.");
-        return reply(res, 200, interpretBrief ? interpretBrief(report) : report);
+        const synthetic = pilot.synthetic && /\.(?:test|invalid)$/.test(session.email);
+        return reply(res, 200, interpretBrief ? interpretBrief(report, synthetic) : report);
       }
       const saved = path.match(/^\/api\/parent\/reports\/([a-f\d-]{36})(\/pdf)?$/);
       if (saved) {
@@ -170,7 +171,8 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
       sessionRequired(session);
       if (!playable(session.child_id)) throw new HttpError(403, "Choose an approved child to continue.");
       throttle(`recommend:${session.device_id}`, 120);
-      const recommendation = await recommendGame?.(body) || null;
+      const synthetic = pilot.synthetic && /\.(?:test|invalid)$/.test(session.email);
+      const recommendation = await recommendGame?.(body, synthetic) || null;
       await reconcileRemovals?.();
       const active = store.sessionFor(token);
       if (!active) throw new HttpError(401, "Sign in to continue.");

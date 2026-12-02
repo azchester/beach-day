@@ -21,6 +21,8 @@ Start inference with the local synthetic renderer and constrained text selector.
 SNAPDLY_INFERENCE_MODE=synthetic node services/inference.js
 ```
 
+Use the [Sonnet rehearsal](../infra/aws/bedrock/README.md#rehearse-progress-and-adaptive-play-with-sonnet) to run the same caregiver brief and adaptive progression workflows against the zero-retention Bedrock project with synthetic gameplay.
+
 Start the relay in another terminal with the shared environment. Only addresses under a reserved `.test` domain are accepted in this mode.
 
 ```sh
