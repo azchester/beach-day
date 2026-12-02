@@ -88,9 +88,9 @@ Resources:
       ProductionVariants:
         - VariantName: avatar
           InstancePools:
-            - InstanceType: ml.g6.8xlarge
+            - InstanceType: ml.g6e.2xlarge
               Priority: 1
-            - InstanceType: ml.g6.4xlarge
+            - InstanceType: ml.g7e.2xlarge
               Priority: 2
           VariantInstanceProvisionTimeoutInSeconds: 1200
           InferenceAmiVersion: al2023-ami-sagemaker-inference-gpu-4-1
