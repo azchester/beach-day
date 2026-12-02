@@ -129,9 +129,14 @@ async function main() {
     const siblingMap = await req(caregiver,"parent/curriculum/"+sibling.id);
     assert.equal(siblingMap.areas.flatMap(a=>a.activities).find(a=>a.id==="sand-letters").attempts,0);
     if (process.env.SNAPDLY_SYNTHETIC === "1" && resolve(process.env.SNAPDLY_DB) === join(dirname(resolve(fixture)),"pilot.sqlite")) {
-      const db=new DatabaseSync(process.env.SNAPDLY_DB);
-      try { db.prepare("INSERT OR REPLACE INTO pilot_access(child,plan,tutor) VALUES (?, 'free', 0)").run(sibling.id); }
-      finally { db.close(); }
+      const db = new DatabaseSync(process.env.SNAPDLY_DB);
+      try {
+        // The running pilot can hold the write lock while it saves a report or delivery.
+        db.exec("PRAGMA busy_timeout = 5000");
+        db.prepare("INSERT OR REPLACE INTO pilot_access(child,plan,tutor) VALUES (?, 'free', 0)").run(sibling.id);
+      } finally {
+        db.close();
+      }
       await req(tablet,"player/select",{childId:sibling.id});
       const activityUploads=[];
       page.on("request",r=>{if (/\/api\/player\/(sync|attempt|lesson-|recommendation)/.test(r.url())) activityUploads.push(r.url());});
