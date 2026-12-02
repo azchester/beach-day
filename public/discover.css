@@ -15,18 +15,18 @@ nav a:hover, nav a:focus-visible { text-decoration: underline; }
 .hero { display: grid; grid-template-columns: .93fr 1.07fr; align-items: center; gap: clamp(2rem, 5vw, 5rem); padding-block: clamp(2.7rem, 6.3vw, 6rem); }
 h1, h2, h3, p, figure { margin: 0; }
 h1, h2, h3 { font-family: Fredoka, sans-serif; font-weight: 550; text-wrap: balance; }
-h1 { font-size: clamp(3.4rem, 6.4vw, 6.45rem); line-height: .95; letter-spacing: -.055em; }
+h1 { font-size: clamp(2.8rem, 5.4vw, 5.25rem); line-height: .95; letter-spacing: -.055em; }
+h1 em span { white-space: nowrap; }
 h1 em { color: var(--brand-plum); font-style: normal; }
-.hero-intro { max-width: 33rem; margin-block: 1.55rem 1.65rem; font-size: clamp(1.08rem, 1.55vw, 1.3rem); line-height: 1.55; }
+.hero-intro, .hero-benefit { max-width: 35rem; margin-top: 1.15rem; font-size: clamp(1.08rem, 1.55vw, 1.3rem); line-height: 1.55; }
 .primary { display: inline-flex; align-items: center; gap: 1rem; min-height: 3.1rem; padding: .65rem 1.3rem; background: var(--brand-ink); color: white; border-radius: 100px; font-weight: 850; text-decoration: none; }
 .primary:hover { background: var(--brand-plum); }
 .primary span { font-size: 1.2em; }
-.product-name, .sample-label { font-weight: 850; color: var(--brand-plum); margin-bottom: .7rem; }
-.hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .9rem 1.4rem; }
+.section-label, .sample-label { font-weight: 850; color: var(--brand-plum); margin-bottom: .7rem; }
+.hero-actions { margin-top: 1.6rem; display: flex; align-items: center; flex-wrap: wrap; gap: .9rem 1.4rem; }
 .text-link { font-weight: 800; text-underline-offset: .2em; }
-.hero-art { position: relative; display: grid; place-items: center; background: #ffedc3; border-radius: 40% 1.5rem 34% 1.5rem; padding: clamp(1rem, 3vw, 2.8rem); }
-.hero-art img { display: block; width: min(100%, 25rem); height: auto; }
-.hero-art figcaption { position: absolute; bottom: 1rem; left: 1rem; padding: .24rem .8rem; border-radius: 40px; background: var(--brand-paper); font: 750 .82rem Nunito, sans-serif; }
+.hero-art img { display: block; width: 100%; height: auto; border: clamp(5px, .65vw, 10px) solid var(--brand-ink); border-radius: 1.3rem; box-shadow: 6px 6px 0 var(--brand-sun); }
+.hero-art figcaption { margin-top: 1rem; font-size: .95rem; }
 .games { background: var(--brand-lilac); border-radius: 2rem; padding: clamp(1.35rem, 4vw, 3.5rem); }
 .section-head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 h2 { font-size: clamp(2.4rem, 4.15vw, 4rem); line-height: 1.03; letter-spacing: -.045em; }
@@ -39,19 +39,16 @@ h2 { font-size: clamp(2.4rem, 4.15vw, 4rem); line-height: 1.03; letter-spacing: 
 .game-preview p, .families p { max-width: 38rem; font-size: clamp(1rem, 1.4vw, 1.17rem); }
 .game-preview img { width: 100%; height: auto; display: block; border: clamp(5px,.65vw,10px) solid var(--brand-ink); border-radius: 1.3rem; }
 .practice, .families { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5rem; margin-block: clamp(3.2rem,7.5vw,7rem); align-items: start; }
-.practice { align-items: center; }
+.practice { align-items: center; margin-top: 0; padding-top: clamp(2rem, 4vw, 4rem); border-top: 1px solid #d9d1c7; }
 .practice img { width: 100%; height: auto; border: 5px solid var(--brand-ink); border-radius: 1.3rem; }
-.practice p, .family-copy p, .pilot p { max-width: 41rem; margin-top: 1rem; }
+.practice p:not(.section-label), .family-copy p:not(.section-label), .pilot p { max-width: 41rem; margin-top: 1rem; }
 .report-example { background: #fff; border: 1px solid #d9d1c7; border-top: .45rem solid var(--brand-sun); border-radius: 1.1rem; padding: clamp(1.35rem, 3vw, 2.4rem); }
 .report-example h3 { font-size: 2rem; line-height: 1.15; }
 .report-example dl { margin: 1.25rem 0 0; }
 .report-example dt { font-weight: 850; }
 .report-example dd { margin: .25rem 0 0; }
 .report-example dd + dt { margin-top: 1rem; }
-.founder-note { padding: 0 clamp(1rem, 3vw, 3rem); border-left: .4rem solid var(--brand-sun); margin: 0 auto clamp(3.2rem, 7vw, 6rem); max-width: 58rem; }
-.founder-note blockquote { margin: 0; font: 500 clamp(1.55rem, 3vw, 2.65rem)/1.2 Fredoka, sans-serif; color: var(--brand-plum); }
-.founder-note figcaption { margin-top: 1rem; font-weight: 750; }
-.pilot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.5rem; margin-bottom: 3rem; border-radius: 2rem; padding: clamp(1.5rem, 4vw, 3.5rem); background: #ffedc3; }
+.pilot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.5rem; margin-block: clamp(3.2rem, 6vw, 5rem); border-radius: 2rem; padding: clamp(1.5rem, 4vw, 3.5rem); background: #ffedc3; }
 .pilot > div { flex: 1 1 32rem; }
 .pilot h2 { font-size: clamp(2rem, 3.4vw, 3.2rem); }
 footer { border-top: 1px solid #d9d1c7; padding-block: 1.4rem 2rem; }
@@ -61,8 +58,7 @@ footer nav { flex-wrap: wrap; font-size: .9rem; }
   .site-nav nav > a:not(.nav-entry) { display: none; }
   .hero, .practice, .families, .game-preview { grid-template-columns: 1fr; }
   .hero { gap: 1.8rem; }
-  .hero-intro { margin-block: 1.1rem; }
-  .hero-art img { width: min(80%, 18rem); }
+  .hero-intro, .hero-benefit { margin-top: .85rem; }
   .section-head { display: block; }
   .section-head p { margin-top: .4rem; }
   .game-choices { margin-block: 1rem 1.2rem; }
