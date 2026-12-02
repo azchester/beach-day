@@ -84,8 +84,9 @@ function settings(env = process.env) {
   }
   if (avatarMode === "local" && !avatarOrigin) throw new Error("Local avatars require SNAPDLY_INFERENCE_ORIGIN or SNAPDLY_AVATAR_ORIGIN.");
   const avatarTimeout = env.SNAPDLY_AVATAR_RENDER_TIMEOUT_MS && Number(env.SNAPDLY_AVATAR_RENDER_TIMEOUT_MS);
-  if (env.SNAPDLY_AVATAR_RENDER_TIMEOUT_MS && (!Number.isInteger(avatarTimeout) || avatarTimeout < 1 || avatarTimeout > 19 * 60_000)) {
-    throw new Error("SNAPDLY_AVATAR_RENDER_TIMEOUT_MS must be a positive integer of at most 19 minutes.");
+  const maxAvatarMinutes = enabled ? 40 : 19;
+  if (env.SNAPDLY_AVATAR_RENDER_TIMEOUT_MS && (!Number.isInteger(avatarTimeout) || avatarTimeout < 1 || avatarTimeout > maxAvatarMinutes * 60_000)) {
+    throw new Error(`SNAPDLY_AVATAR_RENDER_TIMEOUT_MS must be a positive integer of at most ${maxAvatarMinutes} minutes.`);
   }
   const mailOrigin = localOrigin(env.SNAPDLY_MAIL_ORIGIN, "SNAPDLY_MAIL_ORIGIN");
   if (mailOrigin && !env.SNAPDLY_MAIL_TOKEN) throw new Error("Local mail requires SNAPDLY_MAIL_TOKEN.");

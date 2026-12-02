@@ -14,7 +14,7 @@ const imageInputLimit = 2 * 1024 * 1024;
 const imageOutputLimit = 8 * 1024 * 1024;
 const textTimeout = 3500;
 const imageTimeout = 165_000;
-const sagemakerImageTimeout = 17 * 60_000;
+const sagemakerImageTimeout = 35 * 60_000;
 
 function offered(values, allowed) {
   if (!Array.isArray(values) || !values.length || values.length > allowed.length ||

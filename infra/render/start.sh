@@ -51,7 +51,7 @@ as_app() {
     export SNAPDLY_ORIGIN SNAPDLY_ACCOUNT_MAIL_KEY RESEND_API_KEY
     if [[ $avatar_mode == sagemaker ]]; then
         export SNAPDLY_AVATARS=local SNAPDLY_AVATAR_ORIGIN=http://127.0.0.1:8769
-        export SNAPDLY_AVATAR_RENDER_TIMEOUT_MS=1080000 SNAPDLY_INFERENCE_TOKEN
+        export SNAPDLY_AVATAR_RENDER_TIMEOUT_MS=2160000 SNAPDLY_INFERENCE_TOKEN
     fi
     as_user snapdly "$@"
 }

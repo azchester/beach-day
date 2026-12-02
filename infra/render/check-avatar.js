@@ -13,7 +13,7 @@ async function main() {
   const started = performance.now();
   let preview;
   try {
-    preview = await render(photo, AbortSignal.timeout(18 * 60_000));
+    preview = await render(photo, AbortSignal.timeout(36 * 60_000));
     const image = sharp(preview);
     const { width, height, format, hasAlpha } = await image.metadata();
     const alpha = (await image.stats()).channels[3];
