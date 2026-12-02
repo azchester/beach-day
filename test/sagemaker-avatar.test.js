@@ -7,7 +7,7 @@ const { sagemakerAvatar } = require("../services/sagemaker-avatar");
 const target = { endpoint: "snapdly-avatar", component: "snapdly-flux" };
 const ready = { ContentType: "text/plain", Body: Buffer.from("ready") };
 
-test("SageMaker wakes on an empty probe, then sends only the normalized image", async () => {
+test("SageMaker wakes on a fixed probe, then sends only the normalized image", async () => {
   const photo = Buffer.from("synthetic input");
   const output = Uint8Array.from([1, 2, 3]);
   const signal = new AbortController().signal;
@@ -30,8 +30,8 @@ test("SageMaker wakes on an empty probe, then sends only the normalized image", 
     }
   });
   const preview = await render(photo, signal);
-  assert.deepEqual(invocations.map(({ ContentType, Body }) => [ContentType, Body.length]), [
-    ["application/vnd.snapdly.avatar-probe", 0], ["application/vnd.snapdly.avatar-probe", 0], ["image/jpeg", photo.length]
+  assert.deepEqual(invocations.map(({ ContentType, Body }) => [ContentType, Body.toString()]), [
+    ["application/vnd.snapdly.avatar-probe", "ping"], ["application/vnd.snapdly.avatar-probe", "ping"], ["image/jpeg", "synthetic input"]
   ]);
   assert.equal(invocations[2].Body, photo);
   assert.deepEqual(preview, Buffer.from(output));
@@ -44,7 +44,7 @@ test("SageMaker cancellation during warm-up and access failures leave the photo 
   const render = sagemakerAvatar({ ...target,
     wait: async () => controller.abort(),
     async send(input) {
-      assert.equal(input.Body.length, 0);
+      assert.equal(input.Body.toString(), "ping");
       throw Object.assign(new Error(), { name: "ModelNotReadyException" });
     }
   });
@@ -54,7 +54,7 @@ test("SageMaker cancellation during warm-up and access failures leave the photo 
   const denied = sagemakerAvatar({ ...target,
     async send(input) {
       calls++;
-      assert.equal(input.Body.length, 0);
+      assert.equal(input.Body.toString(), "ping");
       throw Object.assign(new Error(), { name: "AccessDeniedException" });
     }
   });

@@ -14,6 +14,7 @@ import threading
 MODEL_ROOT = Path("/opt/ml/model")
 RENDERER = Path(__file__).with_name("diffusers-avatar.py")
 PROBE_TYPE = "application/vnd.snapdly.avatar-probe"
+PROBE_BODY = b"ping"
 MAX_INPUT = 2 * 1024 * 1024
 MAX_OUTPUT = 8 * 1024 * 1024
 RENDER_TIMEOUT = 55  # SageMaker real-time invocation has a 60-second deadline.
@@ -46,7 +47,9 @@ class AvatarHandler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self.reply(400)
-        if content_type == PROBE_TYPE and size == 0:
+        if content_type == PROBE_TYPE:
+            if size != len(PROBE_BODY) or self.rfile.read(size) != PROBE_BODY:
+                return self.reply(400)
             return self.reply(200, body=b"ready")
         if content_type != "image/jpeg" or not 0 < size <= MAX_INPUT:
             return self.reply(400)

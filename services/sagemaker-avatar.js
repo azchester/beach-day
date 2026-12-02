@@ -31,8 +31,8 @@ function sagemakerAvatar({ endpoint, component, region = "us-east-1", send, wait
     for (;;) {
       signal.throwIfAborted();
       try {
-        // Trigger capacity with an empty request while the photo stays in the app and gateway.
-        const probe = await invoke(Buffer.alloc(0), probeType, "text/plain", signal);
+        // Trigger capacity with a fixed payload while the photo stays in the app and gateway.
+        const probe = await invoke(Buffer.from("ping"), probeType, "text/plain", signal);
         if (probe.ContentType !== "text/plain" || Buffer.from(probe.Body || []).toString() !== "ready") {
           throw new Error("SageMaker avatar readiness check failed.");
         }
