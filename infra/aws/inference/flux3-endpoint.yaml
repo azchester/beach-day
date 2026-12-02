@@ -89,7 +89,6 @@ Resources:
         - VariantName: avatar
           InstanceType: ml.g6.4xlarge
           InitialInstanceCount: 1
-          EnableSSMAccess: false
           ManagedInstanceScaling:
             Status: ENABLED
             MinInstanceCount: 0
