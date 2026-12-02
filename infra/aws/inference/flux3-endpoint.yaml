@@ -87,7 +87,12 @@ Resources:
       EnableNetworkIsolation: true
       ProductionVariants:
         - VariantName: avatar
-          InstanceType: ml.g6.4xlarge
+          InstancePools:
+            - InstanceType: ml.g6.8xlarge
+              Priority: 1
+            - InstanceType: ml.g6.4xlarge
+              Priority: 2
+          VariantInstanceProvisionTimeoutInSeconds: 1200
           InferenceAmiVersion: al2023-ami-sagemaker-inference-gpu-4-1
           InitialInstanceCount: 1
           ManagedInstanceScaling:
