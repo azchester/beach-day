@@ -46,7 +46,17 @@ async function freeGames(browser, household, store) {
     const path = page.locator("#path-board");
     await path.locator(".tile.here").waitFor();
     assert.equal(await path.locator(".tile").count(), 10);
-    for (let x = 1; x <= 4; x++) await path.locator('[data-y="0"][data-x="' + x + '"]').tap();
+    assert.equal(await path.locator(".tile.rock, .tile.water").count(), 0);
+    const position = selector => path.locator(selector).evaluate(tile => ({
+      x: Number(tile.dataset.x), y: Number(tile.dataset.y)
+    }));
+    const crab = await position(".tile.here");
+    const bucket = await position(".tile.goal");
+    while (crab.x !== bucket.x || crab.y !== bucket.y) {
+      if (crab.x !== bucket.x) crab.x += Math.sign(bucket.x - crab.x);
+      else crab.y += Math.sign(bucket.y - crab.y);
+      await path.locator(`.tile.legal[data-x="${crab.x}"][data-y="${crab.y}"]`).tap();
+    }
     await again();
     assert.equal(await path.locator(".tile").count(), 10);
     await page.locator("#path-screen [data-back]").tap();
