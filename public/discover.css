@@ -38,14 +38,19 @@ h2 { font-size: clamp(2.4rem, 4.15vw, 4rem); line-height: 1.03; letter-spacing: 
 .game-preview h3 { font-size: clamp(1.9rem, 3vw, 3rem); letter-spacing: -.035em; line-height: 1.08; margin-bottom: .7rem; }
 .game-preview p, .families p { max-width: 38rem; font-size: clamp(1rem, 1.4vw, 1.17rem); }
 .game-preview img { width: 100%; height: auto; display: block; border: clamp(5px,.65vw,10px) solid var(--brand-ink); border-radius: 1.3rem; }
-.families { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5rem; margin-block: clamp(3.2rem,7.5vw,7rem); align-items: start; }
-.family-copy p, .pilot p { max-width: 41rem; margin-top: 1rem; }
+.practice, .families { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5rem; margin-block: clamp(3.2rem,7.5vw,7rem); align-items: start; }
+.practice { align-items: center; }
+.practice img { width: 100%; height: auto; border: 5px solid var(--brand-ink); border-radius: 1.3rem; }
+.practice p, .family-copy p, .pilot p { max-width: 41rem; margin-top: 1rem; }
 .report-example { background: #fff; border: 1px solid #d9d1c7; border-top: .45rem solid var(--brand-sun); border-radius: 1.1rem; padding: clamp(1.35rem, 3vw, 2.4rem); }
 .report-example h3 { font-size: 2rem; line-height: 1.15; }
 .report-example dl { margin: 1.25rem 0 0; }
 .report-example dt { font-weight: 850; }
 .report-example dd { margin: .25rem 0 0; }
 .report-example dd + dt { margin-top: 1rem; }
+.founder-note { padding: 0 clamp(1rem, 3vw, 3rem); border-left: .4rem solid var(--brand-sun); margin: 0 auto clamp(3.2rem, 7vw, 6rem); max-width: 58rem; }
+.founder-note blockquote { margin: 0; font: 500 clamp(1.55rem, 3vw, 2.65rem)/1.2 Fredoka, sans-serif; color: var(--brand-plum); }
+.founder-note figcaption { margin-top: 1rem; font-weight: 750; }
 .pilot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.5rem; margin-bottom: 3rem; border-radius: 2rem; padding: clamp(1.5rem, 4vw, 3.5rem); background: #ffedc3; }
 .pilot > div { flex: 1 1 32rem; }
 .pilot h2 { font-size: clamp(2rem, 3.4vw, 3.2rem); }
@@ -54,7 +59,7 @@ footer nav { flex-wrap: wrap; font-size: .9rem; }
 @media(max-width: 740px) {
   .site-nav { min-height: 4.2rem; }
   .site-nav nav > a:not(.nav-entry) { display: none; }
-  .hero, .families, .game-preview { grid-template-columns: 1fr; }
+  .hero, .practice, .families, .game-preview { grid-template-columns: 1fr; }
   .hero { gap: 1.8rem; }
   .hero-intro { margin-block: 1.1rem; }
   .hero-art img { width: min(80%, 18rem); }
@@ -62,7 +67,7 @@ footer nav { flex-wrap: wrap; font-size: .9rem; }
   .section-head p { margin-top: .4rem; }
   .game-choices { margin-block: 1rem 1.2rem; }
   .game-preview { gap: 1.15rem; }
-  .families { gap: 1.2rem; }
+  .practice, .families { gap: 1.2rem; }
   footer { align-items: start; flex-direction: column; }
   .brand { font-size: 1.75rem; }
 }
