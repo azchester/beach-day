@@ -55,7 +55,7 @@ async function main() {
     for (const [nickname, icon] of [["Sunny", "sun"], ["Shelly", "shell"]]) {
       const { id } = await post("/api/children", { nickname: "", icon, ageConfirmed: true });
       const form = Buffer.from("%PDF-1.4\n% Synthetic integration fixture. No child data.\n%%EOF").toString("base64");
-      await post("/api/parent/consent", { childId: id, scope: "core", attested: true, form });
+      await post("/api/parent/consent", { childId: id, scope: "core", attested: true, form, noticeVersion: "snapdly-pilot-2" });
       const review = [id, "core", randomUUID()];
       const revision = await operator.run("export-form", review, { write(bytes, done) {
         done(bytes.toString("base64") === form ? null : new Error("Synthetic review copy differs from the fixture."));

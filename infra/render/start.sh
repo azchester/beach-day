@@ -66,7 +66,15 @@ if [[ ! -e /var/data/mail-receipts.sqlite && ! -e /var/data/households.sqlite ]]
     (as_app node services/resend-mail.js initialize)
 fi
 
-as_app node server/index.js &
+# Only the application process needs the server-side teaching selector.
+serve_app() {
+    export SNAPDLY_TUTOR_REMOTE SNAPDLY_BEDROCK_REGION SNAPDLY_BEDROCK_PROJECT_ID SNAPDLY_BEDROCK_MODEL SNAPDLY_BEDROCK_ROLE_ARN
+    if [[ -n ${SNAPDLY_BEDROCK_PROJECT_ID:-} && ${SNAPDLY_TUTOR_REMOTE:-on} != off ]]; then
+        export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    fi
+    as_app node server/index.js
+}
+serve_app &
 children+=("$!")
 wait_ready
 as_user www-data /usr/sbin/nginx -e /dev/null -p /run/snapdly/proxy -c /run/snapdly/nginx.conf -g 'daemon off;' &

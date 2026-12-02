@@ -4,9 +4,11 @@ const { runId, soundTargetClasses } = require("./pilot-evidence");
 const { singleType, stageFor } = require("../paint-progress");
 
 const isBoard = activity => activity.startsWith("picnic-") || activity.startsWith("sound-");
-const isSequence = activity => isBoard(activity) || activity === "tidy" || activity === "path";
+const SandLetters = require("../sand-letters");
+const isSequence = activity => activity === "sand-letters" || isBoard(activity) || activity === "tidy" || activity === "path";
 
 function initialState(activity) {
+  if (activity === "sand-letters") return SandLetters.initial();
   if (activity === "paint") return { counts: { one: 0, two: 0, random: 0 }, first: { one: [], two: [] } };
   if (activity === "puzzle") return { counts: { 9: 0, 16: 0 }, earned: {}, first: { 9: [], 16: [] } };
   if (activity === "tidy") return { group: 1, slots: {} };
@@ -85,6 +87,7 @@ function qualifiedReadiness(activity, evidence, prior, required) {
 // Inputs arrive in (endedAt, id) order. Scratch records live in SQLite and are scoped
 // to one replay generation. A visit has at most 1000 board positions by validation.
 function advanceSequence(state, attempt, scratch) {
+  if (attempt.activity === "sand-letters") return SandLetters.progress(state, attempt, scratch);
   const { activity, outcome, evidence } = attempt;
   if (!isBoard(activity)) {
     if (outcome !== "completed") return;
@@ -183,6 +186,7 @@ function advanceTidyGroup(state, scratch) {
 }
 
 function playerProgress(childId, activity, state, preference) {
+  if (activity === "sand-letters") return state;
   if (activity === "paint") {
     const stage = stageFor(state.counts);
     return { counts: state.counts, stage, singleType: stage === "one" ? singleType(childId, state.counts.one) : null };

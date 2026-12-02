@@ -1,5 +1,7 @@
 # snapdly implementation plan
 
+The December 2 activity and tutor plan extends this November pilot to eight games and ten activity identities. [Current implementation and verification](activity-tutor-verification.md)
+
 **Adopted November 30, 2026.** The first demo takes one Paint by Number picture from an installed tablet to a caregiver’s report. Build it on both iPad and Android with the default avatar. Develop personalized avatars in parallel. The family pilot includes seven games, nine activities, publicly downloadable tablet apps, and invitation-only household signup.
 
 The product brief governs consent, offline play, progress and retention. The portal PRD defines caregiver workflows. Each game PRD defines its board rules, qualifying completion and evidence. This plan sets the delivery order and the evidence needed to advance. [Product brief](product-mvp.md) · [Parent portal PRD](parent-portal.md) · [Game PRDs and acceptance cases](pilot-handoff.md)

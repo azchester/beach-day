@@ -141,6 +141,58 @@
     return { ...board, level, activity, events: [], mistakes: 0, hints: new Set(), complete: false };
   }
 
+  function targetClass(activity, target) {
+    return activity === LETTER ? target : "sound-" + Array.from(target, ch => ch.codePointAt(0).toString(16)).join("-");
+  }
+
+  function formatForLevel(level) {
+    return ["", "tap-2", "tap-3", "multi-tap", "sort-2", "sort-2", "sort-2"][level];
+  }
+
+  // Reserve the instructional pictures first. A check must still deal under
+  // the child's original level rules after all displayed examples are removed.
+  function teachingMaterial(board, fact, bank, familiar = [], random = Math.random) {
+    const { activity, level } = board;
+    const key = entry => activity === LETTER ? entry.letter : entry.phoneme;
+    const matches = bank.words.filter(word => targetClass(activity, key(word)) === fact.target);
+    if (!matches.length) return null;
+    const target = key(matches[0]);
+    const oldWords = new Set(board.choices.map(choice => choice.word.id));
+    for (const entry of board.targets) if (!entry.rule) oldWords.add(entry.id);
+    const example = matches.find(word => !oldWords.has(word.id));
+    if (!example) return null;
+    const model = activity === LETTER ? bank.letters.find(entry => entry.id === target) :
+      matches.find(word => word.id !== example.id);
+    if (!model) return null;
+    const bridge = matches.find(word => familiar.includes(word.id));
+    const contrast = bank.words.find(word => !oldWords.has(word.id) && key(word) !== target &&
+      [word.letter, targetClass(PICTURE, word.phoneme)].includes(fact.contrast) &&
+      !matches.some(match => match.phoneme === word.phoneme));
+    const lessons = {};
+    function reserve(strategy, entries) {
+      const illustrated = new Set(entries.filter(entry => !entry.rule).map(entry => entry.id));
+      const practiceWords = bank.words.filter(word => key(word) !== target || illustrated.has(word.id));
+      const practice = createBoard(activity, 1, { ...bank, words: practiceWords, requested: [target], avoid: oldWords,
+        contrast: strategy === "compare-sounds" ? contrast.id : undefined, random });
+      if (!practice) return;
+      for (const card of practice.choices) illustrated.add(card.word.id);
+      for (const prompt of practice.targets) if (!prompt.rule) illustrated.add(prompt.id);
+      const words = bank.words.filter(word => !illustrated.has(word.id));
+      const check = createBoard(activity, level, { ...bank, words, previous: board.signature,
+        requested: [target], avoid: oldWords, random });
+      if (!check || check.signature === board.signature) return;
+      lessons[strategy] = { entries, practice, check };
+    }
+    if (target === "X" && activity === LETTER) {
+      reserve("x-association", [model, example]);
+    } else {
+      reserve("model-example", [model, example]);
+      if (contrast) reserve("compare-sounds", [model, example, contrast]);
+      if (bridge && activity === LETTER) reserve("picture-letter-bridge", [bridge, model]);
+    }
+    return lessons;
+  }
+
   function hint(board) {
     if (!board || board.complete) return null;
     const choice = board.choices.find(card => card.target >= 0 && !card.done);
@@ -175,7 +227,7 @@
       mistakes: board.mistakes, hints: board.hints.size, clean: board.complete && board.mistakes === 0,
       independent: board.events.filter(event => event.outcome === "correct" && event.response === 1 && !event.assisted).length,
       gesture: board.targets.length === 1 ? "tap" : "drag", targets: board.targets.map(target => target.id),
-      targetClasses: board.targets.map(target => target.rule ? target.id : `sound-${Array.from(target.phoneme, letter => letter.codePointAt(0).toString(16)).join("-")}`),
+      targetClasses: board.targets.map(target => targetClass(board.activity, target.rule ? target.id : target.phoneme)),
       choices: board.choices.map(choice => ({ id: choice.word.id, target: choice.target }))
     };
   }
@@ -189,5 +241,5 @@
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
   }
 
-  return { PICTURE, LETTER, createBoard, feasiblePlans, hint, answer, evidence, runId };
+  return { PICTURE, LETTER, createBoard, feasiblePlans, targetClass, formatForLevel, teachingMaterial, hint, answer, evidence, runId };
 });

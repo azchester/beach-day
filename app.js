@@ -71,6 +71,7 @@
   var paintCue = null;
   var paintRetry = document.getElementById("paint-retry");
   var pilot = profile && profile.pilot;
+  var fixedPlay = profile?.pilot === false;
   var tidyRules = pilot ? TidyPilot : TidePool;
   var pathRules = pilot ? CrabPilot : CrabPath;
   var pathAttempt = null, pathRun = null;
@@ -104,6 +105,7 @@
   var crayonShell = document.getElementById("crayon-shell");
   var crayonShellDetail = document.getElementById("crayon-shell-detail");
   var crayonRetrySave = document.getElementById("crayon-retry-save");
+  var sandLettersScreen = document.getElementById("sand-letters-screen");
   var picnicScreen = document.getElementById("picnic-screen");
   var soundHuntScreen = document.getElementById("sound-hunt-screen");
   var puzzleSession = null;
@@ -474,6 +476,7 @@
     if (hint.paint) {
       paintCue = hint.paint;
       BeachPilot.event(paintAttempt, { action: "hint", ...paintCue, shown: true });
+      offerPaintTeaching(paintAttempt, "hint-request");
     }
     if (hint.puzzle) {
       puzzleCue = hint.puzzle;
@@ -667,6 +670,7 @@
   }
 
   function goMenu() {
+    ActivityTeaching.cancel();
     closePaint("left");
     if (crayonVisit) void BeachPilot.finish(crayonVisit, "left");
     crayonVisit = null;
@@ -682,6 +686,8 @@
     if (tidyAttempt?.outcome === "open") void BeachPilot.finish(tidyAttempt, "left");
     if (pathAttempt?.outcome === "open") void BeachPilot.finish(pathAttempt, "left");
     tidyAttempt = pathAttempt = null;
+    if (activeGame === "sand-letters") SandLettersUI.close();
+    hide(sandLettersScreen);
     if (activeGame === "picnic") PicnicUI.close();
     if (activeGame === "sound-hunt") SoundHuntUI.close();
     hide(picnicScreen);
@@ -708,11 +714,12 @@
   }
 
   function showActivity(game, screen) {
+    ActivityTeaching.cancel();
     BeachSound.stopEffects();
     activeGame = game;
     drag = null;
     hide(menuScreen);
-    [playScreen, pathScreen, puzzleScreen, paintScreen, crayonScreen, picnicScreen, soundHuntScreen].forEach(function (activity) {
+    [playScreen, pathScreen, puzzleScreen, paintScreen, crayonScreen, picnicScreen, soundHuntScreen, sandLettersScreen].forEach(function (activity) {
       if (activity === screen) show(activity);
       else hide(activity);
     });
@@ -729,6 +736,7 @@
   }
 
   function savedDifficulty(game) {
+    if (fixedPlay) return "easy";
     if (difficultyChoices[game]) return difficultyChoices[game];
     if (profile) return null;
     try {
@@ -742,6 +750,7 @@
   }
 
   async function saveDifficulty(game, level) {
+    if (fixedPlay) return false;
     if (profile) {
       var response = await fetch("/api/player/difficulty", {
         method: "POST",
@@ -766,7 +775,7 @@
   }
 
   function showDifficultyPicker(game, current) {
-    if (difficultyPicker.open) return;
+    if (fixedPlay || difficultyPicker.open) return;
     difficultyGame = game;
     difficultySaveStatus.hidden = true;
     difficultyTitle.textContent = exhibits.querySelector('[data-game="' + game + '"] .exhibit-name').textContent;
@@ -840,25 +849,6 @@
     return difficultyPicker.open || puzzlePicker.open || picturePicker.open;
   }
 
-  async function recommend(activity, candidate, recent) {
-    try {
-      const response = await fetch("/api/player/recommendation", {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(2500),
-        body: JSON.stringify({
-          activity, round: candidate.from, options: [candidate.kind],
-          evidence: {
-            cleanBoards: recent.filter(board => board.clean).length,
-            hints: recent.reduce((sum, board) => sum + (board.hints || 0), 0),
-            mistakes: recent.reduce((sum, board) => sum + (board.mistakes || board.errors.length), 0),
-            distinctTargets: new Set(recent.flatMap(board => board.targets || [])).size
-          }
-        })
-      });
-      if (response.ok) return (await response.json()).recommendation;
-    } catch { /* Continue with the normal lesson progression. */ }
-    return null;
-  }
-
   async function openGame(game) {
     if (pickerOpen() || checkingGame) return;
     if (pilot) {
@@ -869,11 +859,15 @@
       if (!authorized) return;
       BeachPilot.status("");
     }
+    if (game === "sand-letters") {
+      showActivity(game, sandLettersScreen);
+      SandLettersUI.open(sandLettersScreen, {onExit: goMenu, pilot: pilot ? BeachPilot : null, avatar: KID_IDLE});
+      return;
+    }
     if (game === "picnic") {
       showActivity("picnic", picnicScreen);
       PicnicUI.open(picnicScreen, {
-        onExit: goMenu, avatar: KID_IDLE, pilot: pilot ? BeachPilot : null, childId: profile?.childId,
-        recommend: pilot ? recommend : null
+        onExit: goMenu, avatar: KID_IDLE, pilot: pilot ? BeachPilot : null, childId: profile?.childId, fixedPlay
       });
       return;
     }
@@ -881,7 +875,7 @@
       showActivity("sound-hunt", soundHuntScreen);
       SoundHuntUI.open(soundHuntScreen, {
         onExit: goMenu, avatar: KID_IDLE, pilot: pilot ? BeachPilot : null, childId: profile?.childId,
-        recommend: pilot ? recommend : null
+        fixedPlay, allowSoundFixtures: profile?.allowSoundFixtures === true
       });
       return;
     }
@@ -963,6 +957,7 @@
   });
 
   document.querySelectorAll("[data-change-difficulty]").forEach(function (btn) {
+    if (fixedPlay) hide(btn);
     btn.addEventListener("click", function () {
       showDifficultyPicker(activeGame, activeDifficulty);
     });
@@ -1061,6 +1056,7 @@
   }
 
   function beginTidyBoard(previousAttemptId, entry = previousAttemptId ? "automatic" : "menu") {
+    ActivityTeaching.cancel();
     tidyRetry.hidden = true;
     tidyAttempt = BeachPilot.begin("tidy", {
       runId: tidyRun, contentVersion: 2, contentId: "tidy-" + session.circuit + "-" + (session.roundIndex + 1),
@@ -1071,6 +1067,67 @@
         action: "hint", itemId: session.practiceHint.itemId, targetId: session.practiceHint.poolId, shown: true, outcome: "automatic"
       });
     }
+  }
+
+  function offerTidyTeaching(record, practice) {
+    const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "error");
+    const rule = session.attributes;
+    const anchor = session.items.find(item => item.id === session.practiceHint?.itemId);
+    const other = anchor && session.items.find(item => rule.some(axis => item[axis] !== anchor[axis]));
+    if (!fact || !other) return;
+    const previous = record.evidence.previousRule || [["kind"], ["color"], ["size"]][session.roundIndex - 1];
+    const options = ["contrast-objects"];
+    if (previous) options.push("show-rule-change");
+    const isCurrent = () => activeGame === "tidy" && tidyAttempt === practice && !Object.keys(session.matchup).length;
+    ActivityTeaching.offer(record, fact, "mandatory-practice", options, isCurrent, strategy => {
+      const row = ActivityTeaching.row();
+      const changed = strategy === "show-rule-change";
+      for (const item of [anchor, other]) {
+        const image = document.createElement("img");
+        image.src = item.art;
+        image.alt = [item.size, item.color, item.kind].join(" ");
+        if (item.size === "small") image.className = "teaching-small";
+        const caption = rule.map(axis => item[axis]).join(" and ");
+        row.append(ActivityTeaching.figure(image, caption));
+      }
+      const currentRule = rule.join(" and ");
+      ActivityTeaching.show(changed ? "The sorting rule changed" : "Look at these two",
+        changed ? "First we sorted by " + previous.join(" and ") + ". Now sort by " + currentRule + "."
+          : "Look at " + currentRule + " to find where each one belongs.", row);
+    });
+  }
+
+  function offerPathTeaching(record, finished) {
+    if (!finished.routeBlocks?.length || finished.hardCheck) return;
+    const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "assisted");
+    const route = CrabPilot.route(finished.opening.start, finished.opening.goal, finished.mask);
+    if (!fact || !route || route.length < 2) return;
+    const isCurrent = () => activeGame === "path" && pathAttempt === record && !document.hidden;
+    ActivityTeaching.offer(record, fact, "board-end", ["first-legal-turn", "contrast-routes"], isCurrent, strategy => {
+      const contrast = strategy === "contrast-routes";
+      const grid = document.createElement("div");
+      grid.className = "teaching-route";
+      grid.setAttribute("role", "img");
+      grid.setAttribute("aria-label", contrast ? "A route around the new obstacle" : "A safe first step from the crab");
+      for (let cell = 0; cell < finished.width * finished.height; cell++) {
+        const tile = document.createElement("span");
+        if (finished.obstacles[cell]) {
+          tile.className = "obstacle";
+          tile.textContent = contrast && finished.routeBlocks.includes(cell) ? "✕" : "●";
+        } else if (cell === route[0]) tile.textContent = "🦀";
+        else if (cell === route.at(-1)) tile.textContent = "🪣";
+        else if (contrast ? route.includes(cell) : cell === route[1]) {
+          tile.className = "route-step";
+          tile.textContent = "•";
+        }
+        grid.append(tile);
+      }
+      const timer = boardTransition;
+      pauseTimer(timer);
+      ActivityTeaching.show(contrast ? "A new way around" : "The first step",
+        contrast ? "Follow the sand around the blocked spot to reach the bucket." : "From the crab, look for the marked sand tile next door.",
+        grid, { cleanup: () => { if (isCurrent() && boardTransition === timer) resumeTimer(timer); } });
+    });
   }
 
   function poolCriteria(pool) {
@@ -1128,7 +1185,7 @@
 
   function renderTidy() {
     clearKidHint();
-    roundProgress.textContent = (session.roundIndex + 1) + "/" + tidyRules.ROUND_COUNT;
+    roundProgress.textContent = fixedPlay ? "" : (session.roundIndex + 1) + "/" + tidyRules.ROUND_COUNT;
     renderSand();
     renderPools();
     if (session.practiceHint && session.sandIds.includes(session.practiceHint.itemId)) {
@@ -1200,6 +1257,7 @@
 
   function tryDrop(itemId, poolEl, gesture) {
     if (!poolEl || session.complete) return false;
+    if (session.practice) ActivityTeaching.cancel();
     var result = tidyRules.drop(session, itemId, poolEl.dataset.pool);
     session = result.session;
     if (tidyAttempt) Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
@@ -1283,21 +1341,24 @@
         return;
       }
       celebrateKid();
-      boardTransition = foregroundTimer(reduceMotion ? 650 : 1350, function () {
+      const nextTidyBoard = function () {
         session = tidyRules.advance(session);
         selectedId = null;
         hideCheer();
         beginTidyBoard(attempt.id);
         renderTidy();
-      });
+        if (session.practice) offerTidyTeaching(attempt, tidyAttempt);
+      };
+      if (!session.practice && session.mistakes && session.misses >= 1) nextTidyBoard();
+      else boardTransition = foregroundTimer(reduceMotion ? 650 : 1350, nextTidyBoard);
       return;
     }
     selectedId = null;
     celebrateKid();
-    if (session.roundIndex >= tidyRules.ROUND_COUNT - 1) {
+    if (fixedPlay || session.roundIndex >= tidyRules.ROUND_COUNT - 1) {
       cheerWords.textContent = "All tidy!";
       show(cheerEl);
-      session = tidyRules.advance(session);
+      if (!fixedPlay) session = tidyRules.advance(session);
       show(playAgainBtn);
       show(moreGamesBtn);
       return;
@@ -1321,6 +1382,7 @@
   }
 
   function beginPathBoard(previousAttemptId, entry = "automatic") {
+    ActivityTeaching.cancel();
     pathTriggerEvents = [];
     pathCueEvent = null;
     pathRetry.hidden = true;
@@ -1351,7 +1413,7 @@
     moves.forEach(function (m) {
       legal[m.x + "," + m.y] = true;
     });
-    pathProgress.textContent = (pathSession.levelIndex + 1) + "/" + pathRules.PATH_COUNT;
+    pathProgress.textContent = fixedPlay ? "" : (pathSession.levelIndex + 1) + "/" + pathRules.PATH_COUNT;
     pathBoard.innerHTML = "";
     for (var y = 0; y < level.height; y++) {
       var row = document.createElement("div");
@@ -1443,12 +1505,13 @@
     }
     celebrateKid();
     pathScreen.querySelector(".path-kid").classList.add("is-cheering");
-    if (pathSession.levelIndex >= pathRules.PATH_COUNT - 1) {
+    if (fixedPlay || pathSession.levelIndex >= pathRules.PATH_COUNT - 1) {
       cheerWords.textContent = "You found the bucket!";
       show(cheerEl);
-      pathSession = pathRules.advance(pathSession);
+      if (!fixedPlay) pathSession = pathRules.advance(pathSession);
       show(playAgainBtn);
       show(moreGamesBtn);
+      if (pilot) offerPathTeaching(attempt, finished);
       return;
     }
     var nextBoard = function () {
@@ -1460,7 +1523,10 @@
       hideCheer();
       renderPath();
     };
-    if (pilot) boardTransition = foregroundTimer(reduceMotion ? 650 : 1350, nextBoard);
+    if (pilot) {
+      boardTransition = foregroundTimer(reduceMotion ? 650 : 1350, nextBoard);
+      offerPathTeaching(attempt, finished);
+    }
     else cheerTimer = window.setTimeout(nextBoard, reduceMotion ? 650 : 1350);
   }
 
@@ -1650,7 +1716,7 @@
     closePuzzlePeek();
     puzzleSession = Puzzle.createSession({ difficulty: difficulty, pictureIndex: pictureIndex });
     puzzleCue = null;
-    puzzleScreen.querySelector("[data-change-difficulty]").hidden = Boolean(pilot);
+    puzzleScreen.querySelector("[data-change-difficulty]").hidden = Boolean(pilot || fixedPlay);
     puzzleAttempt = BeachPilot.begin("puzzle", {
       contentId: Puzzle.pictureSrc(puzzleSession).split("/").pop().split(".")[0],
       contentVersion: 2,
@@ -1982,6 +2048,7 @@
       show(puzzleContinue);
       playAgainLabel.textContent = "Pick a picture";
     }
+    if (pilot) offerPuzzleTeaching(attempt);
   }
 
   puzzleRetry.addEventListener("click", afterPuzzle);
@@ -2020,6 +2087,77 @@
     paintAttempt = null;
     paintSession = null;
     paintRetry.hidden = true;
+  }
+
+  function offerPaintTeaching(record, boundary) {
+    if (!record || !window.SnapdlyLessonClient?.enabled()) return;
+    const errors = ActivityTeaching.facts(record).filter(fact => fact.outcome === "error");
+    // Prefer a confusion seen twice in this picture; the server also checks
+    // comparable independent regions in earlier pictures.
+    const fact = errors.find(a => errors.some(b => a !== b && a.target === b.target && a.contrast === b.contrast)) || errors.at(-1);
+    if (!fact) return;
+    const expected = paintLabelsByPot.find(label => label.id === fact.target);
+    const confused = paintLabelsByPot.find(label => label.id === fact.contrast);
+    if (!expected) return;
+    const options = confused ? ["match-mark", "compare-marks"] : ["match-mark"];
+    const size = record.events.length;
+    const isCurrent = () => activeGame === "paint" && paintAttempt === record && !pickerOpen() && record.events.length === size;
+    ActivityTeaching.offer(record, fact, boundary, options, isCurrent, strategy => {
+      const compare = strategy === "compare-marks";
+      const row = ActivityTeaching.row();
+      const draw = (label, name, pot) => {
+        const namespace = "http://www.w3.org/2000/svg";
+        const picture = document.createElementNS(namespace, "svg");
+        picture.setAttribute("viewBox", "0 0 90 86");
+        const shape = document.createElementNS(namespace, "path");
+        shape.setAttribute("d", pot ? "M12 24 Q10 18 17 17 H73 Q80 18 78 24 L71 70 Q70 75 63 75 H27 Q20 75 19 70 Z"
+          : "M7 22 Q17 8 34 14 L67 8 Q78 9 81 22 L75 70 Q64 81 45 75 L15 77 Q5 67 9 50 Z");
+        const potId = paintLabelsByPot.indexOf(label) + 1;
+        shape.setAttribute("fill", pot ? Paint.hex(Paint.colorName(paintSession.pictureIndex, potId)) : "#fff");
+        shape.setAttribute("stroke", "#203f48");
+        shape.setAttribute("stroke-width", "3");
+        picture.append(shape, PaintProgress.draw(label, 45, 45, 34));
+        return ActivityTeaching.figure(picture, name);
+      };
+      row.append(draw(expected, "Paint pot", true), draw(expected, "Matching space", false));
+      if (compare) row.append(draw(confused, "Different mark", false));
+      ActivityTeaching.show(compare ? "Look at both marks" : "Match the mark",
+        compare ? "Find the two marks with the same shape." : "The mark on the pot matches the mark in the space.", row);
+    });
+  }
+
+  function offerPuzzleTeaching(record) {
+    const hint = record.events.find(event => event.action === "hint");
+    const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "assisted");
+    if (!hint || !fact) return;
+    const pair = [Number(hint.itemId), Number(hint.targetId)];
+    const isCurrent = () => activeGame === "puzzle" && puzzleAttempt === record && !pickerOpen();
+    ActivityTeaching.offer(record, fact, "board-end", ["picture-detail", "matching-edge"], isCurrent, strategy => {
+      const row = ActivityTeaching.row();
+      const joined = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const coords = pair.map(id => Puzzle.rowCol(puzzleSession, id));
+      const minRow = Math.min(...coords.map(p => p.row)), minCol = Math.min(...coords.map(p => p.col));
+      const box = puzzleCell + puzzleTab * 2;
+      const width = box + Math.abs(coords[1].col - coords[0].col) * puzzleCell;
+      const height = box + Math.abs(coords[1].row - coords[0].row) * puzzleCell;
+      joined.setAttribute("viewBox", "0 0 " + width + " " + height);
+      for (const [index, id] of pair.entries()) {
+        const drawing = puzzleField.querySelector('[data-id="' + id + '"] svg')?.cloneNode(true);
+        if (!drawing) return false;
+        const clip = drawing.querySelector("clipPath");
+        const image = drawing.querySelector("image");
+        clip.id = "teaching-piece-" + id;
+        image.setAttribute("clip-path", "url(#" + clip.id + ")");
+        drawing.setAttribute("x", (coords[index].col - minCol) * puzzleCell);
+        drawing.setAttribute("y", (coords[index].row - minRow) * puzzleCell);
+        if (strategy === "matching-edge") drawing.lastElementChild.setAttribute("stroke-width", "4");
+        joined.append(drawing);
+      }
+      row.append(ActivityTeaching.figure(joined, "Two neighboring pieces"));
+      ActivityTeaching.show(strategy === "matching-edge" ? "Look at the edges" : "Follow the picture",
+        strategy === "matching-edge" ? "The bump on one piece fits the space on its neighbor." :
+          "Look at the picture where these two pieces meet.", row);
+    });
   }
 
   function paintTargets(pot, region) {
@@ -2159,6 +2297,7 @@
     if (!paintSession?.selectedColor || paintSession.complete) return;
     var id = paintRegionForTap(event);
     if (!Number.isInteger(id) || paintSession.filled[id]) return;
+    ActivityTeaching.cancel();
     var result = Paint.fill(paintSession, id);
     BeachPilot.event(paintAttempt, { action: "response", potId: paintSession.selectedColor, regionId: id }, result.session.complete);
     if (!result.ok) {
@@ -2187,7 +2326,10 @@
     if (paintAttempt !== attempt) return;
     paintRetry.disabled = false;
     paintRetry.hidden = saved;
-    if (saved) afterPicture(paintScreen);
+    if (saved) {
+      afterPicture(paintScreen);
+      if (pilot) offerPaintTeaching(attempt, "board-end");
+    }
   }
 
   paintRetry.addEventListener("click", finishPaint);
@@ -2532,7 +2674,7 @@
   paintKids();
   if (profile) {
     if (pilot) window.SnapdlyThemes?.enterMenu();
-    if (pilot) document.getElementById("choose-profile").href = "/?tablet=1";
+    if (pilot || fixedPlay) document.getElementById("choose-profile").href = "/?tablet=1";
     show(document.getElementById("choose-profile"));
     window.addEventListener("pageshow", function (event) {
       if (event.persisted) window.location.reload();

@@ -10,6 +10,7 @@
     <meta name="theme-color" content="#ffd23f">
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="themes.css" />
+    <link rel="stylesheet" href="sand-letters.css" />
     <link rel="stylesheet" href="picnic.css" />
     <link rel="stylesheet" href="family-picnic.css" />
     <link rel="stylesheet" href="sound-hunt.css" />
@@ -116,6 +117,11 @@
             <div class="exhibit-art activity-art" aria-hidden="true"><img src="assets/sound-hunt/menu-headphones.png" alt="" /></div>
             <span class="exhibit-name">Beach Sound Hunt</span>
             <span class="exhibit-blurb">Find matching sounds</span>
+          </button>
+          <button type="button" class="exhibit" data-game="sand-letters" role="option" aria-selected="false">
+            <div class="exhibit-art sand-preview" aria-hidden="true"><span>L</span><img src="assets/shell-scallop-peach.png" alt="" /></div>
+            <span class="exhibit-name">Sand Letters</span>
+            <span class="exhibit-blurb">Write in the sand</span>
           </button>
         </div>
       </section>
@@ -327,6 +333,7 @@
         </div>
       </section>
 
+      <section id="sand-letters-screen" class="screen sand-letters-screen hidden" aria-label="Sand Letters" hidden></section>
       <section id="picnic-screen" class="screen beach-activity picnic-screen hidden" hidden></section>
       <section id="sound-hunt-screen" class="screen beach-activity sound-hunt-screen hidden" hidden></section>
       <div id="cheer" class="cheer hidden" hidden>
@@ -349,6 +356,9 @@
         </div>
       </div>
     </main>
+    <script src="lesson-engine.js"></script>
+    <script src="lesson-client.js"></script>
+    <script src="activity-teaching.js"></script>
     <script src="game.js"></script>
     <script src="path.js"></script>
     <script src="crab-boards.js"></script>
@@ -365,6 +375,9 @@
     <script src="kid.js"></script>
     <script src="sound.js"></script>
     <script src="pilot.js"></script>
+    <script src="sand-letters-content.js"></script>
+    <script src="sand-letters.js"></script>
+    <script src="sand-letters-ui.js"></script>
     <script src="picnic.js"></script>
     <dialog id="family-picnic-play" class="coop-surface" aria-label="Family picnic"></dialog>
     <script src="picnic-ui.js"></script>

@@ -20,6 +20,9 @@
     "test:browser:curriculum": "node test/browser-curriculum.cjs"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock": "3.1183.0",
+    "@aws-sdk/client-bedrock-runtime": "3.1183.0",
+    "@aws-sdk/credential-providers": "3.1184.0",
     "@capacitor/android": "9.0.0",
     "@capacitor/core": "9.0.0",
     "@capacitor/ios": "9.0.0",

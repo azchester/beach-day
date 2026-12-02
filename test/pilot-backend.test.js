@@ -45,7 +45,7 @@ function paint(childId, endedAt, { complete = true, scene = 0, counts = {}, mism
   };
 }
 
-async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, recommendGame, remoteRemoval = false, emailPlusDelayMs } = {}) {
+async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, recommendGame, chooseLesson, remoteRemoval = false, emailPlusDelayMs } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "snapdly-pilot-test-"));
   const file = join(dir, "pilot.sqlite");
   const options = { synthetic: true, ledgerPath: join(dir, "removal-ledger.sqlite"), emailPlusDelayMs };
@@ -64,7 +64,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, 
   const store = openStore(file, now, options);
   const worker = createDeliveryWorker(store.pilot, previewProvider(join(dir, "mail")));
   const server = makeServer({ store, origin, now, pilotProvider: null, runPilotJobs: false,
-    avatarMode: renderAvatar ? "sample" : "off", renderAvatar, interpretBrief, recommendGame });
+    avatarMode: renderAvatar ? "sample" : "off", renderAvatar, interpretBrief, recommendGame, chooseLesson });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
@@ -119,7 +119,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, 
       assert.equal((await caregiver.request("/api/parent/child", { childId: child.id, nickname })).status, 403);
       assert.equal((await caregiver.request("/api/player/select", { childId: child.id })).status, 403);
       const form = Buffer.from("%PDF-1.4 synthetic test form").toString("base64");
-      assert.equal((await caregiver.request("/api/parent/consent", { childId: child.id, scope: "core", form, attested: true })).status, 201);
+      assert.equal((await caregiver.request("/api/parent/consent", { childId: child.id, scope: "core", form, attested: true, noticeVersion: "snapdly-pilot-2" })).status, 201);
       const review = store.pilot.pendingConsentForm(child.id, "core");
       assert.equal(review.bytes.toString("base64"), form);
       assert(store.pilot.approveConsent(child.id, "core", review.submissionId));
@@ -150,7 +150,7 @@ test("Email-plus confirms only an accepted, delayed, child-scoped follow-up and 
   t.after(() => db.close());
   const add = () => caregiver.request("/api/children", { icon: "crab", nickname: "", ageConfirmed: true });
   const { result: first } = await add(), { result: sibling } = await add();
-  const request = { childId: first.id, scope: "core", method: "email-plus", attested: true };
+  const request = { childId: first.id, scope: "core", method: "email-plus", attested: true, noticeVersion: "snapdly-pilot-2" };
   const submit = change => caregiver.request("/api/parent/consent", { ...request, ...change });
   const consentRow = scope => db.prepare("SELECT * FROM pilot_consents WHERE child_id = ? AND scope = ?").get(first.id, scope);
   assert.equal((await other.request("/api/parent/consent", request)).status, 404);
@@ -820,6 +820,9 @@ test("Large offline boards sync atomically, retain original event order and surv
   const pilot = window.BeachPilot;
   pilot.probe = async () => true;
   pilot.profile = { childId: sibling.id };
+  const pendingSince = smaller.startedAt;
+  window.SnapdlyLessonClient = { pendingSince: () => pendingSince, receive() {} };
+  pilot.saveLessonCache = async () => {};
   pilot.status = () => {};
   pilot.db = { transaction() {
     const transaction = { objectStore: () => ({ delete: () => ({}) }) };
@@ -831,7 +834,8 @@ test("Large offline boards sync atomically, retain original event order and surv
   assert.equal(pilot.pending.size, 2);
   assert.equal(db.prepare("SELECT count(*) AS n FROM pilot_reports").get().n, 1);
   await pilot.flush();
-  assert.deepEqual(calls, ["/api/player/attempt", "/api/player/attempt", "/api/player/sync"]);
+  const rebasedUpload = "/api/player/attempt?since=" + pendingSince;
+  assert.deepEqual(calls, [rebasedUpload, rebasedUpload, "/api/player/sync"]);
   assert.equal(pilot.pending.size, 0);
   const ordered = db.prepare("SELECT id FROM pilot_events WHERE attempt_id = ? ORDER BY sequence").all(long.id);
   assert.deepEqual(ordered.map(row => row.id), long.events.map(event => event.id));
@@ -1464,3 +1468,455 @@ test("Incremental scoring accepts out-of-order Crab rounds and staged Tidy group
   const terminals = groups.map(row => store.pilot.savedReport(householdId, row.id).snapshot.activities[0].observations.at(-1).id);
   assert.deepEqual(terminals.sort(), [...finalBoard.values()].sort());
 });
+
+test("An enrolled tablet receives a scoped decision, syncs independent and assisted checks, and replays each fact once", async t => {
+  const engine = require("../lesson-engine");
+  let time = terminal,
+    calls = 0;
+  const chooseLesson = async input => {
+    calls++;
+    assert.equal(
+      input.options.some(o => o.id === "compare-marks"),
+      true
+    );
+    assert.equal(JSON.stringify(input).includes("Sunny"), false);
+    assert.doesNotMatch(JSON.stringify(input), /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}/);
+    return { strategyId: "compare-marks", reason: "repeated_contrast" };
+  };
+  const { family, file, store } = await fixture(t, { now: () => time, chooseLesson });
+  const {
+    caregiver,
+    profiles: [child, sibling],
+    tablet,
+    householdId
+  } = await family("lesson-player@example.test");
+  const first = await tablet(child),
+    second = await tablet(child);
+  const cells = Paint.layout(0),
+    repeated = cells.filter(cell => cell.color === cells[0].color);
+  assert.ok(repeated.length >= 2);
+  const build = (sequence, at, events) => {
+    const record = paint(child.id, at, { complete: false });
+    return {
+      ...record,
+      deviceSequence: sequence,
+      versions: engine.VERSIONS,
+      events: events.map(([cell, correct, action = "response"], i) => ({
+        id: uid(),
+        action,
+        regionId: cell.id,
+        potId: correct ? cell.color : (cell.color % 8) + 1,
+        occurredAt: at - 100 + i,
+        ...(action === "hint" ? { shown: true } : {})
+      }))
+    };
+  };
+  const firstBoard = build(2, time - 500, [
+    [repeated[0], false],
+    [repeated[0], true],
+    [repeated[1], false]
+  ]);
+  const sync = (player, attempts, extra = {}) => player.request("/api/player/sync", { attempts, ...extra });
+  const sent = await sync(first, [firstBoard]);
+  assert.deepEqual(sent.result.accepted, [firstBoard.id]);
+  assert.equal(sent.result.acknowledgedOpportunities.length, 2);
+  const before = sent.result.lesson;
+  const target = firstBoard.evidence.labels[repeated[0].color - 1].id;
+  const body = {
+    childId: child.id,
+    attemptId: firstBoard.id,
+    activity: "paint",
+    stage: firstBoard.evidence.stage,
+    format: "match-mark",
+    target,
+    boundary: "hint-request",
+    versions: engine.VERSIONS,
+    revision: before.revision,
+    available: ["compare-marks"]
+  };
+  const route = "/api/player/lesson-decision";
+  assert.equal((await second.request(route, body)).result.decision, null);
+  assert.equal((await first.request(route, { ...body, childId: sibling.id })).status, 403);
+  const reply = (await first.request(route, body)).result.decision;
+  assert.equal(reply.strategyId, "compare-marks");
+  assert.equal((await first.request(route, body)).result.decision.id, reply.id);
+  assert.equal(calls, 1);
+  const expose = ["offered", "accepted", "delivered"].map((status, i) => ({
+    id: uid(),
+    decisionId: reply.id,
+    status,
+    childId: child.id,
+    at: time + i
+  }));
+  time += 500;
+  assert.equal((await sync(first, [], { exposures: expose })).result.acceptedExposures.length, 3);
+  const old = build(1, time - 60000, [
+    [cells[1], true, "hint"],
+    [cells[1], true]
+  ]);
+  const evidence = (await sync(second, [old])).result;
+  assert.deepEqual(evidence.accepted, [old.id]);
+  const retry = (await sync(first, [firstBoard], { since: old.startedAt })).result;
+  assert.deepEqual(retry.lesson.skills, evidence.lesson.skills);
+  assert.equal(retry.lesson.revision, evidence.lesson.revision);
+  const expected = engine.replay([
+    ...engine.deriveOpportunities(firstBoard, { playDate: "2026-11-29" }),
+    ...engine.deriveOpportunities(old, { playDate: "2026-11-29" })
+  ]);
+  assert.deepEqual(evidence.lesson.skills, expected.skills);
+  assert.equal(retry.lesson.tail.length, 3);
+  time += DAY;
+  const next = build(3, time - 1000, [[repeated[0], true]]);
+  await sync(first, [next]);
+  await caregiver.request("/api/parent/unlock", { password });
+  const report = await caregiver.request("/api/parent/live/" + child.id + "?from=2026-11-29&to=2026-11-30");
+  assert.equal(report.status, 200);
+  const activity = report.result.activities.find(a => a.activity === "paint");
+  assert.equal(activity.teaching[0].status, "delivered");
+  assert.equal(activity.teaching[0].later.outcome, "success");
+  const [health] = store.pilot.lessonMetrics(terminal - DAY, time);
+  assert.equal(health.activity, "paint");
+  assert.equal(health.modelDecisions, 1);
+  assert.equal(health.delivered, 1);
+  assert.equal(health.later.attempted, 1);
+  assert.equal(health.later.success, 1);
+  assert.equal(
+    activity.firstResponses.some(row => row.assisted === 1),
+    true
+  );
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  assert.equal(store.pilot.setAccess(uid(), child.id, "free", false), false);
+  assert.equal(store.pilot.setAccess(householdId, child.id, "free", true), false);
+  assert.equal(store.pilot.setAccess(householdId, child.id, "free", false), true);
+  assert.equal((await first.request(route, body)).status, 403);
+  assert.equal((await first.request("/api/player/state")).result.lesson, null);
+  assert.deepEqual((await sync(first, [next])).result.rejected, [next.id]);
+  time += 91 * DAY;
+  store.pilot.expire(origin);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM lesson_facts").get().n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM lesson_decisions").get().n, 0);
+  assert.ok(
+    Object.keys(
+      JSON.parse(db.prepare("SELECT checkpoint FROM lesson_models WHERE child=?").get(child.id).checkpoint).skills
+    ).length
+  );
+});
+
+test("A response before midnight appears on its play date when the board ends the next day", async t => {
+  const midnight = Date.parse("2026-11-30T00:00:00-05:00");
+  const { family, store } = await fixture(t, { now: () => midnight + 1000 });
+  const {
+    householdId,
+    profiles: [child],
+    tablet
+  } = await family("overnight-lesson@example.test");
+  const player = await tablet(child);
+  const board = paint(child.id, midnight + 500, { complete: false });
+  board.versions = require("../lesson-engine").VERSIONS;
+  board.deviceSequence = 1;
+  board.events.forEach((event, index) => {
+    event.occurredAt = midnight - 300 + index * 500;
+  });
+  const response = await player.request("/api/player/sync", { attempts: [board] });
+  assert.deepEqual(response.result.accepted, [board.id]);
+  const [sunday] = store.pilot.live(householdId, child.id, "2026-11-29", "2026-11-29").activities;
+  assert.equal(sunday.activity, "paint");
+  assert.equal(sunday.visits, 0);
+  assert.equal(sunday.completed, 0);
+  assert.equal(
+    sunday.firstResponses.reduce((sum, row) => sum + row.success, 0),
+    1
+  );
+  const [monday] = store.pilot.live(householdId, child.id, "2026-11-30", "2026-11-30").activities;
+  assert.equal(monday.visits, 1);
+  assert.equal(
+    monday.firstResponses.reduce((sum, row) => sum + row.success, 0),
+    1
+  );
+});
+
+test("Sound Hunt teaching follows two households' distinct histories and handles continued play, invalid output and timeout", async t => {
+  const versions = require("../lesson-engine").VERSIONS;
+  let observed = [],
+    mode = "fixed",
+    continueModel,
+    time = terminal;
+  const chooser = async (input, signal) => {
+    observed.push(input);
+    if (mode === "wait")
+      return new Promise(resolve => {
+        continueModel = resolve;
+        signal.addEventListener("abort", () => resolve(null), { once: true });
+      });
+    if (mode === "bad") return { strategyId: "model-example", reason: "related_sound_independent" };
+    if (mode === "throttled") throw Object.assign(new Error("Synthetic capacity limit"), { name: "ThrottlingException" });
+    if (mode === "continue") return { strategyId: "continue", reason: "ordinary_practice" };
+    const preferContrast = input.prior.some(p => p.strategyId === "picture-letter-bridge" && p.immediate === "error");
+    const selected =
+      input.options.find(o => o.id === (preferContrast ? "compare-sounds" : "picture-letter-bridge")) ||
+      input.options.find(o => o.id === "compare-sounds");
+    return { strategyId: selected.id, reason: selected.reason };
+  };
+  const { family } = await fixture(t, { chooseLesson: chooser, now: () => time });
+  async function tutor(recipient, bridge, extra = false) {
+    const {
+      profiles: [child],
+      tablet
+    } = await family(recipient, ["Synthetic"]);
+    const player = await tablet(child);
+    if (!bridge) {
+      time = terminal - 3600000;
+      await prepareEarlierBridge(player, child, time);
+      time = terminal;
+    }
+    const attempts = bridge
+      ? [
+          soundLessonBoard(child, "sound-picture", terminal - 2 * DAY, "sun", "bed", true),
+          soundLessonBoard(child, "sound-picture", terminal - DAY, "seal", "cat", true)
+        ]
+      : [];
+    attempts.push(
+      soundLessonBoard(child, "sound-letter", terminal - 3000, "mat", "bed", false),
+      soundLessonBoard(child, "sound-letter", terminal - 1000, bridge ? "dog" : "milk", "cat", false)
+    );
+    const synced = await player.request("/api/player/sync", { attempts });
+    assert.deepEqual(
+      synced.result.accepted,
+      attempts.map(a => a.id)
+    );
+    const body = {
+      activity: "sound-letter",
+      format: "tap-3",
+      target: "S",
+      stage: "2",
+      versions,
+      boundary: "board-end",
+      available: ["picture-letter-bridge", "compare-sounds", "model-example"],
+      revision: synced.result.lesson.revision,
+      childId: child.id,
+      attemptId: attempts.at(-1).id
+    };
+    const post = () => player.request("/api/player/lesson-decision", body);
+    if (extra) return { post, child, player, body };
+    return (await post()).result.decision;
+  }
+  assert.equal((await tutor("bridge@household.test", true)).strategyId, "picture-letter-bridge");
+  assert.equal((await tutor("contrast@household.test", false)).strategyId, "compare-sounds");
+  assert.deepEqual(
+    observed[0].options.map(o => o.id),
+    ["picture-letter-bridge", "model-example"]
+  );
+  assert.ok(observed[2].options.some(o => o.id === "compare-sounds"));
+  assert.ok(
+    observed[2].prior.some(prior => prior.strategyId === "picture-letter-bridge" && prior.immediate === "error")
+  );
+  mode = "continue";
+  assert.equal((await tutor("continue@household.test", true)).source, "model");
+  mode = "bad";
+  assert.equal((await tutor("invalid@household.test", true)).fallback, "invalid");
+  mode = "throttled";
+  assert.equal((await tutor("capacity@household.test", true)).fallback, "throttled");
+  mode = "wait";
+  assert.equal((await tutor("slow@household.test", true)).fallback, "timeout");
+  const next = await tutor("switch@household.test", true, true);
+  continueModel = undefined;
+  const pending = next.post();
+  while (!continueModel) await wait(10);
+  await next.player.request("/api/logout", {});
+  continueModel({ strategyId: "picture-letter-bridge", reason: "related_sound_independent" });
+  assert.equal((await pending).status, 403);
+});
+
+function soundLessonBoard(child, activity, at, choice, other, success) {
+  const versions = require("../lesson-engine").VERSIONS;
+  const id = uid(),
+    letter = activity === "sound-letter",
+    target = letter ? "S" : "sock";
+  const options = [
+    { id: success ? choice : "soap", target: 0 },
+    { id: success ? "mat" : choice, target: -1 },
+    { id: other, target: -1 }
+  ];
+  return {
+    id,
+    childId: child.id,
+    activity,
+    runId: runId(child.id, activity, 1),
+    contentId: "board",
+    outcome: "left",
+    contentVersion: 2,
+    deviceSequence: 1,
+    versions,
+    startedAt: at - 500,
+    endedAt: at,
+    evidence: {
+      round: 2,
+      runNumber: 1,
+      visitId: uid(),
+      boardInVisit: 1,
+      boardType: "ordinary",
+      opportunities: 1,
+      accepted: success ? 1 : 0,
+      independent: success ? 1 : 0,
+      mistakes: success ? 0 : 1,
+      targets: [target],
+      choices: options
+    },
+    events: [
+      {
+        id: uid(),
+        action: "answer",
+        itemId: choice,
+        targetId: target,
+        outcome: success ? "correct" : "incorrect",
+        response: 1,
+        occurredAt: at
+      }
+    ]
+  };
+}
+
+async function prepareEarlierBridge(player, child, time) {
+  const attempts = [
+    soundLessonBoard(child, "sound-picture", time - 2 * DAY, "sun", "bed", true),
+    soundLessonBoard(child, "sound-picture", time - DAY, "seal", "cat", true),
+    soundLessonBoard(child, "sound-letter", time - 3000, "mat", "bed", false),
+    soundLessonBoard(child, "sound-letter", time - 1000, "dog", "cat", false)
+  ];
+  const sync = (await player.request("/api/player/sync", { attempts })).result;
+  assert.deepEqual(
+    sync.accepted,
+    attempts.map(a => a.id)
+  );
+  const {
+    result: { decision }
+  } = await player.request("/api/player/lesson-decision", {
+    activity: "sound-letter",
+    format: "tap-3",
+    target: "S",
+    stage: "2",
+    versions: attempts[0].versions,
+    boundary: "board-end",
+    available: ["picture-letter-bridge"],
+    revision: sync.lesson.revision,
+    childId: child.id,
+    attemptId: attempts.at(-1).id
+  });
+  assert.equal(decision.strategyId, "picture-letter-bridge");
+  const exposures = ["offered", "accepted", "delivered"].map(status => ({
+    id: uid(),
+    decisionId: decision.id,
+    status,
+    childId: child.id,
+    at: time
+  }));
+  const delivery = await player.request("/api/player/sync", { attempts: [], exposures });
+  assert.equal(delivery.result.acceptedExposures.length, 3);
+}
+
+if (process.env.SNAPDLY_LIVE_LESSON_TEST === "1") {
+  test("Live Bedrock strategy selection for synthetic Paint and two Sound Hunt histories", async t => {
+    const versions = require("../lesson-engine").VERSIONS;
+    const chooseLesson = require("../services/lesson-bedrock").lessonBedrock(process.env);
+    assert.ok(chooseLesson, "Configure the named Snapdly Bedrock project and regional model.");
+    let time = terminal,
+      preparingHistory = false;
+    const select = (input, signal) =>
+      preparingHistory
+        ? { strategyId: "picture-letter-bridge", reason: "related_sound_independent" }
+        : chooseLesson(input, signal);
+    select.model = chooseLesson.model;
+    const { family } = await fixture(t, { chooseLesson: select, now: () => time });
+    for (const scenario of ["paint", "bridge", "contrast"]) {
+      await t.test(scenario, async () => {
+        const {
+          profiles: [child],
+          tablet
+        } = await family("live-" + scenario + "@snapdly.test", ["Synthetic"]);
+        const player = await tablet(child);
+        if (scenario === "contrast") {
+          time = terminal - 3600000;
+          preparingHistory = true;
+          try {
+            await prepareEarlierBridge(player, child, time);
+          } finally {
+            preparingHistory = false;
+            time = terminal;
+          }
+        }
+        let attempts = [],
+          context;
+        if (scenario === "paint") {
+          const board = paint(child.id, terminal, { complete: false });
+          board.versions = versions;
+          board.deviceSequence = 1;
+          const regions = Paint.layout(0).filter(r => r.color === 3);
+          board.events = regions.map(r => ({ action: "response", id: uid(), regionId: r.id, potId: 4 }));
+          attempts = [board];
+          context = {
+            activity: "paint",
+            format: "match-mark",
+            stage: board.evidence.stage,
+            target: board.evidence.labels[2].id,
+            boundary: "hint-request",
+            available: ["match-mark", "compare-marks"]
+          };
+        } else {
+          if (scenario === "bridge")
+            attempts.push(
+              soundLessonBoard(child, "sound-picture", terminal - 2 * DAY, "sun", "bed", true),
+              soundLessonBoard(child, "sound-picture", terminal - DAY, "seal", "cat", true)
+            );
+          attempts.push(
+            soundLessonBoard(child, "sound-letter", terminal - 3000, "mat", "bed", false),
+            soundLessonBoard(
+              child,
+              "sound-letter",
+              terminal - 1000,
+              scenario === "bridge" ? "dog" : "milk",
+              "cat",
+              false
+            )
+          );
+          context = {
+            activity: "sound-letter",
+            format: "tap-3",
+            target: "S",
+            stage: "2",
+            boundary: "board-end",
+            available: [scenario === "bridge" ? "picture-letter-bridge" : "compare-sounds", "model-example"]
+          };
+        }
+        const { result: sync } = await player.request("/api/player/sync", { attempts });
+        assert.deepEqual(
+          sync.accepted,
+          attempts.map(a => a.id)
+        );
+        const body = {
+          ...context,
+          versions,
+          revision: sync.lesson.revision,
+          childId: child.id,
+          attemptId: attempts.at(-1).id
+        };
+        const { result } = await player.request("/api/player/lesson-decision", body);
+        const d = result.decision;
+        assert.ok(d, "No eligible decision");
+        t.diagnostic(
+          scenario +
+            " " +
+            JSON.stringify({
+              source: d.source,
+              strategy: d.strategyId,
+              reason: d.reason,
+              fallback: d.fallback,
+              latencyMs: d.latencyMs
+            })
+        );
+        assert.equal(d.source, "model");
+        assert.ok(context.available.includes(d.strategyId) || d.strategyId === "continue");
+      });
+    }
+  });
+}

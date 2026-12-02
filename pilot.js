@@ -15,22 +15,24 @@
     return next.sequence > previous.sequence;
   }
 
-  function syncBatch(candidates) {
-    const records = [], attempts = [], preferences = [];
+  function syncBatch(candidates,since) {
+    const records = [], attempts = [], preferences = [], exposures = [];
     let bytes = '{"attempts":[],"preferences":[]}'.length;
     const encoder = new TextEncoder();
     for (const record of candidates) {
       const { deviceId, lastAt, localRun, ...wire } = record;
       const isPreference = wire.outcome === "preference";
-      if (isPreference) delete wire.outcome;
+      const isExposure = wire.outcome === "lesson-exposure";
+      if (isExposure || isPreference) delete wire.outcome;
       else if (wire.outcome === "open") wire.endedAt = lastAt;
-      const group = isPreference ? preferences : attempts;
+      const group = isExposure ? exposures : isPreference ? preferences : attempts;
       const json = JSON.stringify(wire);
       const size = encoder.encode(json).byteLength + (group.length ? 1 : 0);
       if (bytes + size > MAX_SYNC_BYTES) {
         if (records.length) break;
         if (!isPreference) {
-          return { records: [record], body: json, path: "/api/player/attempt" };
+          const query = Number.isSafeInteger(since) ? "?since=" + since : "";
+          return { records: [record], body: json, path: "/api/player/attempt" + query };
         }
       }
       records.push(record);
@@ -38,7 +40,7 @@
       bytes += size;
       if (records.length === MAX_BATCH) break;
     }
-    return { records, body: JSON.stringify({ attempts, preferences }), path: "/api/player/sync" };
+    return { records, body: JSON.stringify({ attempts, preferences, ...(exposures.length ? {exposures} : {}), since }), path: "/api/player/sync" };
   }
 
   function openQueue() {
@@ -170,6 +172,7 @@
       }
     },
     async clearStorage() {
+      api.cacheRevision = { clearing: true };
       if (!api.db) api.db = await openQueue();
       await Promise.allSettled(api.writeChains.values());
       await queueRequest(api.db, "readwrite", store => store.clear());
@@ -181,6 +184,9 @@
       api.loadedDevice = null;
       api.profile = null;
       api.serverProgress = {};
+      api.cacheRevision = null;
+      root.SnapdlyLessonClient?.reset();
+      api.access = null;
       api.eligibility = null;
       api.drawingRecipients = null;
       api.eligibleChildren = null;
@@ -190,7 +196,8 @@
       api.writingPreferences.clear();
     },
     async requestState(receiptIds = []) {
-      const query = receiptIds.map(id => "receipt=" + encodeURIComponent(id)).join("&");
+      const oldest = root.SnapdlyLessonClient?.pendingSince();
+      const query = [...(oldest ? ["since=" + oldest] : []), ...receiptIds.map(id => "receipt=" + encodeURIComponent(id))].join("&");
       return fetch("/api/player/state" + (query ? "?" + query : ""), { cache: "no-store", signal: AbortSignal.timeout(5000) });
     },
     async invalidate() {
@@ -214,7 +221,12 @@
           if (!eligible.has(record.childId)) await api.discard(record);
         }
         const eligibility = [...eligible].sort().join(",");
-        if (eligibility !== api.eligibility) await api.purgeDrawings(eligible);
+        if (eligibility !== api.eligibility) {
+          await api.purgeDrawings(eligible);
+          const records = await queueRequest(api.db,"readonly",store=>store.getAll());
+          for (const r of records) if ((r.id.startsWith("lesson-key:") || r.id.startsWith("lesson-cache:")) && !eligible.has(r.childId))
+            await queueRequest(api.db,"readwrite",store=>store.delete(r.id));
+        }
         api.eligibility = eligibility;
         return;
       }
@@ -227,6 +239,11 @@
       const records = await queueRequest(api.db, "readonly", store => store.getAll());
       for (const encrypted of records) {
         if (encrypted.id === "storage-key") continue;
+        if (encrypted.id.startsWith("lesson-cache:") || encrypted.id.startsWith("lesson-key:")) {
+          if (encrypted.deviceId !== state.deviceId || !eligible.has(encrypted.childId))
+            await queueRequest(api.db,"readwrite",store=>store.delete(encrypted.id));
+          continue;
+        }
         if (encrypted.id.startsWith("drawing:") && encrypted.ciphertext) {
           if (encrypted.deviceId !== api.device || !eligible.has(encrypted.childId)) {
             await queueRequest(api.db, "readwrite", store => store.delete(encrypted.id));
@@ -266,12 +283,17 @@
         api.pending.set(record.id, record);
       }
       api.loadedDevice = state.deviceId;
+      if (root.SnapdlyLessonClient && state.access?.tutor && state.childId === api.profile?.childId) {
+        const cached = await api.readLessonCache().catch(()=>null);
+        if (cached) root.SnapdlyLessonClient.receive(cached);
+      }
     },
     async probe() {
       if (api.blocked) return false;
       if (!api.profile) return true;
       if (!api.key && !api.nativeCipher) return false;
       try {
+        const requestedSince = root.SnapdlyLessonClient?.pendingSince();
         const response = await api.requestState();
         if (api.blocked) return false;
         if (response.status === 401 || response.status === 403) {
@@ -279,11 +301,20 @@
           return false;
         }
         if (!response.ok) throw new Error("Session check failed");
-        const state = await response.json();
+        let state = await response.json();
         if (!state.deviceId) throw new Error("Device enrollment missing");
         if (api.blocked) return false;
         await api.loadDevice(state);
         if (api.blocked) return false;
+        const recoveredSince = root.SnapdlyLessonClient?.pendingSince();
+        if (recoveredSince && (requestedSince == null || recoveredSince < requestedSince)) {
+          const rebased = await api.requestState();
+          if (rebased.status === 401 || rebased.status === 403) { await api.invalidate(); return false; }
+          if (!rebased.ok) return false;
+          const refreshed = await rebased.json();
+          if (api.blocked || refreshed.deviceId !== state.deviceId || refreshed.childId !== state.childId) return false;
+          state = refreshed;
+        }
         if (state.childId !== api.profile.childId || !state.children.some(
           child => child.id === api.profile.childId && child.eligible
         )) {
@@ -296,6 +327,21 @@
         const recent = new Set([...(state.progress?.paint?.acceptedAttemptIds || []), ...(state.progress?.puzzle?.acceptedAttemptIds || [])]);
         const pending = [...api.pending.values()].filter(record => record.childId === state.childId &&
           ["paint", "puzzle"].includes(record.activity) && record.outcome === "completed" && !recent.has(record.id));
+        api.timeZone = state.timeZone || "UTC";
+        api.access = state.access;
+        if (state.access?.plan === "free") {
+          api.blocked = true;
+          root.SnapdlyLessonClient?.reset();
+          await Promise.allSettled(api.writeChains.values());
+          for (const r of [...api.pending.values(),...api.active.values()]) if (r.childId === state.childId) await api.discard(r);
+          await api.saveLessonCache(null);
+          location.replace(root.SnapdlyNative ? "/games.html" : "/games");
+          return false;
+        }
+        if (root.SnapdlyLessonClient) {
+          root.SnapdlyLessonClient.receive(state.lesson);
+          await api.saveLessonCache(state.lesson).catch(() => api.status("Offline tutor storage is unavailable."));
+        }
         api.allowSoundFixtures = state.allowSoundFixtures === true;
         api.applyServerProgress(state.progress);
         for (let i = 0; i < pending.length; i += 100) {
@@ -379,6 +425,95 @@
       const bytes = await crypto.subtle.decrypt({ name: "AES-GCM", iv: stored.nonce }, api.key, stored.sealed);
       return JSON.parse(new TextDecoder().decode(bytes));
     },
+    async saveLessonCache(snapshot) {
+      const db = api.db, profile = api.profile, deviceId = api.device;
+      const childId = profile?.childId;
+      if (!db || !childId || !deviceId) return;
+      const scope = deviceId + ":" + childId;
+      const id = "lesson-cache:" + scope, keyId = "lesson-key:" + scope;
+      if (!snapshot) {
+        if (!api.cacheRevision?.clearing) api.cacheRevision = null;
+        await queueRequest(db, "readwrite", store => { store.delete(keyId); return store.delete(id); });
+        return;
+      }
+      const authorized = () => !api.blocked && !api.cacheRevision?.clearing && api.profile === profile &&
+        api.device === deviceId && api.access?.tutor === true && api.eligibleChildren?.has(childId);
+      if (!authorized() || snapshot.childId !== childId || !Number.isSafeInteger(snapshot.revision) ||
+        snapshot.revision < 0 || !(snapshot.entitledUntil > Date.now())) return;
+      const { revision, entitledUntil, rebasedFrom } = snapshot;
+      const newer = value => value && (value.revision > revision ||
+        (value.revision === revision && value.entitledUntil > entitledUntil));
+      async function changeKey(change) {
+        let result;
+        await queueRequest(db, "readwrite", store => {
+          const lookup = store.get(keyId);
+          lookup.onsuccess = () => { if (authorized()) result = change(store, lookup.result); };
+          return lookup;
+        });
+        return result;
+      }
+      // Reserve this revision across tabs before WebCrypto yields. Clearing the key
+      // or reserving a newer snapshot invalidates this write before it can commit.
+      const token = crypto.randomUUID();
+      const reserved = await changeKey((store, current = { id: keyId, deviceId, childId }) => {
+        if (newer(current) || newer(current.pending)) return;
+        const recent = api.cacheRevision;
+        if (!current.pending && recent?.scope === scope && current.token === recent.token &&
+          current.revision === revision && recent.rebasedFrom === rebasedFrom && Date.now() - recent.at < 900000) return;
+        store.put({ ...current, pending: { token, revision, entitledUntil } });
+        return current;
+      });
+      if (!reserved) return;
+      if (reserved.key && reserved.revision === undefined) {
+        const legacy = await api.readLessonCache();
+        if (newer(legacy)) {
+          await changeKey((store, current) => {
+            if (current?.pending?.token === token) store.put({ ...reserved, revision: legacy.revision,
+              entitledUntil: legacy.entitledUntil, token, pending: null });
+          });
+          return;
+        }
+      }
+      const key = reserved.key || await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: new TextEncoder().encode(scope) },
+        key, new TextEncoder().encode(JSON.stringify(snapshot)));
+      const committed = await changeKey((store, current) => {
+        if (current?.pending?.token !== token) return;
+        store.put({ id: keyId, key, deviceId, childId, token, revision, entitledUntil });
+        store.put({ id, nonce, sealed, deviceId, childId });
+        return true;
+      });
+      if (committed && authorized()) api.cacheRevision = { scope, token, rebasedFrom, at: Date.now() };
+    },
+    async readLessonCache() {
+      const db = api.db, deviceId = api.device, profile = api.profile, childId = profile?.childId;
+      const authorized = () => !api.blocked && !api.cacheRevision?.clearing && api.profile === profile &&
+        api.device === deviceId && api.eligibleChildren?.has(childId) && api.access?.tutor !== false;
+      if (!deviceId || !childId || !db || !authorized()) return null;
+      const scope = deviceId + ":" + childId, keyId = "lesson-key:" + scope;
+      let lookup;
+      const stored = await queueRequest(db, "readonly", store => {
+        lookup = store.get(keyId);
+        return store.get("lesson-cache:" + scope);
+      });
+      const key = lookup.result;
+      if (!key?.key || !stored || !authorized()) return null;
+      const bytes = await crypto.subtle.decrypt({ name: "AES-GCM", iv: stored.nonce, additionalData: new TextEncoder().encode(scope) },
+        key.key, stored.sealed);
+      const value = JSON.parse(new TextDecoder().decode(bytes));
+      const current = await queueRequest(db, "readonly", store => store.get(keyId));
+      return authorized() && current?.key && current.token === key.token && value.childId === childId &&
+        value.entitledUntil > Date.now() ? value : null;
+    },
+    async lessonExposure(decisionId,status) {
+      if (!api.profile || !api.device || api.blocked) return false;
+      const event = {id:crypto.randomUUID(),outcome:"lesson-exposure",childId:api.profile.childId,deviceId:api.device,
+        decisionId,status,at:Date.now(),changedAt:Date.now()};
+      const saved = await api.persist(event);
+      if (saved) void api.flush();
+      return saved;
+    },
     async drawingEnvelopes() {
       if (!api.db) return [];
       const records = await queueRequest(api.db, "readonly", store => store.getAll());
@@ -459,6 +594,16 @@
         record.childId === api.profile?.childId && record.activity === activity &&
         (record.startedAt ?? record.changedAt) >= oldestUpload && !accepted.has(record.id)
       );
+      if (activity === "sand-letters") {
+        const state = structuredClone(server.letters ? server : SandLetters.initial());
+        const visits = new Map();
+        for (const record of pending.sort((a, b) => a.endedAt - b.endedAt || a.id.localeCompare(b.id))) {
+          const verified = SandLetters.verify(record.evidence, record);
+          if (verified) SandLetters.progress(state, { ...record, evidence: verified.evidence,
+            playDate: SandLetters.localDay(record.endedAt, api.timeZone) }, visits);
+        }
+        return state;
+      }
       if (activity === "paint") {
         const counts = { one: 0, two: 0, random: 0, ...server.counts };
         for (const record of pending) {
@@ -541,6 +686,11 @@
         id, childId: api.profile.childId, deviceId: api.device, activity, runId: runId || id,
         contentId, contentVersion, startedAt, lastAt: startedAt, outcome: "open", events: [], evidence
       };
+      if (root.SnapdlyLessonClient?.enabled() && activity !== "crayon") {
+        record.deviceSequence = ++api.sequence;
+        root.SnapdlyLessonClient.begin(record);
+        void api.writeRecord({id:"__sequence__",deviceId:api.device,sequence:api.sequence}).catch(()=>{});
+      }
       record.evidence.activeMs = 0;
       api.resume(record);
       if (durable) void api.persist(record);
@@ -585,7 +735,8 @@
       if (!record || record.outcome !== "open") return;
       api.touch(record);
       const id = crypto.randomUUID();
-      record.events.push({ ...event, id });
+      record.events.push({ ...event, id, ...(record.versions ? {occurredAt:Date.now()} : {}) });
+      if (record.versions) root.SnapdlyLessonClient?.noteResponse(record);
       if (!terminal) void api.persist(record);
       return id;
     },
@@ -660,11 +811,11 @@
         const candidates = [...api.pending.values()].filter(record => !tried.has(record.id))
           .sort((a, b) => (a.startedAt ?? a.changedAt) - (b.startedAt ?? b.changedAt));
         if (!candidates.length) break;
-        const { records, body, path } = syncBatch(candidates);
+        const { records, body, path } = syncBatch(candidates,root.SnapdlyLessonClient?.pendingSince());
         for (const record of records) tried.add(record.id);
         const response = await fetch(path, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body, signal: AbortSignal.timeout(path === "/api/player/attempt" ? 120_000 : 5000)
+          body, signal: AbortSignal.timeout(path.startsWith("/api/player/attempt") ? 120_000 : 5000)
         });
         if (response.status === 401 || response.status === 403) {
           await api.invalidate();
@@ -675,10 +826,14 @@
         if (!response.ok) throw new Error("Sync failed");
         const result = await response.json();
         api.applyServerProgress(result.progress);
+        if (root.SnapdlyLessonClient && Object.hasOwn(result,"lesson")) {
+          root.SnapdlyLessonClient.receive(result.lesson);
+          await api.saveLessonCache(result.lesson).catch(() => api.status("Offline tutor storage is unavailable."));
+        }
         const sent = new Map(records.map(record => [record.id, record]));
         const settled = [
           ...result.accepted, ...(result.rejected || []),
-          ...(result.acceptedPreferences || []), ...(result.rejectedPreferences || [])
+          ...(result.acceptedExposures || []), ...(result.rejectedExposures || []), ...(result.acceptedPreferences || []), ...(result.rejectedPreferences || [])
         ].map(entry => typeof entry === "string" ? entry : entry.id).filter(id => sent.has(id));
         for (const id of settled) {
           const snapshot = sent.get(id);

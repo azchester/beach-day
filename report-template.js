@@ -14,6 +14,7 @@
     tidy: "Tide Pool Tidy",
     path: "Crab Path",
     puzzle: "Beach Puzzle",
+    "sand-letters": "Sand Letters",
     crayon: "Crayon"
   };
   function dateLabel(date) {
@@ -99,6 +100,61 @@
       firstResponses(earlier) + " to " + firstResponses(latest) + ".";
   }
 
+  function practiceNotes(activity) {
+    const notes = [];
+    if (activity.activity === "sand-letters") {
+      const boards = activity.observations || [];
+      for (const [stage, name] of [["trace","Trace"],["copy","Copy"],["recall","Write from memory"],["later-recall","Later-day recall"]]) {
+        const selected = boards.map(row=>row.evidence).filter(e=>e?.stage === stage);
+        if (!selected.length) continue;
+        const submitted = selected.flatMap(e=>e.first ? [e.first] : []);
+        const independent = submitted.filter(first=>!first.assisted);
+        const matched = independent.filter(first=>first.outcome === "match").length;
+        const uncertain = independent.filter(first=>first.outcome === "uncertain").length;
+        const missed = independent.length-matched-uncertain;
+        const assisted = submitted.length-independent.length;
+        const skipped = selected.length-submitted.length;
+        const details = [];
+        if (independent.length) details.push(matched + " of " + independent.length + " first submissions matched with the stage’s usual support");
+        if (missed) details.push(count(missed,"clear mismatch","clear mismatches"));
+        if (uncertain) details.push(count(uncertain,"uncertain result"));
+        if (assisted) details.push(count(assisted,"first submission") + " with extra help");
+        if (skipped) details.push(count(skipped,"board") + " without a submission");
+        notes.push(name + " · " + details.join(". ") + ".");
+      }
+    }
+    const sandBoardDates = new Set(activity.activity === "sand-letters" ? activity.observations?.map(o => o.playDate) : []);
+    for (const row of activity.firstResponses || []) {
+      if (sandBoardDates.has(row.playDate)) continue;
+      const independent = row.success + row.error;
+      const outcomes = [];
+      if (independent) outcomes.push(row.success + " of " + independent + " first responses were correct without a cue");
+      if (row.assisted) outcomes.push(count(row.assisted,"response") + " followed a cue");
+      if (row.uncertain) outcomes.push(count(row.uncertain,"response") + " could not be scored confidently");
+      if (outcomes.length) notes.push(dateLabel(row.playDate) + " · " + targetLabel(activity.activity,row.target) + " · " + outcomes.join(". ") + ".");
+    }
+    for (const row of activity.teaching || []) {
+      const strategy = row.strategyId.replaceAll("-", " ");
+      const status = {delivered:"Tried",accepted:"Chose",offered:"Was offered",declined:"Skipped",interrupted:"Left before trying"}[row.status];
+      if (status) notes.push(dateLabel(row.playDate) + " · " + status + " the " + strategy + " example.");
+      for (const [check,label] of [[row.immediate,"Fresh check"],[row.later,"Later check"]]) {
+        if (!check) continue;
+        const result = {success:"correct on the first response without a cue",error:"an independent first response that did not match",
+          assisted:"a response after help",uncertain:"an uncertain result"}[check.outcome];
+        if (result) notes.push(dateLabel(check.playDate) + " · " + label + " for " + targetLabel(activity.activity,check.target || row.target) + " · " + result + "." +
+          (check.mixed ? " Another teaching example was shown before this check." : check.interveningHelp ? " Additional help appeared before this check." : ""));
+      }
+    }
+    return notes;
+  }
+
+  function targetLabel(activity,target) {
+    if (activity === "sound-picture" && /^sound-(?:[a-f0-9]+-)*[a-f0-9]+$/.test(target)) {
+      return "the /" + target.slice(6).split("-").map(hex => String.fromCodePoint(parseInt(hex,16))).join("") + "/ sound";
+    }
+    return String(target).replaceAll("-"," ");
+  }
+
   function activities(snapshot, savedActivity) {
     const statuses = { completed: "Completed", left: "Left in progress", restarted: "Restarted", interrupted: "Interrupted" };
     return (snapshot.activities || []).map(activity => {
@@ -117,7 +173,7 @@
       }
       const trend = Object.hasOwn(activity, "trend") ? activity.trend : activity.activity === "paint" && paintTrend(observations);
       return {
-        title, skill: activity.skill || (activity.activity === "paint" ? "Visually matching identical marks" : null),
+        title, notes:practiceNotes(activity), skill: activity.skill || (activity.activity === "paint" ? "Visually matching identical marks" : null),
         observations: observations.map(row => ({
           title: dateLabel(row.playDate) + " · " + (statuses[row.outcome] || "Played"),
           detail: observationText(activity.activity, row), progression: row.progression

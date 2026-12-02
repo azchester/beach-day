@@ -8,14 +8,14 @@ const { isUuid } = require("./pilot-evidence");
 const { operatorIdentity, openAudit } = require("./operator-audit");
 
 const staffRoles = new Map([
-  ["invite", "invites"], ["household", "support"], ["sign-out-device", "support"],
+  ["invite", "invites"], ["household", "support"], ["entitlement", "support"], ["tutor-health", "support"], ["sign-out-device", "support"],
   ["consent-queue", "consent"], ["export-form", "consent"], ["approve", "consent"], ["needs-correction", "consent"], ["consent-bounce", "consent"],
   ["privacy-queue", "privacy"], ["export-data", "privacy"], ["fulfill", "privacy"]
 ]);
 
 async function operatorAction({ store, identity, audit, origin, output = process.stdout }, action, args) {
   const role = staffRoles.get(action);
-  if (!role) throw new Error("Choose invite, consent-queue, consent-bounce, export-form, approve, needs-correction, privacy-queue, export-data, or fulfill.");
+  if (!role) throw new Error("Choose a staff action from " + [...staffRoles.keys()].join(", ") + ".");
   const pilot = store.pilot;
   const [subject, scope, reference, submissionId] = args;
   const consentScope = role === "consent" && ["core", "photo"].includes(scope) ? scope : null;
@@ -39,7 +39,17 @@ async function operatorAction({ store, identity, audit, origin, output = process
     }
     if (role === "support") {
       if (!isUuid(args.at(-1))) throw new Error("Provide an opaque support case UUID.");
-      if (action === "household") {
+      if (action === "entitlement") {
+        const [household,child,plan,tutor,caseId] = args;
+        if (!isUuid(caseId) || !["on","off"].includes(tutor) || !pilot.setAccess(household,child,plan,tutor === "on")) {
+          throw new Error("Provide HOUSEHOLD_UUID CHILD_UUID pilot|all-access|free on|off CASE_UUID.");
+        }
+        response = "Updated activity access for the selected child.\n";
+      } else if (action === "tutor-health") {
+        const from=Date.parse(args[0]), to=Date.parse(args[1]);
+        if (args.length !== 3 || !Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new Error("Provide START_ISO END_ISO CASE_UUID.");
+        response=JSON.stringify(pilot.lessonMetrics(from,to),null,2)+"\n";
+      } else if (action === "household") {
         const household = store.householdByEmail(String(subject).trim().toLowerCase());
         response = JSON.stringify(household ? { id: household.id, email: household.email,
           ...pilot.account(household.id), devices: pilot.devices({ household_id: household.id })

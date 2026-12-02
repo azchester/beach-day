@@ -1,5 +1,7 @@
 # snapdly product brief and MVP requirements
 
+The December 2 activity and tutor requirements extend this November pilot brief. Sand Letters adds a tenth activity identity. Eligible teaching decisions use an approved zero-retention Bedrock project, while handwriting recognition runs on the tablet. [Current activity and tutor implementation](activity-tutor-verification.md)
+
 ## Product brief
 
 snapdly is a Montessori-inspired collection of preschool touch games. The private pilot focuses on children who are four years old at enrollment. A caregiver uses one household account to set up the child’s tablet from the app or the parent admin portal on the web. After setup, the child can choose a game, understand what to do, and get back to the menu independently. The caregiver can view each child’s learning report in the parent web interface. The games give children practice with skills they can use away from the screen. Educational value is the priority when choosing what to build and sell.
