@@ -57,7 +57,7 @@ as_app() {
 }
 as_illustrator() {
     export NODE_ENV=production SNAPDLY_IMAGE_BACKEND=sagemaker SNAPDLY_INFERENCE_TOKEN
-    export AWS_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
+    export AWS_REGION="${SNAPDLY_AVATAR_AWS_REGION:-us-east-1}" AWS_EC2_METADATA_DISABLED=true
     export SNAPDLY_SAGEMAKER_ENDPOINT SNAPDLY_SAGEMAKER_COMPONENT
     if [[ $avatar_auth == oidc ]]; then
         export AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE

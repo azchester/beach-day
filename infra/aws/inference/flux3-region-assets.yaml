@@ -1,0 +1,150 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Copy the pinned Snapdly FLUX model and container into a SageMaker serving region.
+Parameters:
+  SourceBucket:
+    Type: String
+  ModelPrefix:
+    Type: String
+    AllowedPattern: 'weights/[a-zA-Z0-9-]+'
+  SourceDigest:
+    Type: String
+    AllowedPattern: 'sha256:[a-f0-9]{64}'
+Resources:
+  ModelBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+  ModelBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ModelBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt ModelBucket.Arn, !Sub '${ModelBucket.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: snapdly-flux3-avatar
+      ImageTagMutability: IMMUTABLE
+  BuildLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/snapdly-flux3-copy
+      RetentionInDays: 14
+  CopyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/snapdly-flux3-copy'
+      Policies:
+        - PolicyName: CopyPinnedAvatarAssets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${SourceBucket}'
+                Condition:
+                  StringLike:
+                    s3:prefix: !Sub '${ModelPrefix}/*'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${SourceBucket}/${ModelPrefix}/*'
+              - Effect: Allow
+                Action: [s3:PutObject, s3:AbortMultipartUpload]
+                Resource: !Sub '${ModelBucket.Arn}/${ModelPrefix}/*'
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecr:us-east-1:${AWS::AccountId}:repository/snapdly-flux3-avatar'
+                  - !GetAtt Repository.Arn
+              - Effect: Allow
+                Action: [ecr:InitiateLayerUpload, ecr:UploadLayerPart, ecr:CompleteLayerUpload, ecr:PutImage]
+                Resource: !GetAtt Repository.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt BuildLogs.Arn
+  CopyProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: snapdly-flux3-copy
+      Artifacts:
+        Type: NO_ARTIFACTS
+      ServiceRole: !GetAtt CopyRole.Arn
+      TimeoutInMinutes: 20
+      QueuedTimeoutInMinutes: 10
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        Image: aws/codebuild/standard:7.0
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: SOURCE_BUCKET
+            Value: !Ref SourceBucket
+          - Name: MODEL_BUCKET
+            Value: !Ref ModelBucket
+          - Name: MODEL_PREFIX
+            Value: !Ref ModelPrefix
+          - Name: SOURCE_IMAGE
+            Value: !Sub '${AWS::AccountId}.dkr.ecr.us-east-1.${AWS::URLSuffix}/snapdly-flux3-avatar@${SourceDigest}'
+          - Name: TARGET_IMAGE
+            Value: !Sub '${Repository.RepositoryUri}:pilot'
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: |
+          version: 0.2
+          phases:
+            build:
+              commands:
+                - |
+                  set -euo pipefail
+                  aws s3 cp "s3://$SOURCE_BUCKET/$MODEL_PREFIX/" "s3://$MODEL_BUCKET/$MODEL_PREFIX/" \
+                    --source-region us-east-1 --recursive --copy-props none --only-show-errors &
+                  copy_pid=$!
+                  aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin "${SOURCE_IMAGE%%/*}"
+                  aws ecr get-login-password | docker login --username AWS --password-stdin "${TARGET_IMAGE%%/*}"
+                  docker pull "$SOURCE_IMAGE"
+                  docker tag "$SOURCE_IMAGE" "$TARGET_IMAGE"
+                  docker push "$TARGET_IMAGE"
+                  wait "$copy_pid"
+Outputs:
+  ModelBucket:
+    Value: !Ref ModelBucket
+  CopyProject:
+    Value: !Ref CopyProject

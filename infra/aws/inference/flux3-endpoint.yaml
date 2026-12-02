@@ -9,12 +9,17 @@ Parameters:
   ContainerDigest:
     Type: String
     AllowedPattern: 'sha256:[a-f0-9]{64}'
+  DeployAvatarModel:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
   RenderServiceCredential:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
 Conditions:
-  NeedsRenderUser: !Equals [!Ref RenderServiceCredential, 'true']
+  WithModel: !Equals [!Ref DeployAvatarModel, 'true']
+  NeedsRenderUser: !And [!Condition WithModel, !Equals [!Ref RenderServiceCredential, 'true']]
 Resources:
   EndpointLogs:
     Type: AWS::Logs::LogGroup
@@ -70,6 +75,7 @@ Resources:
                     cloudwatch:namespace: 'AWS/SageMaker'
   Model:
     Type: AWS::SageMaker::Model
+    Condition: WithModel
     Properties:
       EnableNetworkIsolation: true
       ExecutionRoleArn: !GetAtt EndpointRole.Arn
@@ -88,11 +94,11 @@ Resources:
       ProductionVariants:
         - VariantName: avatar
           InstancePools:
-            - InstanceType: ml.g6e.2xlarge
+            - InstanceType: ml.g6.4xlarge
               Priority: 1
-            - InstanceType: ml.g7e.2xlarge
+            - InstanceType: ml.g6e.2xlarge
               Priority: 2
-          VariantInstanceProvisionTimeoutInSeconds: 1200
+          VariantInstanceProvisionTimeoutInSeconds: 720
           InferenceAmiVersion: al2023-ami-sagemaker-inference-gpu-4-1
           InitialInstanceCount: 1
           ManagedInstanceScaling:
@@ -108,6 +114,7 @@ Resources:
       EndpointConfigName: !GetAtt Configuration.EndpointConfigName
   Component:
     Type: AWS::SageMaker::InferenceComponent
+    Condition: WithModel
     Properties:
       InferenceComponentName: snapdly-flux3-avatar
       EndpointName: !GetAtt Endpoint.EndpointName
@@ -138,6 +145,7 @@ Resources:
                 Resource: [!GetAtt Endpoint.EndpointArn, !GetAtt Component.InferenceComponentArn]
   Capacity:
     Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Condition: WithModel
     Properties:
       ServiceNamespace: sagemaker
       ScalableDimension: sagemaker:inference-component:DesiredCopyCount
@@ -146,6 +154,7 @@ Resources:
       MaxCapacity: 1
   IdleScaling:
     Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Condition: WithModel
     Properties:
       PolicyName: snapdly-flux3-avatar-idle
       ScalingTargetId: !Ref Capacity
@@ -158,6 +167,7 @@ Resources:
         ScaleOutCooldown: 300
   WakeScaling:
     Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Condition: WithModel
     Properties:
       PolicyName: snapdly-flux3-avatar-wake
       ScalingTargetId: !Ref Capacity
@@ -171,6 +181,7 @@ Resources:
             ScalingAdjustment: 1
   WakeAlarm:
     Type: AWS::CloudWatch::Alarm
+    Condition: WithModel
     Properties:
       AlarmName: snapdly-flux3-avatar-no-capacity
       Namespace: AWS/SageMaker
@@ -189,4 +200,5 @@ Outputs:
   EndpointArn:
     Value: !GetAtt Endpoint.EndpointArn
   InferenceComponentName:
+    Condition: WithModel
     Value: !GetAtt Component.InferenceComponentName
