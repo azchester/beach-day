@@ -22,7 +22,9 @@ test("SageMaker wakes on an empty probe, then sends only the normalized image", 
       assert.equal(abortSignal, signal);
       assert.equal(input.EndpointName, target.endpoint);
       assert.equal(input.InferenceComponentName, target.component);
-      if (invocations.length === 1) throw Object.assign(new Error("Inference component has no active copies"), { name: "ValidationError" });
+      if (invocations.length === 1) {
+        throw Object.assign(new Error("Inference Component has no capacity to process this request."), { name: "ValidationError" });
+      }
       if (invocations.length === 2) return ready;
       return { ContentType: "image/png", Body: output };
     }

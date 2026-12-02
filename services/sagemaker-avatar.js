@@ -9,7 +9,7 @@ const outputLimit = 8 * 1024 * 1024;
 
 function needsCapacity(error) {
   return error.name === "ModelNotReadyException" || (error.name === "ValidationError" &&
-    /\b(?:no (?:active |available )?copies|currently (?:has |have )?zero copies)\b/i.test(error.message));
+    /\b(?:no capacity|no (?:active |available )?copies|currently (?:has |have )?zero copies)\b/i.test(error.message));
 }
 
 function sagemakerAvatar({ endpoint, component, region = "us-east-1", send, wait = delay }) {
