@@ -62,6 +62,22 @@ def read_prompt(stream):
     return prompt
 
 
+def converse_failure(error):
+    # AWS error messages can include request content. Report only structured identifiers.
+    response = getattr(error, "response", {})
+    metadata = response.get("ResponseMetadata", {})
+    code = response.get("Error", {}).get("Code", "")
+    request_id = metadata.get("RequestId", "")
+    details = []
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,79}", code):
+        details.append(code)
+    if re.fullmatch(r"[0-9a-fA-F-]{16,64}", request_id):
+        details.append(f"request ID {request_id}")
+    if details:
+        return f"Bedrock Converse failed ({', '.join(details)})."
+    return f"Bedrock Converse failed before receiving AWS error details ({type(error).__name__})."
+
+
 def draft_curriculum(control, runtime, project_id, prompt):
     verify_configuration(control, project_id)
     try:
@@ -72,8 +88,8 @@ def draft_curriculum(control, runtime, project_id, prompt):
             messages=[{"role": "user", "content": [{"text": prompt}]}],
             inferenceConfig={"maxTokens": 2048},
         )
-    except Exception:
-        raise AuthoringError("Bedrock Converse failed. Check model access, project permissions and service availability.") from None
+    except Exception as error:
+        raise AuthoringError(converse_failure(error)) from None
     if response.get("stopReason") == "max_tokens":
         raise AuthoringError("The draft reached its output limit. Request a shorter draft.")
     if response.get("stopReason") != "end_turn":

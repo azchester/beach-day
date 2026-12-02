@@ -203,6 +203,21 @@ class BedrockAuthorTests(unittest.TestCase):
         self.assertEqual(output, "")
         self.assertNotIn(DRAFT, diagnostics)
 
+    def test_cli_reports_aws_error_code_and_request_id_without_message(self):
+        request_id = "86419b82-b4a4-45a5-9015-d11aacb984d3"
+        failure = RuntimeError(PROMPT)
+        failure.response = {
+            "Error": {"Code": "AccessDeniedException", "Message": PROMPT},
+            "ResponseMetadata": {"RequestId": request_id},
+        }
+        self.runtime.converse.side_effect = failure
+        status, output, diagnostics = self.run_cli("curriculum")
+        self.assertNotEqual(status, 0)
+        self.assertEqual(output, "")
+        self.assertIn("AccessDeniedException", diagnostics)
+        self.assertIn(request_id, diagnostics)
+        self.assertNotIn(PROMPT, diagnostics)
+
     def test_stdin_rejects_blank_invalid_utf8_and_oversized_prompts(self):
         for contents in (b"  \n", b"bad-utf8-\xff", b"x" * (1024 * 1024)):
             with self.subTest(size=len(contents)):
