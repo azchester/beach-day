@@ -19,6 +19,7 @@ const areas = [
     ["path", "Plan a route", "Choose connected squares and find a new way around an obstacle."]
   ] },
   { id: "language", title: "Language", activities: [
+    ["sand-letters", "Early writing · Form capital letters", "Trace, copy and write capitals from their spoken names."],
     ["sound-picture", "Match beginning sounds", "Listen for words that start with the same sound."],
     ["sound-letter", "Connect sounds to letters", "Choose pictures whose names begin with the target letter’s sound."]
   ] },
@@ -28,6 +29,7 @@ const areas = [
 ];
 
 function challenge(activity, state) {
+  if (activity === "sand-letters") return state.memoryCount + " of 26 written from memory";
   if (activity === "paint") return { one: "Pictures with one label type", two: "Pictures with two label types", random: "Pictures with mixed label types" }[state.stage];
   if (activity === "puzzle") return `${state.pieces}-piece pictures`;
   if (activity === "tidy") return `${state.creditedSlots.length} of 3 circuits finished in the current group`;
@@ -53,7 +55,12 @@ function curriculumMap(childId, history, savedReports, planned = plannedCatalog)
         status: completions ? "completed" : attempts.length ? "practiced" : "available",
         attempts: attempts.length, completions,
         lastPlayed: last?.playDate || null,
+        ...(id === "sand-letters" && attempts.length && { lastSync: attempts.reduce((latest,row)=>Math.max(latest,row.acceptedAt || 0),0) }),
         challenge: challenge(id, state),
+        ...(id === "sand-letters" && { letters: Object.entries(state.letters).sort(([a], [b]) => a.localeCompare(b)).flatMap(([letter, info]) => {
+          const observation = require("../sand-letters").describe(info);
+          return observation ? [{ letter, observation: observation[0], date: observation[1], next: observation[2] }] : [];
+        }) }),
         ...(crayon && { foregroundMs: attempts.reduce((total, row) => total + (row.evidence.activeMs || 0), 0) })
       };
     })

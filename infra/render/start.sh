@@ -107,7 +107,15 @@ if [[ $avatar_mode != off ]]; then
     as_illustrator node services/inference.js &
     children+=("$!")
 fi
-as_app node server/index.js &
+# Only the application process needs the server-side teaching selector.
+serve_app() {
+    export SNAPDLY_TUTOR_REMOTE SNAPDLY_BEDROCK_REGION SNAPDLY_BEDROCK_PROJECT_ID SNAPDLY_BEDROCK_MODEL SNAPDLY_BEDROCK_ROLE_ARN
+    if [[ -n ${SNAPDLY_BEDROCK_PROJECT_ID:-} && ${SNAPDLY_TUTOR_REMOTE:-on} != off ]]; then
+        export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    fi
+    as_app node server/index.js
+}
+serve_app &
 children+=("$!")
 wait_ready
 if [[ $avatar_mode == sagemaker-check ]]; then

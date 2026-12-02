@@ -218,7 +218,7 @@ test("Operator audit attributes actions and consent decisions without retaining 
   t.after(() => appDb.close());
   const child = store.addChild(owner, "Hidden child", "shell");
   const form = Buffer.from("%PDF-Synthetic secret");
-  store.pilot.submitConsent(child.id, "core", form);
+  store.pilot.submitConsent(child.id, "core", form, "snapdly-pilot-2");
   const caseId = randomUUID();
   const output = { write(value, done) { if (done) { assert.deepEqual(value, form); done(); } } };
   const run = (action, args) => operatorAction({ store, identity, audit, output, origin }, action, args);
@@ -228,7 +228,7 @@ test("Operator audit attributes actions and consent decisions without retaining 
   const revision = await run("export-form", [child.id, "core", caseId]);
   await run("needs-correction", [child.id, "core", caseId, revision]);
   assert.equal(store.pilot.consent(child.id, "core"), "needs-correction");
-  store.pilot.submitConsent(child.id, "core", form);
+  store.pilot.submitConsent(child.id, "core", form, "snapdly-pilot-2");
   await assert.rejects(run("approve", [child.id, "core", caseId, revision]), /no longer pending/);
   const replacement = await run("export-form", [child.id, "core", caseId]);
   assert.notEqual(replacement, revision);
@@ -241,10 +241,21 @@ test("Operator audit attributes actions and consent decisions without retaining 
   assert(items.every(row => row.actor === `synthetic:${userInfo().username}` && row.at === time));
   assert.equal(items.at(-1).reference, caseId);
   assert.equal(items.at(-1).scope, "core");
-  assert.equal(items.at(-1).notice, "snapdly-pilot-1");
+  assert.equal(items.at(-1).notice, "snapdly-pilot-2");
   for (const sensitive of [child.id, "Hidden child", "Synthetic secret", "invitee@example.test", "#invite="]) {
     assert(!JSON.stringify(items).includes(sensitive));
   }
+  const entitlement = [owner, child.id, "free", "off", caseId];
+  const other = { ...identity, roles: ["invites"] };
+  await assert.rejects(operatorAction({ store, identity: other, audit, output, origin }, "entitlement", entitlement), /role/);
+  await run("entitlement", entitlement);
+  assert.equal(appDb.prepare("SELECT plan FROM pilot_access WHERE child=?").get(child.id).plan, "free");
+  await run("tutor-health", ["2026-11-01", "2026-11-30", caseId]);
+  const support = rows.prepare("SELECT action,outcome,reference FROM operator_audit WHERE scope='support' ORDER BY rowid").all();
+  assert.deepEqual(support.map(r => [r.action,r.outcome]), [
+    ["entitlement","denied"], ["entitlement","completed"], ["tutor-health","completed"]
+  ]);
+  assert.ok(support.every(r => r.reference === caseId));
 });
 
 test("Off-host ledger acknowledges only durable changes and rejects stale, empty or missing state", async t => {

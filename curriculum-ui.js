@@ -32,6 +32,15 @@
       details.append(element("p", evidence + " · Last played " + activity.lastPlayed));
     }
     if (activity.challenge) details.append(element("p", activity.challenge));
+    if (activity.lastSync) {
+      const synced = new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(activity.lastSync);
+      details.append(element("p","Last synced " + synced));
+    }
+    if (activity.letters?.length) {
+      const list = document.createElement("ul");
+      for (const item of activity.letters) list.append(element("li", item.letter + " · " + item.observation + " (" + item.date + "). " + item.next));
+      details.append(list);
+    }
     if (activity.homeActivity) details.append(element("p", "At home · " + activity.homeActivity));
     item.dataset.state = activity.status;
     item.append(details);

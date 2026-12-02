@@ -1,5 +1,7 @@
 # snapdly pilot build and verification
 
+The December 2 activity and tutor build adds Sand Letters and shared tutoring across the scored games. Read the [current verification record](activity-tutor-verification.md) for the test results, release gates and live Bedrock rehearsal.
+
 The implementation is based on approved plan commit `efed2891eb1abfccecb2b6a7adc6ccd6fcb1d910`. The [implementation plan](implementation-plan.md) sets the delivery order. The [product brief](product-mvp.md), [parent portal PRD](parent-portal.md), [curriculum](preschool-curriculum.md), and [game PRDs](games/) define release acceptance.
 
 ## Develop in Codex Cloud
@@ -187,7 +189,7 @@ SNAPDLY_CHECK_REPORT_BROWSER=1 node --test --test-name-pattern='Archived weekly 
 | Weekly close and mail retries | Passed, API and file preview | [Calendar and worker fixtures](../test/pilot-backend.test.js) cover late Sunday upload after zero-play close, zone changes, provider acceptance before worker stop, failure retry and immutable reports. Live provider behavior is unverified. |
 | Deletion and backup restore | Passed, synthetic API fixture | [Restore fixture](../test/pilot-backend.test.js) holds gameplay, avatar and mail during removal, restores a prior database with the ledger, and verifies sibling access. Encrypted production backups and external adapter cancellation remain unverified. |
 | Android debug app | Passed, Android 17 Pixel Tablet emulator | The [installed-app test](../test/android-paint.cjs) covers landscape sign-in, offline Paint, app termination, sync to one report and offline playback of a Sound Hunt cue. Physical-device and store distribution checks are unverified. |
-| iPad debug app | Passed, iPadOS 27.2 Simulator | Xcode 27.2 built and launched the iPad Pro 11-inch (M5) simulator app. The WebKit Inspector run covered landscape sign-in, a Paint correction and hint, offline finish, process termination, and reconnection to one immutable saved report and preview delivery. Physical-device and store distribution checks are unverified. |
+| iPad debug app | Passed, iPadOS 27.2 simulator and physical iPadOS 27.2.1 Paint tutor check | On the iPad Pro 11-inch (M5) simulator, WebKit Inspector covered landscape sign-in, a Paint correction and hint, offline finish, process termination, and reconnection to one immutable saved report and preview delivery. On a physical iPad mini, **Show me** opened the model-selected example on the second Sun board. Broader physical testing and store distribution remain open. [Physical iPad evidence](tutor-native-verification.md#physical-ipad-paint-by-number) |
 | Local inference, avatars and mail | Passed, synthetic integration | The authenticated services ran a real local text model and an image-model benchmark using fictional art. The [operations suite](../test/pilot-operations.test.js) checks payload validation, draft expiry, failed replacement and restart-safe delivery. Approved avatar weights, production host and provider, consent eligibility and store checks remain release gates. |
 
 Use the [store listing drafts and reviewer walkthrough](store-review.md) to prepare a signed candidate for review. Use only synthetic families until all release gates are verified and invitations are authorized.

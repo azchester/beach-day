@@ -15,6 +15,7 @@ const ACTIVITY = Object.freeze({
   tidy: ["Tide Pool Tidy", "Sort the same few toys first by kind and then by color."],
   path: ["Crab Path", "Find another way around a chair or pillow that blocks a familiar path."],
   puzzle: ["Beach Puzzle", "Try a physical puzzle and look for two pieces with a matching picture edge."],
+  "sand-letters": ["Sand Letters", "Name a practiced capital and invite your child to try it with a crayon."],
   crayon: ["Crayon", "Give your child a chance to tell you about something they drew."]
 });
 const OUTCOMES = ["completed", "left", "interrupted", "restarted"];
@@ -188,6 +189,7 @@ function runBoardEvidence(raw, attempt) {
   const evidence = {
     runNumber: raw.runNumber, visitId: raw.visitId, boardInVisit: raw.boardInVisit, round,
     boardType: raw.boardType, opportunities: raw.opportunities, accepted: raw.accepted,
+    ...(raw.boardType === "readiness" && isUuid(raw.decisionId) ? {decisionId:raw.decisionId} : {}),
     mistakes: count(raw.mistakes), hints: count(raw.hints),
     clean: raw.clean === true && raw.mistakes === 0 && raw.accepted === raw.opportunities,
     firstIndependent: count(raw.independent, raw.accepted), targets,
@@ -339,6 +341,8 @@ function validatedAttempt(attempt, now) {
     verified = paintEvidence(raw, events, contentId);
   } else if (activity.startsWith("picnic-") || activity.startsWith("sound-")) {
     verified = runBoardEvidence(raw, attempt);
+  } else if (activity === "sand-letters") {
+    verified = require("../sand-letters").verify(raw, attempt);
   } else if (activity === "crayon") {
     verified = crayonEvidence(raw, attempt);
   } else if (activity === "puzzle" && [9, 16, 25].includes(raw.pieces)) {
@@ -393,7 +397,10 @@ function validatedAttempt(attempt, now) {
       } : {})
     };
   }));
-  return { ...attempt, contentId, evidence, events: storedEvents };
+  const times = new Map(events.filter(event => integer(event.occurredAt,attempt.startedAt,attempt.endedAt))
+    .map(event => [event.id,event.occurredAt]));
+  return { ...attempt, contentId, evidence, events: storedEvents.map(event => times.has(event.id)
+    ? { ...event, occurredAt:times.get(event.id) } : event) };
 }
 
 module.exports = { ACTIVITY, DAY, UUID, isUuid, integer, runId, soundTargetClasses, validatedAttempt };

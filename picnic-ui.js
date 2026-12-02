@@ -124,6 +124,7 @@
 
   function close() {
     if (!current) return;
+    ActivityTeaching.cancel();
     cancelGesture(current);
     submitBoard(current, "left");
     clearTimeout(current.hintTimer);
@@ -139,6 +140,7 @@
   }
 
   function picker(game) {
+    ActivityTeaching.cancel();
     cancelGesture(game);
     submitBoard(game, "left");
     game.visit = null;
@@ -154,6 +156,7 @@
   }
 
   async function loadRun(game, activity) {
+    if (game.fixedPlay) return { selected: 1, unlocked: new Set([1]) };
     const remote = game.pilot?.progress(activity) || {};
     const key = `${game.childId}:${activity}`;
     const local = localRuns.get(key);
@@ -220,10 +223,12 @@
   }
 
   function newBoard(game, round, mode, offer) {
+    ActivityTeaching.cancel();
     clearTimeout(game.hintTimer);
     const visit = game.visit;
     const board = Model.createBoard(game.activity, round, {
-      mode, bag: visit.bag, lastOrder: visit.previousOrder
+      mode, bag: visit.bag, lastOrder: visit.previousOrder,
+      previousGuests: mode === "ordinary" ? visit.taughtGuests : undefined
     });
     board.adaptive = offer;
     game.board = board;
@@ -234,6 +239,7 @@
     game.status = "";
     game.offer = null;
     if (mode === "ordinary") {
+      delete visit.taughtGuests;
       visit.previousOrder = board.order;
       visit.bag = board.nextBag;
     }
@@ -243,6 +249,7 @@
       ...Model.boardEvidence(board)
     };
     if (offer) Object.assign(evidence, { adaptiveFrom: offer.from, adaptiveTo: offer.to });
+    if (offer?.decisionId) evidence.decisionId = offer.decisionId;
     game.attempt = game.pilot?.begin(game.activity, {
       runId: game.run.id, contentId: `round-${round}`, contentVersion: 2, evidence
     });
@@ -309,7 +316,8 @@
       if (game.board?.round === round) control.setAttribute("aria-current", "step");
       rounds.append(control);
     }
-    game.screen.replaceChildren(heading, rounds);
+    game.screen.replaceChildren(heading);
+    if (!game.fixedPlay) game.screen.append(rounds);
     if (returning) {
       const finish = el("div", "", "picnic-actions");
       finish.append(el("p", "You finished this picnic!"), button("↻ Play again from Round 1", () => playAgain(game)));
@@ -551,10 +559,75 @@
     return null;
   }
 
+  function teachingSetting(missing) {
+    const mat = svg("svg", { viewBox: "0 0 160 90", role: "img",
+      "aria-label": missing ? "A place missing its " + missing : "A complete place" });
+    mat.append(svg("rect", { x: 1, y: 1, width: 158, height: 88, rx: 14, fill: "#ffdf9e", stroke: "#995e37" }));
+    for (const [index, item] of Model.ITEMS.entries()) {
+      const [x, y] = [[85, 49], [137, 28], [45, 47], [19, 46]][index];
+      if (item !== missing) mat.append(itemShape(item, x, y));
+      else mat.append(svg("circle", { cx: x, cy: y, r: 14, fill: "none", stroke: "#8b6842", "stroke-dasharray": "4 3" }));
+    }
+    return mat;
+  }
+
+  function teachingItem(item) {
+    const drawing = svg("svg", { viewBox: "0 0 60 75", "aria-hidden": true });
+    drawing.append(itemShape(item, 30, 38));
+    return drawing;
+  }
+
+  function offerTeaching(game, record, board) {
+    const recent = game.visit.recent;
+    const previous = recent.at(-2)?.lessonErrors || [];
+    const fact = recent.at(-1)?.lessonErrors.find(fact => previous.some(earlier =>
+      earlier.target === fact.target && earlier.contrast === fact.contrast));
+    if (!fact) return;
+    const set = game.activity === SET;
+    const pair = [fact.target, fact.contrast];
+    const available = set ? ["reference-setting"] : ["scan-seats", "model-missing-item"];
+    if (set && pair.includes("fork") && pair.includes("napkin")) available.push("contrast-items");
+    const isCurrent = () => current === game && game.board === board;
+    ActivityTeaching.offer(record, fact, "board-end", available, isCurrent, strategy => {
+      if (!isCurrent() || !available.includes(strategy)) return;
+      const row = ActivityTeaching.row();
+      let heading, instruction;
+      const item = Model.ITEMS.includes(fact.target) ? fact.target : "fork";
+      if (strategy === "contrast-items") {
+        heading = "Fork and napkin";
+        instruction = "Look for the fork’s points and the napkin’s folded edge.";
+        for (const item of pair) row.append(ActivityTeaching.figure(teachingItem(item), item));
+      } else if (strategy === "reference-setting") {
+        heading = "Set a place";
+        instruction = "Find the same place for this item on the empty mat.";
+        row.append(ActivityTeaching.figure(teachingSetting(), "A ready place"),
+          ActivityTeaching.figure(teachingItem(item), item));
+      } else if (strategy === "scan-seats") {
+        heading = "Look at each place";
+        instruction = "Start at one seat and look across. Which guest still needs something?";
+        row.append(ActivityTeaching.figure(teachingSetting(), "Ready"),
+          ActivityTeaching.figure(teachingSetting(item), "Still setting up"));
+      } else {
+        heading = "One thing is missing";
+        instruction = "Look at the empty spot, then find what goes there.";
+        row.append(ActivityTeaching.figure(teachingSetting(item), "Find the empty place"),
+          ActivityTeaching.figure(teachingItem(item), item));
+      }
+      game.visit.taughtGuests = board.seats.map(seat => seat.character);
+      ActivityTeaching.show(heading, instruction, row, { onContinue: () => {
+        if (current === game && game.board === board) newBoard(game, 1, "practice", { from: board.round, to: 1 });
+      } });
+    }, () => {
+      game.offer = { kind: "practice" };
+      game.visit.recent = [];
+    });
+  }
+
   function finishBoard(game) {
     const { board, visit, run } = game;
+    const record = game.attempt;
     const cleanBefore = visit.clean;
-    const credit = Model.applyBoard(run, visit, board);
+    const credit = game.fixedPlay ? { cleared: false, finished: false } : Model.applyBoard(run, visit, board);
     let passed = false;
     if (board.mode === "readiness") {
       const evidence = Model.boardEvidence(board);
@@ -566,7 +639,7 @@
         run.unlocked.add(board.adaptive.to);
       }
     }
-    if (board.mode === "ordinary") {
+    if (!game.fixedPlay && board.mode === "ordinary") {
       const evidence = Model.boardEvidence(board);
       const errors = board.events.flatMap(event => {
         if (game.activity === SET) {
@@ -576,7 +649,8 @@
         }
         return event.completeSeat ? ["complete-seat"] : [];
       });
-      visit.recent.push({ ...evidence, errors });
+      const lessonErrors = ActivityTeaching.facts(record).filter(f => f.outcome === "error");
+      visit.recent.push({ ...evidence, errors, lessonErrors });
       if (visit.recent.length > 2) visit.recent.shift();
     }
     game.pilot?.checkpointRun?.(game.attempt, run);
@@ -595,16 +669,14 @@
       if (next !== visit.round || credit.cleared) selectRound(game, next);
       else newBoard(game, next, "ordinary");
     }));
-    const candidate = !credit.cleared && !run.finished && board.mode === "ordinary" && candidateOffer(game);
-    if (candidate && game.recommend) {
-      Promise.resolve(game.recommend(game.activity, candidate, visit.recent.slice(-2))).then(result => {
-        if (result !== candidate.kind || current !== game || game.board !== board) return;
-        game.offer = candidate;
-        game.actions.append(button(candidate.kind === "practice" ? "Try an example" : `Try Round ${candidate.to}`, () => {
-          visit.recent = [];
-          newBoard(game, candidate.to, candidate.kind, candidate);
-        }));
-      }).catch(() => {});
+    const candidate = !game.fixedPlay && !credit.cleared && !run.finished && board.mode === "ordinary" && candidateOffer(game);
+    if (!credit.cleared && !run.finished && board.mode === "ordinary" && window.SnapdlyLessonClient?.enabled()) {
+      if (candidate?.kind === "readiness") {
+        const success = ActivityTeaching.facts(record).find(f => f.outcome === "success");
+        ActivityTeaching.offer(record, success, "board-end", ["readiness-check"],
+          () => current === game && game.board === board, (_, decisionId) => newBoard(game, candidate.to, candidate.kind, { ...candidate, decisionId }),
+          () => { game.offer = candidate; visit.recent = []; }, "Try Round " + candidate.to);
+      } else if (board.round > 1) offerTeaching(game, record, board);
     }
     const nextTurn = game.actions.querySelector("button");
     if (nextTurn) {
@@ -615,9 +687,9 @@
     }
   }
 
-  function open(screen, { onExit, pilot, avatar, childId, recommend } = {}) {
+  function open(screen, { onExit, pilot, avatar, childId, fixedPlay = false } = {}) {
     close();
-    const game = { screen, onExit, pilot, avatar, childId: childId || "guest", recommend };
+    const game = { screen, onExit, pilot, avatar, childId: childId || "guest", fixedPlay };
     current = game;
     document.addEventListener("visibilitychange", visibility);
     picker(game);

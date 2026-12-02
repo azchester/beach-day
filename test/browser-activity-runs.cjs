@@ -44,8 +44,8 @@ async function signIn(browser, fixture, child, errors) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   if (child) {
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
-    await enterTabletTheme(page);
     await page.waitForURL("**/games");
+    if (JSON.parse(await page.locator("#player-settings").textContent()).pilot) await enterTabletTheme(page);
   } else await page.getByRole("heading", { name: "Parent portal", exact: true }).waitFor();
   return { page, context };
 }
@@ -104,12 +104,16 @@ function interruptFirstAcknowledgement(tablet, activity, terminalRound) {
 
 async function recommendationFixture(tablet, activity, round, recommendation) {
   const eligibleCalls = [];
-  await tablet.page.route("**/api/player/recommendation", route => {
+  await tablet.page.route("**/api/player/lesson-decision", route => {
     const request = route.request().postDataJSON();
-    const eligible = request.activity === activity && request.round === round &&
-      request.options.includes("readiness") && request.evidence.cleanBoards === 2 && !request.evidence.hints && !request.evidence.mistakes;
+    const eligible = request.activity === activity && request.stage === String(round) &&
+      request.available.includes("readiness-check") && request.current.evidence.clean &&
+      !request.current.evidence.hints && !request.current.evidence.mistakes;
     if (eligible) eligibleCalls.push(request);
-    return route.fulfill({ json: { recommendation: eligible ? recommendation : null } });
+    const { childId, attemptId, target, stage, format, boundary, revision, versions } = request;
+    const strategyId = recommendation === "readiness" ? "readiness-check" : recommendation;
+    return route.fulfill({ json: { decision: eligible ? { id: crypto.randomUUID(), childId, attemptId, activity, target,
+      stage, format, boundary, revision, versions, strategyId, reason: "independent_readiness" } : null } });
   });
   return eligibleCalls;
 }
@@ -206,19 +210,21 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
 
   async function picnicPracticeAfterReplay(tablet, picnic) {
     let practiceRequests = 0;
-    await tablet.page.route("**/api/player/recommendation", route => {
-      const { activity, round, options } = route.request().postDataJSON();
-      if (activity !== "picnic-set" || round !== 5 || !options.includes("practice")) return route.continue();
+    await tablet.page.route("**/api/player/lesson-decision", route => {
+      const request = route.request().postDataJSON();
+      if (request.activity !== "picnic-set" || request.stage !== "4" || !request.available.includes("contrast-items")) return route.continue();
       practiceRequests++;
-      return route.fulfill({ json: { recommendation: "practice" } });
+      const { childId, attemptId, activity, target, stage, format, boundary, revision, versions } = request;
+      return route.fulfill({ json: { decision: { id: crypto.randomUUID(), childId, attemptId, activity, target,
+        stage, format, boundary, revision, versions, strategyId: "contrast-items", reason: "repeated_contrast" } } });
     });
     await picnic.getByRole("button", { name: "↻ Play again from Round 1", exact: true }).tap();
     await picnic.locator(".picnic-board").waitFor();
     await tablet.page.evaluate(() => { Math.random = () => 0; });
-    await picnic.getByRole("button", { name: "Round 5", exact: true }).tap();
+    await picnic.getByRole("button", { name: "Round 4", exact: true }).tap();
     const nextTurn = picnic.getByRole("button", { name: "↻ Another turn", exact: true });
-    const tryExample = picnic.getByRole("button", { name: "Try an example", exact: true });
-    const roundSix = picnic.getByRole("button", { name: "→ Round 6", exact: true });
+    const tryExample = tablet.page.getByRole("button", { name: "Show me", exact: true });
+    const nextRound = picnic.getByRole("button", { name: "→ Round 5", exact: true });
     const napkin = picnic.locator('[data-zone="seat-0:napkin"]');
     const wrongSlot = async () => {
       await picnic.locator('[data-item="fork"]').tap();
@@ -233,7 +239,7 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     await placePicnic(picnic);
     await nextTurn.tap();
     for (let board = 0; board < 2; board++) {
-      assert.match(await napkin.getAttribute("aria-label"), /occupied$/);
+      assert.doesNotMatch(await napkin.getAttribute("aria-label"), /occupied$/);
       await wrongSlot();
       if (board === 0) await nextTurn.tap();
     }
@@ -244,15 +250,17 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     await wrongSlot();
     await tryExample.tap();
     assert.equal(practiceRequests, 2, "one new wrong board cannot reopen a declined offer");
+    const demo = tablet.page.getByRole("dialog", { name: "Fork and napkin" });
+    await demo.getByRole("button", { name: "Try a practice turn" }).tap();
     assert.equal(await picnic.locator("[data-seat]").count(), 2, "practice shows a full example beside the empty mat");
     await placePicnic(picnic);
     await nextTurn.tap();
-    await picnic.locator('[aria-current="step"][aria-label="Round 5"]').waitFor();
+    await picnic.locator('[aria-current="step"][aria-label="Round 4"]').waitFor();
     await placePicnic(picnic);
-    assert.equal(await roundSix.count(), 0, "practice itself supplies no credit");
+    assert.equal(await nextRound.count(), 0, "practice itself supplies no credit");
     await nextTurn.tap();
     await placePicnic(picnic);
-    await roundSix.waitFor();
+    await nextRound.waitFor();
     console.log("PASS Picnic's pictured host gives a clean-credit hint, and repeated wrong-slot practice preserves the source tally without reusing declined evidence.");
   }
 
@@ -312,7 +320,15 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     assert.deepEqual(delivered.snapshot, saved.snapshot);
     assert.equal(delivered.generatedAt, saved.generatedAt);
     await until(receivedRetry, "terminal attempt retry after deliberately lost acknowledgement");
-    console.log(`PASS Set a Place plates and turns via two tablet contexts, ${uploadFirst} uploaded first; 21 boards retained, retry accepted, one immutable completion archived.`);
+    const authoritative = (await state(a)).lesson;
+    const localSkills = await Promise.all([a, b].map(tablet => tablet.page.evaluate(async () => {
+      await BeachPilot.flush();
+      await BeachPilot.probe();
+      return SnapdlyLessonClient.projection().skills;
+    })));
+    assert.ok(Object.values(authoritative.skills).some(skill => skill.activity === activity && skill.stage === "6" && skill.count > 0));
+    for (const skills of localSkills) assert.deepEqual(skills, authoritative.skills, "both tablets converge after a lost acknowledgement");
+    console.log(`PASS Set a Place with tablet ${uploadFirst} uploading first, 21 boards retained, two converged skill projections and one immutable completion.`);
 
     if (uploadFirst === "A") {
       await picnicA.getByRole("button", { name: "↻ Play again from Round 1", exact: true }).tap();
@@ -456,7 +472,7 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     await placePicnic(picnic);
     await picnic.getByRole("button", { name: "↻ Another turn", exact: true }).tap();
     await placePicnic(picnic);
-    await picnic.getByRole("button", { name: "Try Round 3", exact: true }).tap();
+    await tablet.page.getByRole("button", { name: "Try Round 3", exact: true }).tap();
     assert.equal(cases.length, 1);
     if (withHint) await picnic.getByRole("button", { name: "Show a picnic hint", exact: true }).tap();
     await placePicnic(picnic);
@@ -494,16 +510,16 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     await hunt.getByRole("button", { name: "↻ Another board", exact: true }).tap();
     await playSoundBoard(tablet, hunt, letterMode, 2);
     await until(() => cases.length === 1, "a Level 2 readiness recommendation for two distinct targets");
-    assert.ok(cases[0].evidence.distinctTargets >= 2);
+    assert.equal(cases[0].current.evidence.clean, true);
     if (recommendation === "readiness") {
-      await hunt.getByRole("button", { name: "Try Level 4", exact: true }).tap();
+      await tablet.page.getByRole("button", { name: "Try Level 4", exact: true }).tap();
       await playSoundBoard(tablet, hunt, letterMode, 4);
       await hunt.getByRole("button", { name: "→ Level 4", exact: true }).tap();
       await until(async () => (await state(tablet)).progress[letterMode.activity].clearedRounds.length === 3, "the Sound Hunt bypass to sync");
       assert.deepEqual((await state(tablet)).progress[letterMode.activity].clearedRounds, [1, 2, 3]);
       console.log("PASS a valid Sound Hunt recommendation offered the later drag board, preserved skipped levels, and opened Level 4 with zero clean credits.");
     } else {
-      assert.equal(await hunt.getByRole("button", { name: "Try Level 4", exact: true }).count(), 0);
+      assert.equal(await tablet.page.getByRole("button", { name: "Try Level 4", exact: true }).count(), 0);
       assert.equal(await hunt.getByRole("button", { name: "Try a smaller board", exact: true }).count(), 0);
       await hunt.getByRole("button", { name: "↻ Another board", exact: true }).tap();
       await playSoundBoard(tablet, hunt, letterMode, 2);
@@ -789,4 +805,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { assemblePuzzle };
+module.exports = { assemblePuzzle, signIn, openSound, playSoundBoard, clearSound, pictureMode, letterMode, openPicnic, clearPicnic, placePicnic };

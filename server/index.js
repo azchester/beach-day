@@ -31,6 +31,7 @@ const dummyPasswordHash = `${"00".repeat(16)}:${"00".repeat(32)}`;
 const gameIds = ["tidy", "puzzle", "path"];
 const levels = ["easy", "medium", "hard"];
 const staticFiles = new Set([
+  "lesson-engine.js","lesson-client.js","activity-teaching.js","sand-letters.js","sand-letters-ui.js","sand-letters-worker.js","sand-letters-content.js","sand-letters-model.js","sand-letters.css",
   "brand.css", "themes.css", "themes.js",
   "curriculum-ui.js",
   "family-picnic.js", "family-picnic.css", "styles.css", "family.css", "report.css", "report-template.js", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
@@ -149,7 +150,7 @@ function sendPng(res, image) {
 }
 
 function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar, avatarTimeout,
-  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, runPilotJobs = true }) {
+  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
   if (pilot && !pilot.allowSoundFixtures) require("../scripts/check-sound-approvals").checkSoundApprovals();
@@ -251,7 +252,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
     store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
     passwordHash: password => checkPasswordCapacity(passwordHash, password), credentialPassword, emailAddress,
     throttleClient, allowRecovery: householdId => takeAttempt(`recovery:${householdId}`, 4),
-    reconcileRemovals, interpretBrief, recommendGame
+    reconcileRemovals, interpretBrief, recommendGame, chooseLesson
   });
 
   pilot?.onRemovals(rows => {
@@ -488,6 +489,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
         sessionRequired(session);
         if (!session.child_id || session.child_id !== body.childId) throw new HttpError(409, "Choose your child profile again.");
         if (pilot && pilot.consent(session.child_id, "core") !== "confirmed") throw new HttpError(403, "Core consent is awaiting confirmation.");
+        if (pilot?.access(session).plan === "free") throw new HttpError(403, "Free play uses fixed difficulty.");
         if (!gameIds.includes(body.game) || !levels.includes(body.level)) throw new HttpError(400, "Choose a valid difficulty.");
         store.saveDifficulty(session.child_id, body.game, body.level);
         return json(res, 200, { ok: true });
@@ -527,7 +529,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", [
       "default-src 'self'", "style-src 'self' 'unsafe-inline'",
-      "font-src 'self'", "img-src 'self' data: blob:",
+      "media-src 'self' blob:", "font-src 'self'", "img-src 'self' data: blob:",
       "frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"
     ].join("; "));
     try {
@@ -556,8 +558,10 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
           return res.end();
         }
         const version = store.avatarVersion(player.id);
-        const gameState = { childId: player.id, difficulty: store.preferences(player.id) };
-        if (pilot) gameState.pilot = true;
+        const free = pilot?.access(session).plan === "free";
+        const gameState = { childId: player.id, difficulty: free ? {} : store.preferences(player.id) };
+        if (pilot) gameState.pilot = !free;
+        if (free) gameState.allowSoundFixtures = pilot.allowSoundFixtures === true;
         if (version && (!pilot || pilot.consent(player.id, "photo") === "confirmed")) gameState.avatar = `/api/player/avatar/${version}`;
         return await sendFile(res, "index.html", req.method, gameState);
       }
@@ -623,6 +627,7 @@ async function main() {
     renderAvatar: avatarRenderer(config.avatar),
     avatarTimeout: config.avatar.timeout,
     interpretBrief: localBriefInterpreter(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
+    chooseLesson: config.pilot && require("../services/lesson-bedrock").lessonBedrock(process.env),
     recommendGame: localGameRecommender(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
     pilotProvider: config.pilot && (resend || (
       config.mail.previewDir ? previewProvider(config.mail.previewDir)

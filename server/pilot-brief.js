@@ -1,6 +1,7 @@
 "use strict";
 
 const skill = {
+  "sand-letters": "Forming capital letters on the tablet",
   paint: "Visually matching identical marks",
   puzzle: "Joining neighboring pieces to assemble a picture",
   path: "Finding a route around obstacles",

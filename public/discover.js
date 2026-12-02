@@ -1,13 +1,13 @@
 (() => {
   "use strict";
   const games = {
-    picnic: ["Set a place for a guest, then make sure everyone at the picnic has what they need. Try setting the table together at home.", "A Beach Picnic board with a plate, cup, fork, and napkin to place."],
-    "sound-hunt": ["Listen to a picture's name or play it again. In two activities, children match beginning sounds and connect sounds to uppercase letters.", "A Sound Hunt board shows an uppercase letter and illustrated spoken-word choices."],
-    tidy: ["Sort the beach treasures by kind, then try sorting them by color, size, or two features together. The same shell can belong to different groups.", "Shells, rocks and sandcastles sit above sorting areas in Tide Pool Tidy."],
-    path: ["Guide the crab toward its bucket. When a rock blocks the old route, the child can explore the grid and find another way.", "A Crab Path grid with rocks, a bucket and a red crab."],
-    puzzle: ["Choose a beach picture and fit the pieces together. Children start with nine pieces and can work toward puzzles with sixteen or twenty-five.", "A scattered Beach Puzzle with a picture guide and a beach towel."],
-    paint: ["Match the mark on a paint pot to the same mark in the picture. Children fill the scene one region at a time.", "The Sun picture in Paint by Number with labeled paint pots below it."],
-    crayon: ["Choose a beach scene and draw freely. Tapping Done saves the page on the tablet. A caregiver can export a copy from that device.", "An open shell drawing in Crayon with drawing tools and a row of colors."]
+    picnic: ["Your child hosts a picnic and gives each guest a plate, cup, fork and napkin. Figuring out who still needs a cup is practice matching one item to one person, an early math skill.", "A Beach Picnic board with a plate, cup, fork, and napkin to place."],
+    "sound-hunt": ["Your child taps pictures to hear their names, then pairs words that start with the same sound. A second activity connects that sound to a letter, a first step toward reading.", "A Sound Hunt board shows an uppercase letter and illustrated spoken-word choices."],
+    tidy: ["Your child groups beach treasures by kind, color or size. When the rule changes, they practice looking at a familiar object in a new way.", "Shells, rocks and sandcastles sit above sorting areas in Tide Pool Tidy."],
+    path: ["Your child plans a route for a crab to reach its bucket. A new rock can block yesterday’s shortcut, giving them a reason to rethink their next move.", "A Crab Path grid with rocks, a bucket and a red crab."],
+    puzzle: ["Your child uses shapes, edges and bits of a picture to work out where each piece belongs. They start with nine pieces and can work up to a 25-piece puzzle.", "A scattered Beach Puzzle with a picture guide and a beach towel."],
+    paint: ["Matching the mark on a paint pot to the same mark in a picture fills that space with color. Your child practices recognizing symbols as the scene takes shape.", "The Sun picture in Paint by Number with labeled paint pots below it."],
+    crayon: ["Your child picks a beach scene and draws freely. They can study the ridges of a shell, sketch what they see or invent something of their own. The finished drawing stays on the tablet.", "An open shell drawing in Crayon with drawing tools and a row of colors."]
   };
   const buttons = document.querySelectorAll(".game-choices button");
   for (const button of buttons) {

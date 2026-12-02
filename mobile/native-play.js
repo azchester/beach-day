@@ -23,7 +23,8 @@
       if (image?.ok) avatar = URL.createObjectURL(await image.blob());
     }
     document.getElementById("player-settings").textContent = JSON.stringify({
-      pilot: true, childId: state.childId, difficulty: state.difficulty || {}, avatar,
+      pilot: state.access?.plan !== "free", childId: state.childId, difficulty: state.difficulty || {}, avatar,
+      allowSoundFixtures: state.allowSoundFixtures === true,
       avatarPath: avatar ? state.avatar : null
     });
     const script = document.createElement("script");

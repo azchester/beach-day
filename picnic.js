@@ -57,7 +57,7 @@
     };
   }
 
-  function createBoard(activity, round, { mode = "ordinary", random = Math.random, bag = [], lastOrder } = {}) {
+  function createBoard(activity, round, { mode = "ordinary", random = Math.random, bag = [], lastOrder, previousGuests } = {}) {
     if (!LAST[activity] || !Number.isInteger(round) || round < 1 || round > LAST[activity]) {
       throw new RangeError("Invalid picnic round");
     }
@@ -77,6 +77,10 @@
       guidance = round === 1 ? "example" : "none";
       const guests = round < 3 ? 1 : round === 3 ? 2 : 2 + Math.floor(random() * 2);
       const characters = ["host", ...orderedSample(GUESTS, guests, random)];
+      if (previousGuests && characters.join() === previousGuests.join()) {
+        // The host stays in place. Even a one-guest round can use a new guest.
+        characters[1] = GUESTS.find(guest => !characters.includes(guest));
+      }
       const prefilled = round < 3 ? [0] : round === 3 ? [0, 1] :
         orderedSample(characters.map((_, index) => index), Math.floor(random() * characters.length), random);
       seats = characters.map((character, index) => seat(index, character, prefilled.includes(index) ? [] : ITEMS, {

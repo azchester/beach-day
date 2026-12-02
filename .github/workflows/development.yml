@@ -29,7 +29,11 @@ jobs:
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror infra/aws/inference/offline-image-worker.c -o "$RUNNER_TEMP/offline-image-worker"
           infra/aws/inference/verify-runtime.sh image-worker "$RUNNER_TEMP/offline-image-worker"
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Verify encrypted cache across tabs and sign-out
+        run: node test/browser-lesson-cache.cjs
+      - name: Verify activity teaching and independent follow-up
+        run: node test/browser-activity-teaching.cjs
       - name: Test the tablet and caregiver portal together
         env:
           SNAPDLY_PILOT: '1'
@@ -39,7 +43,7 @@ jobs:
           SNAPDLY_ORIGIN: http://127.0.0.1:8767
         run: |
           fixture_dir="$(mktemp -d)"
-          export SNAPDLY_DB="$fixture_dir/households.sqlite"
+          export SNAPDLY_DB="$fixture_dir/pilot.sqlite"
           export MAIL_PREVIEW_DIR="$fixture_dir/mail"
           export SNAPDLY_ACCOUNT_MAIL_KEY="$(openssl rand -hex 32)"
           npm run pilot:migrate
@@ -51,6 +55,8 @@ jobs:
           npm run test:browser -- "$fixture_dir/household.json" "$fixture_dir/evidence"
           npm run pilot:synthetic -- "$fixture_dir/drawings.json"
           npm run test:browser:crayon -- "$fixture_dir/drawings.json" "$fixture_dir/drawing-evidence"
+          npm run pilot:synthetic -- "$fixture_dir/sand.json"
+          node test/browser-sand-letters.cjs "$fixture_dir/sand.json" "$fixture_dir/sand-evidence" Chromium
 
   android:
     name: Android debug build

@@ -196,7 +196,7 @@ Before launch, approve the recovery point objective and alert thresholds. An hou
 
 ### Authenticate and audit staff operations
 
-Give each operator a named SSH identity with individual keys and role membership. Use a root-owned fixed-path sudo wrapper that changes to the deployed app directory, loads a root-controlled environment and executes the fixed Node binary and `server/operator.js`. Limit the wrapper to `dashboard`, `invite`, `consent-queue`, `consent-bounce`, `export-form`, `approve`, `needs-correction`, `privacy-queue`, `export-data` and `fulfill`. Run it as the dedicated app service UID so SQLite and WAL ownership stay consistent. In sudoers use environment reset and disallow arbitrary environment changes, shells, alternate binaries, and unrelated commands for that identity. Keep sudo operator metadata logging. Exclude command input and output from session recording for this wrapper because they can contain invitation links and case exports.
+Give each operator a named SSH identity with individual keys and role membership. Use a root-owned fixed-path sudo wrapper that changes to the deployed app directory, loads a root-controlled environment and executes the fixed Node binary and `server/operator.js`. Limit the wrapper to `dashboard`, `invite`, `entitlement`, `tutor-health`, `consent-queue`, `consent-bounce`, `export-form`, `approve`, `needs-correction`, `privacy-queue`, `export-data` and `fulfill`. Run it as the dedicated app service UID so SQLite and WAL ownership stay consistent. In sudoers use environment reset and disallow arbitrary environment changes, shells, alternate binaries, and unrelated commands for that identity. Keep sudo operator metadata logging. Exclude command input and output from session recording for this wrapper because they can contain invitation links and case exports.
 
 For example, install this wrapper as a root-owned executable with root-owned parent directories. Store the named operator environment separately from the app environment so it can include the removal write credential. Use restrictive file permissions and a sudoers entry that lets the named staff group run only this wrapper as `snapdly`.
 
@@ -205,7 +205,7 @@ For example, install this wrapper as a root-owned executable with root-owned par
 set -eu
 case "${1:-}" in
   dashboard) [ "$#" -eq 1 ] || exit 64 ;;
-  invite|consent-queue|consent-bounce|export-form|approve|needs-correction|privacy-queue|export-data|fulfill) ;;
+  invite|entitlement|tutor-health|consent-queue|consent-bounce|export-form|approve|needs-correction|privacy-queue|export-data|fulfill) ;;
   *) exit 64 ;;
 esac
 cd /opt/snapdly/current
@@ -223,9 +223,13 @@ sudo -u snapdly /usr/local/sbin/snapdly-operator export-form CHILD_UUID core CAS
 sudo -u snapdly /usr/local/sbin/snapdly-operator approve CHILD_UUID core CASE_UUID REVIEWED_SUBMISSION_UUID
 sudo -u snapdly /usr/local/sbin/snapdly-operator export-data REQUEST_UUID > private-export.json
 sudo -u snapdly /usr/local/sbin/snapdly-operator fulfill REQUEST_UUID
+sudo -u snapdly /usr/local/sbin/snapdly-operator entitlement HOUSEHOLD_UUID CHILD_UUID pilot on CASE_UUID
+sudo -u snapdly /usr/local/sbin/snapdly-operator tutor-health START_ISO END_ISO CASE_UUID
 ```
 
 Form export writes the PDF to standard output and its submission UUID to standard error. Review that copy and use its UUID for approval or correction. If the caregiver replaces the form, export and review the replacement. Apply the same process separately for photo consent.
+
+The support role can set a confirmed child's activity access to `pilot`, `all-access` or `free`. The final switch enables adaptive tutoring on an eligible paid or pilot profile. Use `free off` for the fixed sample. The tutor health command accepts an inclusive time interval and returns aggregate decisions, offers, deliveries, fallback reasons, latency and subsequent checks by activity and version. Detailed operational decisions are retained for 90 days. [Tutoring configuration and recovery](activity-tutor-verification.md)
 
 New verification and password reset emails carry the secret in the URL fragment.
 
