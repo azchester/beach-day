@@ -1,6 +1,7 @@
 "use strict";
 
 const { runId, soundTargetClasses } = require("./pilot-evidence");
+const SandLetters = require("../sand-letters");
 const { singleType, stageFor } = require("../paint-progress");
 
 function boardRuns(attempts, activity, changes) {
@@ -124,6 +125,14 @@ function tidyRuns(attempts) {
 }
 
 function activityCompletions(attempts, activity) {
+  if (activity === "sand-letters") {
+    const state = SandLetters.initial(), visits = new Map();
+    for (const attempt of attempts) {
+      const completion = SandLetters.progress(state, attempt, visits);
+      if (completion) return [{ ...completion, attempt }];
+    }
+    return [];
+  }
   if (activity.startsWith("picnic-") || activity.startsWith("sound-")) return boardRuns(attempts, activity).completions;
   if (activity === "tidy") return tidyRuns(attempts).completions;
   const pathRounds = new Map();
@@ -190,6 +199,11 @@ function puzzleCredit(prior, attempt) {
 }
 
 function gameProgress(childId, activity, attempts, preference) {
+  if (activity === "sand-letters") {
+    const state = SandLetters.initial(), visits = new Map();
+    for (const row of attempts) SandLetters.progress(state, row, visits);
+    return state;
+  }
   if (activity === "paint") return paintProgress(childId, attempts);
   if (activity.startsWith("picnic-") || activity.startsWith("sound-")) {
     const { state, unlockedRounds } = boardRuns(attempts, activity);

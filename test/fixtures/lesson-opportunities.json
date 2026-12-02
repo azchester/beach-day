@@ -1,0 +1,141 @@
+{
+  "paintAttempt": {
+    "id": "aa9f2d4d-b8a3-4b3c-bacf-5e295f041998",
+    "childId": "918df69b-6d33-48e3-a9f5-e756e387c736",
+    "runId": "aa9f2d4d-b8a3-4b3c-bacf-5e295f041998",
+    "activity": "paint",
+    "contentId": "sun",
+    "contentVersion": 1,
+    "startedAt": 1794938400000,
+    "endedAt": 1794938410000,
+    "outcome": "left",
+    "evidence": {
+      "labels": [
+        {
+          "id": "1",
+          "type": "numbers"
+        },
+        {
+          "id": "2",
+          "type": "numbers"
+        },
+        {
+          "id": "3",
+          "type": "numbers"
+        },
+        {
+          "id": "4",
+          "type": "numbers"
+        },
+        {
+          "id": "5",
+          "type": "numbers"
+        },
+        {
+          "id": "6",
+          "type": "numbers"
+        },
+        {
+          "id": "7",
+          "type": "numbers"
+        },
+        {
+          "id": "8",
+          "type": "numbers"
+        }
+      ],
+      "stage": "one"
+    },
+    "events": [
+      {
+        "action": "response",
+        "potId": 4,
+        "regionId": 0,
+        "id": "350a378c-6507-4de6-b053-0833e489014d"
+      },
+      {
+        "action": "response",
+        "potId": 3,
+        "regionId": 0,
+        "id": "1464d30a-9a3e-49a8-8162-5b7429f06241"
+      },
+      {
+        "action": "hint",
+        "potId": 5,
+        "regionId": 1,
+        "shown": true,
+        "id": "08ced5e8-07fc-4cd8-8291-f8260aa16d96"
+      },
+      {
+        "action": "response",
+        "potId": 5,
+        "regionId": 1,
+        "id": "317c13d8-0874-40fa-9761-ee80c54b342f"
+      },
+      {
+        "action": "response",
+        "potId": 5,
+        "regionId": 2,
+        "id": "8cba38b4-3aa8-489b-901c-23397064ef49"
+      }
+    ]
+  },
+  "uncertain": {
+    "id": "0c91de61-4e9f-40d9-9791-46709a788318",
+    "childId": "918df69b-6d33-48e3-a9f5-e756e387c736",
+    "runId": "0c91de61-4e9f-40d9-9791-46709a788318",
+    "activity": "sand-letters",
+    "contentId": "R",
+    "contentVersion": 1,
+    "startedAt": 1794938400000,
+    "endedAt": 1794938410000,
+    "outcome": "left",
+    "evidence": {
+      "letter": "R",
+      "stage": "recall",
+      "role": "regular",
+      "scorerVersion": 1
+    },
+    "events": [
+      {
+        "action": "submit",
+        "revision": 1,
+        "outcome": "uncertain",
+        "confidence": "low",
+        "inputMode": "finger",
+        "id": "58b8901d-5e03-4aaf-817b-fc19cb08daaf"
+      },
+      {
+        "action": "submit",
+        "revision": 2,
+        "outcome": "match",
+        "confidence": "high",
+        "inputMode": "finger",
+        "id": "2e9c90f9-1867-42cc-8436-ba70bc60a8e2"
+      }
+    ]
+  },
+  "canceled": {
+    "id": "a5885c40-17ac-4c6a-ab6d-fb548fe611d3",
+    "childId": "918df69b-6d33-48e3-a9f5-e756e387c736",
+    "runId": "a5885c40-17ac-4c6a-ab6d-fb548fe611d3",
+    "activity": "sand-letters",
+    "contentId": "R",
+    "contentVersion": 1,
+    "startedAt": 1794938400000,
+    "endedAt": 1794938410000,
+    "outcome": "left",
+    "evidence": {
+      "letter": "R",
+      "stage": "recall",
+      "role": "regular",
+      "scorerVersion": 1
+    },
+    "events": [
+      {
+        "action": "cancel",
+        "id": "4af3324b-083d-4875-bf33-e4396b16c3a4"
+      }
+    ]
+  }
+}

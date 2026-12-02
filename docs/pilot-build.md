@@ -1,5 +1,7 @@
 # snapdly pilot build and verification
 
+The December 2 activity and tutor build adds Sand Letters and shared tutoring across the scored games. Read the [current verification record](activity-tutor-verification.md) for the test results, release gates and live Bedrock rehearsal.
+
 The implementation is based on approved plan commit `efed2891eb1abfccecb2b6a7adc6ccd6fcb1d910`. The [implementation plan](implementation-plan.md) sets the delivery order. The [product brief](product-mvp.md), [parent portal PRD](parent-portal.md), [curriculum](preschool-curriculum.md), and [game PRDs](games/) define release acceptance.
 
 ## Develop in Codex Cloud

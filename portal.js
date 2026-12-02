@@ -163,7 +163,9 @@
         currentLive = content;
         const zone = report.timeZone || state.timeZone || "UTC";
         byId("report-period").textContent = periodLabel(report.from || dates.from, report.to || dates.to) + " · " + zone;
-        message(report.updatedAt ? "Last updated " + timeLabel(report.updatedAt, zone) : "No activity accepted for this period yet.", byId("report-updated"));
+        const updated = report.updatedAt ? "Last updated " + timeLabel(report.updatedAt, zone) :
+          report.activities.length ? "Showing play from the selected dates." : "No activity accepted for this period yet.";
+        message(updated, byId("report-updated"));
         const status = {
           pending: "AI interpretation is pending. The recorded observations are available below.",
           unavailable: "AI interpretation is unavailable. The recorded observations are available below."
@@ -449,10 +451,10 @@
     function openConsent(child, scope) {
       const method = child[scope + "ConsentMethod"] || "signed-form";
       const byEmail = method === "email-plus";
-      consentTarget = { childId: child.id, scope, method };
+      consentTarget = { childId: child.id, scope, method, noticeVersion: "snapdly-pilot-2" };
       byId("consent-title").textContent = (scope === "core" ? "Core play consent" : "Optional photo consent") + " for " + childName(child);
       byId("consent-purpose").textContent = scope === "core"
-        ? "Allow snapdly to record play for this profile, remember progress, and share learning reports with your caregiver account."
+        ? "Allow snapdly to remember play, personalize practice and share reports with your caregiver account. Optional teaching examples use the learning target and a summary of responses with Amazon Bedrock under zero data retention."
         : "Allow snapdly to use a supplied photo to create an illustrated avatar. With confirmed core consent, your child can play with the default character.";
       byId("consent-form").reset();
       byId("consent-file").required = !byEmail;

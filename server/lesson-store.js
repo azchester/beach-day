@@ -1,0 +1,571 @@
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+const lessons = require("../lesson-engine");
+const { DAY, isUuid, validatedAttempt } = require("./pilot-evidence");
+
+const compatible = versions =>
+  versions && Object.entries(lessons.VERSIONS).every(([key, value]) => versions[key] === value);
+const { available: soundBank, words: soundWords } = require("../sound-hunt-content");
+const rows = records => records.map(record => JSON.parse(record.payload));
+const statuses = ["offered", "accepted", "declined", "interrupted", "delivered"];
+const blank = childId => ({ childId, versions: lessons.VERSIONS, skills: {} });
+
+function openLessonStore(db, now, synthetic = false) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS lesson_facts (
+      id TEXT PRIMARY KEY, child TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+      attempt TEXT NOT NULL, at INTEGER NOT NULL, seq INTEGER NOT NULL, payload TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS lesson_order ON lesson_facts(child, at, seq, id);
+    CREATE INDEX IF NOT EXISTS lesson_attempt ON lesson_facts(child, attempt);
+    CREATE TABLE IF NOT EXISTS lesson_days (
+      child TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE, day TEXT NOT NULL,
+      activity TEXT NOT NULL, target TEXT NOT NULL, success INTEGER NOT NULL, error INTEGER NOT NULL,
+      assisted INTEGER NOT NULL, uncertain INTEGER NOT NULL, PRIMARY KEY(child,day,activity,target)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS lesson_models (
+      child TEXT PRIMARY KEY REFERENCES children(id) ON DELETE CASCADE, revision INTEGER NOT NULL,
+      cutoff INTEGER NOT NULL, checkpoint TEXT NOT NULL, projection TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS lesson_selections (
+      attempt TEXT PRIMARY KEY REFERENCES pilot_attempts(id) ON DELETE CASCADE,
+      child TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE, at INTEGER NOT NULL, payload TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS lesson_selection_scope ON lesson_selections(child,at);
+    CREATE TABLE IF NOT EXISTS lesson_decisions (
+      id TEXT PRIMARY KEY, child TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE, device TEXT NOT NULL,
+      attempt TEXT NOT NULL, boundary TEXT NOT NULL, created INTEGER NOT NULL, revision INTEGER NOT NULL,
+      context TEXT NOT NULL, result TEXT, UNIQUE(child,device,attempt,boundary)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS lesson_teaching_history (
+      id TEXT PRIMARY KEY, child TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL, payload TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS lesson_teaching_scope ON lesson_teaching_history(child,at);
+    CREATE INDEX IF NOT EXISTS lesson_decision_history ON lesson_decisions(child,created);
+    CREATE TABLE IF NOT EXISTS lesson_exposures (
+      decision TEXT NOT NULL REFERENCES lesson_decisions(id) ON DELETE CASCADE,
+      status TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(decision,status)
+    ) STRICT;
+  `);
+  const sql = query => db.prepare(query);
+  const model = child => sql("SELECT * FROM lesson_models WHERE child=?").get(child);
+  function history(child, after = 0) {
+    return rows(sql("SELECT payload FROM lesson_facts WHERE child=? AND at>=? ORDER BY at,seq,id").all(child, after));
+  }
+  function snapshot(child, since) {
+    if (!child) return null;
+    const row = model(child);
+    const base = row ? JSON.parse(row.projection) : blank(child);
+    const cutoff = Math.max(row?.cutoff || 0, now() - 90 * DAY);
+    const result = { ...base, revision: row?.revision || 0, cutoff, entitledUntil: now() + DAY };
+    // When a tablet has unacknowledged older play, give it the chronological suffix it must rebase.
+    if (row && Number.isSafeInteger(since)) {
+      const from = Math.max(since, cutoff + 1);
+      result.rebasedFrom = from;
+      const tail = history(child, from);
+      if (tail.length) {
+        const prefix = rows(
+          sql("SELECT payload FROM lesson_facts WHERE child=? AND at<? ORDER BY at,seq,id").all(child, from)
+        );
+        result.checkpoint = lessons.replay(prefix, JSON.parse(row.checkpoint));
+        result.tail = tail;
+      }
+    }
+    return result;
+  }
+  function record(attempt, dateAt) {
+    if (!compatible(attempt.versions) || !Number.isSafeInteger(attempt.deviceSequence) || attempt.deviceSequence < 1)
+      return [];
+    const pick = attempt.lessonSelection;
+    if (pick && ["sound-picture", "sound-letter", "sand-letters"].includes(attempt.activity)) {
+      const catalog = lessons.CATALOG[attempt.activity];
+      const pool =
+        attempt.activity === "sound-picture"
+          ? new Set(soundWords.map(w => lessons.soundClass(w.phoneme)))
+          : new Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+      const validSeed =
+        Number.isSafeInteger(pick.seed) ||
+        (typeof pick.seed === "string" && (isUuid(pick.seed) || /^([a-f0-9-]{36})-\d{1,10}$/.test(pick.seed)));
+      if (
+        pick.activity === attempt.activity &&
+        catalog.stages.includes(pick.stage) &&
+        catalog.formats.includes(pick.format) &&
+        Array.isArray(pick.candidates) &&
+        pick.candidates.length <= 64 &&
+        pick.candidates.every(t => pool.has(t)) &&
+        (pick.target === null || pick.candidates.includes(pick.target)) &&
+        validSeed &&
+        Number.isSafeInteger(pick.revision) &&
+        [
+          "authored",
+          "required",
+          "child-choice",
+          "cold-start",
+          "coverage",
+          "later-review",
+          "focus",
+          "discovery"
+        ].includes(pick.reason)
+      ) {
+        let servedTarget = attempt.evidence.letter || attempt.evidence.targets?.[0] || null;
+        if (attempt.activity === "sound-picture") {
+          const word = soundWords.find(w => w.id === servedTarget);
+          servedTarget = word ? lessons.soundClass(word.phoneme) : null;
+        }
+        const { activity, stage, format, candidates, target, reason, seed, revision } = pick;
+        sql("INSERT OR IGNORE INTO lesson_selections VALUES (?,?,?,?)").run(
+          attempt.id,
+          attempt.childId,
+          attempt.startedAt,
+          JSON.stringify({
+            activity,
+            stage,
+            format,
+            candidates,
+            target,
+            servedTarget: pool.has(servedTarget) ? servedTarget : null,
+            reason,
+            seed,
+            revision,
+            versions: lessons.VERSIONS
+          })
+        );
+      }
+    }
+    const facts = lessons.deriveOpportunities(attempt);
+    if (!facts.length) return [];
+    const child = attempt.childId,
+      prior = model(child);
+    const cutoff = Math.max(prior?.cutoff || 0, now() - 90 * DAY);
+    const ids = [];
+    const insert = sql("INSERT OR IGNORE INTO lesson_facts VALUES (?,?,?,?,?,?)");
+    for (const fact of facts) {
+      if (
+        fact.occurredAt <= cutoff ||
+        fact.occurredAt > now() + 600000 ||
+        (Number.isSafeInteger(attempt.lessonUntil) && fact.occurredAt > attempt.lessonUntil)
+      )
+        continue;
+      if (
+        fact.decisionId &&
+        !sql(`SELECT 1 FROM lesson_decisions d JOIN pilot_attempts a ON a.id=? AND a.device_id=d.device
+        WHERE d.id=? AND d.child=?`).get(attempt.id, fact.decisionId, child)
+      )
+        delete fact.decisionId;
+      fact.playDate = dateAt(fact.occurredAt);
+      const prediction = attempt.predictions?.[fact.slot];
+      if (typeof prediction === "number" && Number.isFinite(prediction) && prediction >= 0 && prediction <= 1) {
+        fact.tabletPrediction = prediction;
+      }
+      if (insert.run(fact.id, child, attempt.id, fact.occurredAt, fact.deviceSequence, JSON.stringify(fact)).changes) {
+        ids.push(fact.id);
+        const categories = ["success", "error", "assisted", "uncertain"];
+        if (categories.includes(fact.outcome))
+          sql(`INSERT INTO lesson_days VALUES (?,?,?,?,?,?,?,?)
+          ON CONFLICT(child,day,activity,target) DO UPDATE SET success=success+excluded.success,
+          error=error+excluded.error,assisted=assisted+excluded.assisted,uncertain=uncertain+excluded.uncertain`).run(
+            child,
+            fact.playDate,
+            fact.activity,
+            fact.target,
+            ...categories.map(kind => Number(kind === fact.outcome))
+          );
+      }
+    }
+    if (ids.length) {
+      const checkpoint = prior ? JSON.parse(prior.checkpoint) : blank(child);
+      const projection = lessons.replay(history(child), checkpoint);
+      sql(`INSERT INTO lesson_models VALUES (?,?,?,?,?) ON CONFLICT(child) DO UPDATE SET
+        revision=excluded.revision,projection=excluded.projection`).run(
+        child,
+        (prior?.revision || 0) + ids.length,
+        prior?.cutoff || 0,
+        JSON.stringify(checkpoint),
+        JSON.stringify(projection)
+      );
+    }
+    return ids;
+  }
+  function dayCounts(child, from, to) {
+    return sql(`SELECT day AS playDate,activity,target,success,error,assisted,uncertain FROM lesson_days
+      WHERE child=? AND day BETWEEN ? AND ? ORDER BY day,activity,target`).all(child, from, to);
+  }
+  function decisions(child) {
+    const compact = rows(sql("SELECT payload FROM lesson_teaching_history WHERE child=?").all(child)).map(row => ({
+      ...row,
+      events: row.statuses.map(status => ({ status, ...(status === "delivered" ? { at: row.deliveredAt } : {}) }))
+    }));
+    const current = sql("SELECT * FROM lesson_decisions WHERE child=? ORDER BY created,id")
+      .all(child)
+      .map(row => {
+        const context = JSON.parse(row.context),
+          result = JSON.parse(row.result || "null");
+        const events = sql(`SELECT status,at FROM lesson_exposures WHERE decision=? ORDER BY at,
+        CASE status WHEN 'offered' THEN 0 WHEN 'accepted' THEN 1 WHEN 'declined' THEN 2 WHEN 'interrupted' THEN 3 ELSE 4 END`).all(
+          row.id
+        );
+        return {
+          id: row.id,
+          attemptId: row.attempt,
+          revision: row.revision,
+          ...context,
+          ...result,
+          occurredAt: row.created,
+          events
+        };
+      });
+    return compact.concat(current).sort((a, b) => a.occurredAt - b.occurredAt || a.id.localeCompare(b.id));
+  }
+  function checks(child, facts = history(child)) {
+    const entries = decisions(child);
+    const delivered = entries.filter(row => row.events.some(e => e.status === "delivered"));
+    return entries.map(row => {
+      const when = row.events.find(e => e.status === "delivered")?.at;
+      if (!when) return row;
+      const linked = fact =>
+        fact.role === "readiness" && fact.decisionId === row.id && row.strategyId === "readiness-check";
+      const practice = facts.filter(
+        f =>
+          f.activity === row.activity &&
+          (f.target === row.target || linked(f)) &&
+          f.occurredAt > Math.max(when, row.through || 0)
+      );
+      const fresh = practice.filter(f => {
+        if (linked(f)) return true;
+        if (["practice", "focused"].includes(f.role)) return false;
+        if (row.activity === "sand-letters")
+          return ["recall", "later-recall"].includes(f.stage) && f.attemptId !== row.attemptId;
+        return (
+          f.role !== "readiness" &&
+          f.stage === row.stage &&
+          f.format === row.format &&
+          (f.example !== row.example ||
+            (["tidy", "picnic-set", "picnic-serve", "path"].includes(row.activity) && f.attemptId !== row.attemptId))
+        );
+      });
+      function check(fact) {
+        if (!fact) return null;
+        const prior = practice.filter(f => f.occurredAt < fact.occurredAt);
+        return {
+          id: fact.id,
+          at: fact.occurredAt,
+          playDate: fact.playDate,
+          outcome: fact.outcome,
+          target: fact.target,
+          stage: fact.stage,
+          format: fact.format,
+          elapsedDays: Math.round((Date.parse(fact.playDate) - Date.parse(row.playDate)) / DAY),
+          interveningPractice: (row.priorPractice || 0) + prior.length,
+          interveningHelp: Boolean(row.priorHelp) || prior.some(f => f.outcome === "assisted"),
+          mixed: delivered.some(
+            other =>
+              other.id !== row.id &&
+              other.activity === row.activity &&
+              other.target === row.target &&
+              other.events.some(e => e.status === "delivered" && e.at > when && e.at <= fact.occurredAt)
+          )
+        };
+      }
+      return {
+        ...row,
+        immediate: row.immediate || check(fresh.find(f => f.playDate === row.playDate)),
+        later: row.later || check(fresh.find(f => f.playDate > row.playDate))
+      };
+    });
+  }
+  function beginDecision(session, input, dateAt) {
+    const { child_id: child, device_id: device } = session;
+    if (!input || input.childId !== child || !isUuid(input.attemptId) || !compatible(input.versions)) return null;
+    const { activity, stage, format, target, boundary } = input;
+    const catalog = Object.hasOwn(lessons.CATALOG, activity) && lessons.CATALOG[activity];
+    if (
+      !catalog?.scored ||
+      !catalog.stages.includes(stage) ||
+      !catalog.formats.includes(format) ||
+      !catalog.boundaries.includes(boundary) ||
+      !Array.isArray(input.available) ||
+      input.available.length > 12
+    )
+      return null;
+    if (activity.startsWith("sound-")) {
+      const bank = soundBank(synthetic);
+      if (!bank.words.length || (activity === "sound-letter" && !bank.letters.some(letter => letter.id === target)))
+        return null;
+    }
+    const revision = model(child)?.revision || 0;
+    if (input.revision !== revision) return null;
+    const evidence = history(child);
+    const saved = sql("SELECT child_id,device_id FROM pilot_attempts WHERE id=?").get(input.attemptId);
+    if (saved && (saved.child_id !== child || saved.device_id !== device)) return null;
+    if (!saved && input.current) {
+      const play = validatedAttempt(input.current, now());
+      if (
+        !play ||
+        play.id !== input.attemptId ||
+        play.childId !== child ||
+        play.activity !== activity ||
+        !compatible(play.versions)
+      )
+        return null;
+      const current = lessons.deriveOpportunities(play);
+      for (const fact of current) {
+        fact.playDate = dateAt(fact.occurredAt);
+        evidence.push(fact);
+      }
+    }
+    const anchor = evidence.findLast(
+      f =>
+        f.attemptId === input.attemptId &&
+        f.activity === activity &&
+        f.stage === stage &&
+        f.format === format &&
+        f.target === target
+    );
+    if (!anchor) return null;
+    const existing = sql("SELECT * FROM lesson_decisions WHERE child=? AND device=? AND attempt=? AND boundary=?").get(
+      child,
+      device,
+      input.attemptId,
+      boundary
+    );
+    if (existing) {
+      const context = JSON.parse(existing.context);
+      const cached = JSON.parse(existing.result || "null");
+      if (
+        context.activity !== activity ||
+        context.target !== target ||
+        context.stage !== stage ||
+        context.format !== format ||
+        existing.revision !== revision ||
+        existing.created < now() - 2000 ||
+        (cached && cached.strategyId !== "continue" && !input.available.includes(cached.strategyId))
+      )
+        return null;
+      return { cached, id: existing.id };
+    }
+    const prior = checks(child, evidence);
+    const options = lessons
+      .eligibleStrategies({
+        activity,
+        stage,
+        format,
+        target,
+        boundary,
+        history: evidence,
+        priorExposures: prior.map(p => ({ ...p, outcome: p.immediate?.outcome || p.events.at(-1)?.status }))
+      })
+      .filter(option => input.available.includes(option.id));
+    if (!options.length) return null;
+    const id = randomUUID(),
+      playDate = dateAt(now());
+    const context = {
+      activity,
+      stage,
+      format,
+      target,
+      boundary,
+      playDate,
+      example: anchor.example,
+      options,
+      versions: lessons.VERSIONS
+    };
+    sql("INSERT INTO lesson_decisions VALUES (?,?,?,?,?,?,?,?,NULL)").run(
+      id,
+      child,
+      device,
+      input.attemptId,
+      boundary,
+      now(),
+      revision,
+      JSON.stringify(context)
+    );
+    // Pass only curriculum enums, derived counts and the observed outcomes of prior strategies to inference.
+    const related = evidence.filter(f => f.activity === activity && f.target === target && f.format === format);
+    const inputForModel = {
+      activity,
+      stage,
+      format,
+      target,
+      options,
+      observations: {
+        independentSuccess: related.filter(f => f.outcome === "success").length,
+        independentError: related.filter(f => f.outcome === "error").length,
+        assisted: related.filter(f => f.outcome === "assisted").length,
+        daysPracticed: new Set(related.map(f => f.playDate)).size
+      },
+      prior: prior
+        .filter(p => p.activity === activity && p.target === target && p.strategyId && p.strategyId !== "continue")
+        .slice(-4)
+        .map(p => ({
+          strategyId: p.strategyId,
+          delivered: p.events.some(e => e.status === "delivered"),
+          immediate: p.immediate?.outcome || "missing",
+          later: p.later?.outcome || "missing"
+        }))
+    };
+    return { id, inputForModel, options, revision };
+  }
+  function finishDecision(id, result) {
+    sql("UPDATE lesson_decisions SET result=? WHERE id=? AND result IS NULL").run(JSON.stringify(result), id);
+  }
+  function exposure(session, event) {
+    if (
+      !isUuid(event?.decisionId) ||
+      !statuses.includes(event.status) ||
+      !Number.isSafeInteger(event.at) ||
+      event.at > now() + 600000
+    )
+      return false;
+    const row = sql("SELECT created,result FROM lesson_decisions WHERE id=? AND child=? AND device=?").get(
+      event.decisionId,
+      session.child_id,
+      session.device_id
+    );
+    if (
+      !row?.result ||
+      event.at < row.created - 600000 ||
+      event.at < now() - 90 * DAY ||
+      JSON.parse(row.result).strategyId === "continue"
+    )
+      return false;
+    sql("INSERT OR IGNORE INTO lesson_exposures VALUES (?,?,?)").run(event.decisionId, event.status, event.at);
+    return true;
+  }
+  function metrics(from, to) {
+    const groups = new Map();
+    const children = sql("SELECT DISTINCT child FROM lesson_decisions WHERE created BETWEEN ? AND ?").all(from, to);
+    for (const { child } of children) {
+      for (const row of checks(child).filter(
+        entry => !entry.statuses && entry.occurredAt >= from && entry.occurredAt <= to
+      )) {
+        const key = [row.activity, row.versions.catalog, row.versions.policy].join("/");
+        if (!groups.has(key))
+          groups.set(key, {
+            activity: row.activity,
+            catalogVersion: row.versions.catalog,
+            policyVersion: row.versions.policy,
+            eligible: 0,
+            modelDecisions: 0,
+            offered: 0,
+            delivered: 0,
+            declined: 0,
+            interrupted: 0,
+            fallbacks: {},
+            latency: [],
+            immediate: { success: 0, attempted: 0, assisted: 0, missing: 0 },
+            later: { success: 0, attempted: 0, assisted: 0, missing: 0 }
+          });
+        const group = groups.get(key);
+        group.eligible++;
+        if (row.source === "model") group.modelDecisions++;
+        if (row.fallback) group.fallbacks[row.fallback] = (group.fallbacks[row.fallback] || 0) + 1;
+        if (Number.isFinite(row.latencyMs)) group.latency.push(row.latencyMs);
+        for (const status of ["offered", "delivered", "declined", "interrupted"]) {
+          if (row.events.some(event => event.status === status)) group[status]++;
+        }
+        if (!row.events.some(event => event.status === "delivered")) continue;
+        for (const kind of ["immediate", "later"]) {
+          const check = row[kind];
+          if (!check) group[kind].missing++;
+          else if (check.outcome === "assisted") group[kind].assisted++;
+          else if (["success", "error"].includes(check.outcome)) {
+            group[kind].attempted++;
+            if (check.outcome === "success") group[kind].success++;
+          }
+        }
+      }
+    }
+    return [...groups.values()].map(({ latency, ...group }) => {
+      latency.sort((a, b) => a - b);
+      return { ...group, p95LatencyMs: latency[Math.ceil(latency.length * 0.95) - 1] ?? null };
+    });
+  }
+  function expire(cutoff) {
+    // Preserve the activity, strategy, status and first checks in account history before deleting event details.
+    const affected = sql(`SELECT child FROM lesson_decisions WHERE created<=? UNION
+      SELECT child FROM lesson_facts WHERE at<=?`).all(cutoff, cutoff);
+    for (const { child } of affected) {
+      const facts = history(child);
+      for (const row of checks(child, facts)) {
+        if (row.occurredAt > cutoff || !row.events.length || !row.strategyId || row.strategyId === "continue") continue;
+        const deliveredAt = row.events.find(e => e.status === "delivered")?.at;
+        const prior = deliveredAt
+          ? facts.filter(
+              f =>
+                f.activity === row.activity &&
+                f.target === row.target &&
+                f.occurredAt > Math.max(deliveredAt, row.through || 0) &&
+                f.occurredAt <= cutoff
+            )
+          : [];
+        const summary = {
+          id: row.id,
+          attemptId: row.attemptId,
+          activity: row.activity,
+          stage: row.stage,
+          format: row.format,
+          target: row.target,
+          example: row.example,
+          versions: row.versions,
+          playDate: row.playDate,
+          occurredAt: row.occurredAt,
+          strategyId: row.strategyId,
+          reason: row.reason,
+          statuses: row.events.map(e => e.status),
+          deliveredAt,
+          immediate: row.immediate?.at <= cutoff ? row.immediate : null,
+          later: row.later?.at <= cutoff ? row.later : null,
+          through: cutoff,
+          priorPractice: (row.priorPractice || 0) + prior.length,
+          priorHelp: Boolean(row.priorHelp) || prior.some(f => f.outcome === "assisted")
+        };
+        sql(`INSERT INTO lesson_teaching_history VALUES (?,?,?,?) ON CONFLICT(id)
+          DO UPDATE SET payload=excluded.payload`).run(row.id, child, row.occurredAt, JSON.stringify(summary));
+      }
+    }
+    for (const { child } of sql("SELECT DISTINCT child FROM lesson_facts WHERE at<=?").all(cutoff)) {
+      const prior = model(child);
+      const expired = rows(
+        sql("SELECT payload FROM lesson_facts WHERE child=? AND at<=? ORDER BY at,seq,id").all(child, cutoff)
+      );
+      const checkpoint = lessons.replay(expired, JSON.parse(prior.checkpoint));
+      sql("UPDATE lesson_models SET cutoff=?,checkpoint=? WHERE child=?").run(
+        cutoff,
+        JSON.stringify(checkpoint),
+        child
+      );
+      sql("DELETE FROM lesson_facts WHERE child=? AND at<=?").run(child, cutoff);
+    }
+    sql("DELETE FROM lesson_decisions WHERE created<=?").run(cutoff);
+    sql("DELETE FROM lesson_selections WHERE at<=?").run(cutoff);
+  }
+  return {
+    ids(child, attempt) {
+      return sql("SELECT id FROM lesson_facts WHERE child=? AND attempt=?")
+        .all(child, attempt)
+        .map(row => row.id);
+    },
+    metrics,
+    dayCounts,
+    record,
+    snapshot,
+    beginDecision,
+    finishDecision,
+    exposure,
+    expire,
+    checks,
+    history,
+    export(child) {
+      return {
+        snapshot: snapshot(child),
+        daily: dayCounts(child, "", "9999-12-31"),
+        selections: rows(sql("SELECT payload FROM lesson_selections WHERE child=? ORDER BY at,attempt").all(child)),
+        observations: history(child),
+        decisions: checks(child)
+      };
+    }
+  };
+}
+module.exports = { openLessonStore };

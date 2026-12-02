@@ -3,7 +3,7 @@
 const { setTimeout: delay } = require("node:timers/promises");
 const { sendReportPdf } = require("./report-pdf");
 const { isUuid } = require("./pilot-evidence");
-const { validDate, validZone } = require("./pilot-store");
+const { validDate, validZone, NOTICE_VERSION, PREVIOUS_NOTICE_VERSION } = require("./pilot-store");
 
 function deviceMetadata(req, body) {
   const kind = body.kind === "tablet" ? "tablet" : "web";
@@ -14,7 +14,7 @@ function deviceMetadata(req, body) {
 }
 
 function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
-  passwordHash, credentialPassword, emailAddress, throttleClient, allowRecovery, reconcileRemovals, interpretBrief, recommendGame }) {
+  passwordHash, credentialPassword, emailAddress, throttleClient, allowRecovery, reconcileRemovals, interpretBrief, recommendGame, chooseLesson }) {
   const pilot = store.pilot;
   const uploadingHouseholds = new Set();
   function reply(res, status, data) {
@@ -51,7 +51,8 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
       await reconcileRemovals?.();
       const active = sessionRequired(store.sessionFor(token));
       if (!isUuid(attempt.id) || !Array.isArray(attempt.events)) throw new HttpError(400, "Send one play attempt.");
-      return reply(res, 200, pilot.sync(active, [attempt], [], origin));
+      const query = new URL(req.url,origin).searchParams;
+      return reply(res, 200, pilot.sync(active, [attempt], [], origin, [], query.has("since") ? Number(query.get("since")) : undefined));
     });
   }
 
@@ -65,14 +66,18 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
       if (body.attested !== true || !["core", "photo"].includes(body.scope)) {
         throw new HttpError(400, "Confirm you are the parent or legal guardian and choose a permission.");
       }
+      const notice = body.noticeVersion === undefined ? PREVIOUS_NOTICE_VERSION : body.noticeVersion;
+      if (notice !== NOTICE_VERSION && notice !== PREVIOUS_NOTICE_VERSION) {
+        throw new HttpError(409, "Refresh setup and review the current permission before submitting.");
+      }
       if (body.method === "email-plus") {
-        if (!pilot.submitEmailConsent(childId, body.scope, origin)) throw new HttpError(409, "Refresh setup to check this permission and its confirmation method.");
+        if (!pilot.submitEmailConsent(childId, body.scope, origin, notice)) throw new HttpError(409, "Refresh setup to check this permission and its confirmation method.");
         return reply(res, 201, { ok: true, state: "pending" });
       }
       if (typeof body.form !== "string") throw new HttpError(400, "Attach a signed PDF.");
       const form = Buffer.from(body.form, "base64");
       if (form.length > 5 * 1024 * 1024 || !form.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new HttpError(400, "Attach a PDF smaller than 5 MB.");
-      const result = pilot.submitConsent(childId, body.scope, form);
+      const result = pilot.submitConsent(childId, body.scope, form, notice);
       if (result === "quota") throw new HttpError(409, "Finish an existing consent review before uploading more forms.");
       if (!result) throw new HttpError(409, "This permission is already confirmed.");
       return reply(res, 201, { ok: true, state: "pending" });
@@ -81,7 +86,7 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
 
   return async function pilotApi(req, res, path, token) {
     const isParent = path.startsWith("/api/parent/") && !["/api/parent/unlock", "/api/parent/lock"].includes(path);
-    const isPlayer = ["/api/player/state", "/api/player/sync", "/api/player/attempt", "/api/player/recommendation"].includes(path);
+    const isPlayer = ["/api/player/state", "/api/player/sync", "/api/player/attempt", "/api/player/recommendation", "/api/player/lesson-decision"].includes(path);
     const isAccount = path.startsWith("/api/account/");
     if (!isParent && !isPlayer && !isAccount) return false;
 
@@ -93,6 +98,7 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
         const receipts = query.getAll("receipt");
         if (receipts.length > 100 || receipts.some(id => !isUuid(id))) throw new HttpError(400, "Invalid receipt list.");
         const activeChild = playable(session.child_id) ? session.child_id : null;
+        const access = pilot.access(session);
         const version = activeChild && pilot.consent(activeChild, "photo") === "confirmed" && store.avatarVersion(activeChild);
         return reply(res, 200, {
           familyPicnic: activeChild && session.device_kind === "tablet" && familyPicnicOffer ? familyPicnicOffer(session) : null,
@@ -101,8 +107,10 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
             ...child, drawingPublicKey: pilot.drawings.publicKey(session.device_id, child.id)
           })),
           avatar: version ? `/api/player/avatar/${version}` : null,
-          difficulty: activeChild ? store.preferences(activeChild) : {},
+          difficulty: activeChild && access.plan !== "free" ? store.preferences(activeChild) : {},
           timeZone: pilot.account(session.household_id).timeZone,
+          access,
+          lesson: activeChild ? pilot.lessonSnapshot(session,query.has("since") ? Number(query.get("since")) : undefined) : null,
           progress: pilot.progress(activeChild, session.device_id, receipts)
         });
       }
@@ -154,7 +162,7 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
       body = await jsonBody(req, 512 * 1024);
     } else {
       if (isParent) verifiedParent(store.sessionFor(token));
-      body = await jsonBody(req);
+      body = await jsonBody(req,path === "/api/player/lesson-decision" ? 512 * 1024 : undefined);
     }
     await reconcileRemovals?.();
     const session = store.sessionFor(token);
@@ -165,11 +173,54 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
       if (!Array.isArray(attempts) || attempts.length > 100 || !Array.isArray(preferences) || preferences.length > 100) {
         throw new HttpError(400, "Send up to 100 attempts and 100 preferences per request.");
       }
-      return reply(res, 200, pilot.sync(session, attempts, preferences, origin));
+      const exposures = body.exposures ?? [];
+      if (!Array.isArray(exposures) || exposures.length > 100) throw new HttpError(400,"Invalid exposure batch.");
+      return reply(res, 200, pilot.sync(session, attempts, preferences, origin, exposures, body.since));
+    }
+    if (path === "/api/player/lesson-decision") {
+      sessionRequired(session);
+      if (!pilot.access(session).remoteTeaching || body.childId !== session.child_id) throw new HttpError(403,"Remote teaching is unavailable for this profile.");
+      throttle(`lesson:${session.device_id}`,120);
+      const decision = pilot.beginLesson(session,body);
+      if (!decision) return reply(res,200,{decision:null});
+      const envelope = result => ({id:decision.id,childId:session.child_id,attemptId:body.attemptId,boundary:body.boundary,
+        revision:body.revision,versions:body.versions,activity:body.activity,stage:body.stage,format:body.format,target:body.target,...result});
+      if ("cached" in decision) return reply(res,200,{decision:decision.cached && envelope(decision.cached)});
+      const started = performance.now(), controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(),1950);
+      const result = {strategyId:"continue",reason:"ordinary_practice",source:"unavailable",promptVersion:1,
+        model:chooseLesson?.model || null,fallback:"disabled"};
+      try {
+        if (chooseLesson) {
+          const timeout = new Promise((_,reject) => controller.signal.addEventListener("abort",()=>reject(new Error("deadline")),{once:true}));
+          const selected = await Promise.race([chooseLesson(decision.inputForModel,controller.signal),timeout]);
+          const permitted = selected && Object.keys(selected).length === 2 && (
+            selected.strategyId === "continue" && selected.reason === "ordinary_practice" ||
+            decision.options.some(o => o.id === selected.strategyId && o.reason === selected.reason));
+          if (permitted) Object.assign(result,{strategyId:selected.strategyId,reason:selected.reason,source:"model",fallback:null});
+          else result.fallback = "invalid";
+        }
+      } catch (error) {
+        if (controller.signal.aborted) result.fallback = "timeout";
+        else if (error?.name === "ThrottlingException" || error?.$metadata?.httpStatusCode === 429) result.fallback = "throttled";
+        else result.fallback = "unavailable";
+      }
+      finally { clearTimeout(timer); }
+      await reconcileRemovals?.();
+      const active = store.sessionFor(token);
+      if (!active || active.device_id !== session.device_id || active.child_id !== session.child_id || !pilot.access(active).remoteTeaching) {
+        throw new HttpError(403,"Tutor access has ended.");
+      }
+      if (pilot.lessonSnapshot(active).revision !== decision.revision) {
+        Object.assign(result,{strategyId:"continue",reason:"ordinary_practice",source:"unavailable",fallback:"stale"});
+      }
+      result.latencyMs = Math.round(performance.now()-started);
+      pilot.finishLesson(decision.id,result);
+      return reply(res,200,{decision:envelope(result)});
     }
     if (path === "/api/player/recommendation") {
       sessionRequired(session);
-      if (!playable(session.child_id)) throw new HttpError(403, "Choose an approved child to continue.");
+      if (!pilot.access(session).tutor) throw new HttpError(403, "Choose an approved child to continue.");
       throttle(`recommend:${session.device_id}`, 120);
       const synthetic = pilot.synthetic && /\.(?:test|invalid)$/.test(session.email);
       const recommendation = await recommendGame?.(body, synthetic) || null;

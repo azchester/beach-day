@@ -26,6 +26,21 @@ function withBoardCounts(activity, evidence, description) {
 }
 
 function boardSummary(activity, evidence) {
+  if (activity === "sand-letters") {
+    const {letter,stage,first,corrected} = evidence;
+    const task = {watch:"Watched the demonstration of", "warm-up":"Practiced a line before",
+      trace:"Traced", copy:"Copied beside a model for", recall:"Tried writing from the spoken name for",
+      "later-recall":"Tried writing from the spoken name on a later visit for"}[stage];
+    const parts = [task + " capital " + letter + "."];
+    if (first) {
+      const result = {match:"matched", mismatch:"differed from the target", uncertain:"was unclear"}[first.outcome];
+      parts.push("The first submission " + result + (first.assisted ? " with extra formation help." : " with the stage’s usual support."));
+      if (first.feature === "missing_diagonal") parts.push("The lower diagonal was missing.");
+      if (first.feature === "missing_middle_bar") parts.push("The middle bar was missing.");
+      if (corrected) parts.push("A later submission on the same board matched.");
+    } else if (stage !== "watch" && stage !== "warm-up") parts.push("Left this board without submitting.");
+    return parts.join(" ");
+  }
   if (activity === "picnic-set" && evidence.guidance === "family") {
     return `During family co-play, the child placed ${evidence.accepted} of ${evidence.opportunities} items from their basket.`;
   }

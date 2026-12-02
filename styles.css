@@ -2490,3 +2490,50 @@ body {
 .tidy-many-pools .pool-art img {
   max-width: min(100%, 48px);
 }
+
+.activity-teaching {
+  box-sizing: border-box;
+  margin: auto;
+  width: min(33rem, 92vw);
+  max-height: 88dvh;
+  overflow: auto;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 3px solid #264652;
+  border-radius: 1.5rem;
+  color: #23434d;
+  background: #fff8e4;
+  text-align: center;
+  font: inherit;
+}
+.activity-teaching::backdrop { background: rgb(11 41 47 / .45); }
+.activity-teaching h2 { margin: 0 0 1rem; }
+.activity-teaching p { margin: 1rem 0; }
+.activity-teaching-next + .activity-teaching-next { margin-left: .4rem; }
+.activity-teaching-next, .teaching-speaker {
+  border: 2px solid #315d60;
+  border-radius: 1.1rem;
+  background: #fff;
+  color: #203f48;
+  padding: .7rem 1.15rem;
+  min-height: 44px;
+  font: inherit;
+  font-weight: 700;
+}
+.teaching-examples { display: flex; gap: .65rem; justify-content: center; align-items: center; }
+.teaching-examples figure { margin: 0; flex: 1 1 0; min-width: 0; }
+.teaching-examples figure > :is(img, svg) { display: block; max-width: 100%; height: 5.5rem; margin: auto; object-fit: contain; }
+.teaching-examples figure > .teaching-small { height: 3.65rem; }
+.teaching-examples .teaching-mark { display: block; font-size: 3.2rem; font-weight: 800; }
+.teaching-examples figcaption { margin-top: .4rem; font-weight: 700; }
+.teaching-route { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; max-width: 18rem; margin: auto; }
+.teaching-route span { aspect-ratio: 1; display: grid; place-items: center; background: #f1db9a; font-weight: bold; }
+.teaching-route .obstacle { background: #afbdc4; }
+.teaching-route .route-step { background: #a5e4ba; }
+.teaching-fade-picture { animation: teaching-fade 4s ease-in-out forwards; }
+@keyframes teaching-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .teaching-fade-picture { animation-timing-function: step-end; }
+}
+
+.lesson-offer { position: fixed; z-index: 99; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: .65rem; padding: .45rem; border-radius: 1rem; background: #fff9e8; box-shadow: 0 .2rem .7rem #213b4538; }
+.lesson-offer button { min-height: 48px; padding: .45rem 1rem; white-space: nowrap; border-radius: .75rem; font: inherit; font-weight: 700; color: #183f49; background: #fff; border: 2px solid #397979; }

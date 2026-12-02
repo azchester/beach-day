@@ -2,6 +2,7 @@
 
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { openRemovalLedger, remoteRemovalLedger, validateSnapshot } = require("./removal-ledger");
+const { openLessonStore } = require("./lesson-store");
 const { drawingKeys } = require("./drawing-keys");
 const { migratePilot } = require("./pilot-migration");
 const { seal, unseal } = require("./account-mail");
@@ -15,14 +16,26 @@ const { boardRuns } = require("./pilot-progress");
 const digest = input => createHash("sha256").update(input).digest("hex");
 const token = () => randomBytes(32).toString("base64url");
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const NOTICE_VERSION = "snapdly-pilot-1";
+const NOTICE_VERSION = "snapdly-pilot-2";
+const PREVIOUS_NOTICE_VERSION = "snapdly-pilot-1";
 const USES = {
-  core: "Use the profile, game actions and progress to personalize play and provide caregiver reports.",
+  core: "Use the profile and game actions to personalize practice and provide caregiver reports. For optional teaching examples, send a learning target, response summaries and eligible strategies to Amazon Bedrock under zero data retention.",
   photo: "Use an optional photo on snapdly-controlled systems to generate a character for caregiver approval."
 };
 
-function caregiverNotice(origin) {
-  return "snapdly collects a nickname, icon and play evidence for progress and caregiver reports. Optional photo processing requires separate permission. Only the household and authorized staff have access. Individual events expire within 90 days, unused photo drafts within 24 hours and backups within 30 days. Inactive profiles expire after 12 months with notice. Saved reports are kept for the life of the account. " +
+function authorizedUses(scope, notice) {
+  if (!Object.hasOwn(USES, scope)) return null;
+  if (notice === PREVIOUS_NOTICE_VERSION) return scope === "core"
+    ? "Use the profile, game actions and progress to personalize play and provide caregiver reports." : USES.photo;
+  return notice === NOTICE_VERSION ? USES[scope] : null;
+}
+
+function caregiverNotice(origin, notice = NOTICE_VERSION) {
+  const teaching = notice === NOTICE_VERSION
+    ? "Amazon Bedrock can select teaching examples from learning targets and response summaries with zero data retention."
+    : "Permission under this notice covers ordinary play and caregiver reports. External teaching examples require the updated notice.";
+  return "snapdly collects a nickname, icon and play evidence for progress and caregiver reports. Optional photo processing requires separate permission. " +
+    teaching + " Individual events expire within 90 days, unused photo drafts within 24 hours and backups within 30 days. Inactive profiles expire after 12 months with notice. Saved reports are kept for the life of the account. " +
     `Read the notice at ${origin}/privacy. Sign in at ${origin}/?view=children to give consent. In Account, review data, withdraw permission or request deletion.`;
 }
 
@@ -196,6 +209,25 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   `);
   migratePilot(db, now());
   const scoring = openSyncProgress(db, now);
+  const lessons = openLessonStore(db, now, synthetic === true);
+  // Existing accounts admitted by pilot invite receive the pilot entitlement.
+  db.exec(`CREATE TABLE IF NOT EXISTS pilot_access (
+    child TEXT PRIMARY KEY REFERENCES children(id) ON DELETE CASCADE,
+    plan TEXT NOT NULL CHECK(plan IN ('pilot','all-access','free')), tutor INTEGER NOT NULL CHECK(tutor IN (0,1))
+  ) STRICT`);
+  function access(session,child = session.child_id) {
+    const approval = child && childAllowed(session, child);
+    if (!approval) return { plan:"free", tutor:false, remoteTeaching:false };
+    const row = sql("SELECT plan,tutor FROM pilot_access WHERE child=?").get(child);
+    const plan = row?.plan || "pilot";
+    const tutor = plan !== "free" && (!row || Boolean(row.tutor));
+    const remoteTeaching = tutor && approval.notice === NOTICE_VERSION && approval.authorizedUses === USES.core;
+    return {plan,tutor,remoteTeaching};
+  }
+  function lessonSnapshot(session,since) {
+    return access(session).tutor ? lessons.snapshot(session.child_id,since) : null;
+  }
+  const dayAt = household => at => localDate(at,currentZone(household,at));
   const drawings = drawingKeys(db);
   const boundRemovalLedger = localRemovals && sql("SELECT 1 FROM pilot_recovery WHERE singleton = 1").get();
   const ledger = remoteLedger ? remoteRemovalLedger(remoteLedger)
@@ -439,9 +471,11 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     return row?.method || "email-plus";
   }
 
-  function submitEmailConsent(childId, scope, origin) {
+  function submitEmailConsent(childId, scope, origin, notice = PREVIOUS_NOTICE_VERSION) {
+    const uses = authorizedUses(scope, notice);
+    if (!uses) return false;
     return transaction(() => {
-      if (!USES[scope] || consentMethod(childId, scope) !== "email-plus" || consent(childId, scope) === "confirmed") return false;
+      if (consentMethod(childId, scope) !== "email-plus" || consent(childId, scope) === "confirmed") return false;
       if (consent(childId, scope) === "pending") return true;
       const household = sql(`SELECT h.id, h.email FROM children c JOIN households h ON h.id = c.household_id
         JOIN pilot_accounts a ON a.household_id = h.id WHERE c.id = ? AND a.verified_at IS NOT NULL`).get(childId);
@@ -449,9 +483,9 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
       const id = randomUUID();
       const submittedAt = now();
       addDelivery(household.id, household.email, null, "snapdly consent confirmation",
-        `You gave permission for the following use: ${USES[scope]}\n\n${caregiverNotice(origin)}`, id, submittedAt + emailPlusDelayMs);
+        `You gave permission for the following use: ${uses}\n\n${caregiverNotice(origin, notice)}`, id, submittedAt + emailPlusDelayMs);
       sql(`INSERT INTO pilot_consents (child_id, scope, state, notice, submitted_at, method, delivery_id, authorized_uses)
-        VALUES (?, ?, 'pending', ?, ?, 'email-plus', ?, ?)`).run(childId, scope, NOTICE_VERSION, submittedAt, id, USES[scope]);
+        VALUES (?, ?, 'pending', ?, ?, 'email-plus', ?, ?)`).run(childId, scope, notice, submittedAt, id, uses);
       sql("UPDATE pilot_pending_profiles SET last_setup = ? WHERE child_id = ?").run(submittedAt, childId);
       return true;
     });
@@ -480,7 +514,9 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     });
   }
 
-  function submitConsent(childId, scope, form) {
+  function submitConsent(childId, scope, form, notice = PREVIOUS_NOTICE_VERSION) {
+    const uses = authorizedUses(scope, notice);
+    if (!uses) return false;
     return transaction(() => {
       if (consent(childId, scope) === "confirmed") return false;
       const { other, previous } = sql(`SELECT
@@ -496,7 +532,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         ON CONFLICT(child_id, scope) DO UPDATE SET state = 'pending', notice = excluded.notice,
           submitted_at = excluded.submitted_at, form = excluded.form, submission_id = excluded.submission_id,
           confirmed_at = NULL, reference = NULL, method = 'signed-form', delivery_id = NULL, dispatched_at = NULL,
-          bounced_at = NULL, authorized_uses = excluded.authorized_uses`).run(childId, scope, NOTICE_VERSION, now(), form, submissionId, USES[scope]);
+          bounced_at = NULL, authorized_uses = excluded.authorized_uses`).run(childId, scope, notice, now(), form, submissionId, uses);
       sql("UPDATE pilot_pending_profiles SET last_setup = ? WHERE child_id = ?").run(now(), childId);
       return submissionId;
     });
@@ -536,7 +572,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
 
   function childAllowed(session, childId) {
     return sql(`
-      SELECT 1 FROM children c
+      SELECT consent.notice, consent.authorized_uses AS authorizedUses FROM children c
       JOIN pilot_consents consent ON consent.child_id = c.id AND consent.scope = 'core' AND consent.state = 'confirmed'
       JOIN pilot_device_children dc ON dc.device_id = ? AND dc.child_id = c.id
       WHERE c.id = ? AND c.household_id = ?
@@ -578,7 +614,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     const child = sql("SELECT household_id FROM children WHERE id = ?").get(childId);
     if (!child || consent(childId, "core") !== "confirmed") return;
     const { rows, truncated } = scoring.reportRows(attempt, completion.runs);
-    const snapshot = reportContent(child.household_id, childId, rows[0].playDate, attempt.playDate, rows, null);
+    const snapshot = reportContent(child.household_id, childId, rows[0].playDate, attempt.playDate, rows, null, false);
     if (truncated) {
       snapshot.observationsTruncated = true;
       scoring.queueReport(attempt, completion, snapshot);
@@ -635,15 +671,15 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     return record?.form ? { bytes: Buffer.from(record.form), submissionId: record.submission_id } : null;
   }
 
-  function sync(session, attempts, preferences, origin) {
+  function sync(session, attempts, preferences, origin, exposures = [], since) {
     const accepted = [], rejected = [], acceptedPreferences = [], rejectedPreferences = [];
-    const finishes = [];
+    const finishes = [], acknowledgedOpportunities = [], acceptedExposures = [], rejectedExposures = [];
     transaction(() => {
       const knownEvent = sql("SELECT 1 FROM pilot_events WHERE id = ?");
       const saveEvent = sql("INSERT INTO pilot_events VALUES (?, ?, ?, ?, ?)");
       for (const raw of attempts) {
         if (!raw || !isUuid(raw.id)) continue;
-        if (!isUuid(raw.childId) || !childAllowed(session, raw.childId)) { rejected.push(raw.id); continue; }
+        if (!isUuid(raw.childId) || access(session,raw.childId).plan === "free") { rejected.push(raw.id); continue; }
         const existing = sql("SELECT device_id, signature, accepted_at FROM pilot_attempts WHERE id = ?").get(raw.id);
         const current = validatedAttempt(raw, now());
         // A lost acknowledgement can outlive the detailed-event retention window.
@@ -657,7 +693,10 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
             activity === "paint" && existing.signature === attemptSignature(attempt, true)
           );
           if (existing.device_id !== session.device_id) rejected.push(id);
-          else if (samePlay) accepted.push(id);
+          else if (samePlay) {
+            accepted.push(id);
+            if (access(session,childId).tutor) acknowledgedOpportunities.push(...lessons.ids(childId,id));
+          }
           else if (visit && current && mergeVisit(session, attempt, signature)) accepted.push(id);
           else rejected.push(id);
           continue;
@@ -688,6 +727,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         if (endedAt > now() - 90 * DAY) {
           for (const [sequence, event] of events.entries()) saveEvent.run(event.id, id, endedAt, sequence, JSON.stringify(event));
         }
+        if (access(session,childId).tutor) acknowledgedOpportunities.push(...lessons.record(attempt,dayAt(session.household_id)));
         noteAccess(childId, Math.min(now(), endedAt));
         accepted.push(id);
         scoring.accepted(attempt, saved.lastInsertRowid);
@@ -702,7 +742,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         const { id, childId, activity, field, value, changedAt, sequence } = pref;
         if (!isUuid(childId) || typeof activity !== "string" || !Object.hasOwn(ACTIVITY, activity)
           || !integer(changedAt, now() - 90 * DAY, now() + 10 * 60_000)
-          || !integer(sequence, 1, 1_000_000_000) || !childAllowed(session, childId)) {
+          || !integer(sequence, 1, 1_000_000_000) || access(session,childId).plan === "free") {
           rejectedPreferences.push(id);
           continue;
         }
@@ -720,13 +760,20 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         acceptedPreferences.push(id);
       }
 
+      for (const event of exposures) {
+        if (!isUuid(event?.id)) continue;
+        if (!isUuid(event.childId)) { rejectedExposures.push(event.id); continue; }
+        const owner = access(session,event.childId);
+        const ok = owner.tutor && lessons.exposure({...session,child_id:event.childId},event);
+        (ok ? acceptedExposures : rejectedExposures).push(event.id);
+      }
       for (const row of finishes) {
         if (row.activity === "puzzle") scoring.linkPuzzleEntry(row);
         publish(session.household_id, row.childId, "activity", row.activity, row.id, row.playDate, row.playDate, [row], origin);
       }
       advanceWork(origin);
     });
-    return { accepted, rejected, acceptedPreferences, rejectedPreferences, progress: progress(session.child_id, session.device_id, accepted) };
+    return { accepted, rejected, acceptedPreferences, rejectedPreferences, acceptedExposures, rejectedExposures, acknowledgedOpportunities, lesson:lessonSnapshot(session,since), progress: progress(session.child_id, session.device_id, accepted) };
   }
 
   function mergeVisit(session, attempt, signature) {
@@ -752,11 +799,11 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     return true;
   }
 
-  function observationGroups(rows, history, from, to) {
+  function observationGroups(rows, history, from, to, observedActivities) {
     const inPeriod = day => day >= from && day <= to;
     return Object.entries(ACTIVITY).flatMap(([activity, [title, nextStep]]) => {
       const matches = rows.filter(row => row.activity === activity);
-      if (!matches.length) return [];
+      if (!matches.length && !observedActivities.has(activity)) return [];
       const changes = new Map();
       if (history && (activity.startsWith("picnic-") || activity.startsWith("sound-"))) {
         boardRuns(history.filter(row => row.activity === activity), activity, changes);
@@ -793,22 +840,50 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         return total + (row.contentId === "visit" && inPeriod(row.playDate) ? elapsed : 0);
       }, 0) : 0;
       return [{
-        activity, title, skill: skill[activity], nextStep: nextPractice(activity, matches.at(-1).evidence, nextStep),
+        activity, title, skill: skill[activity], nextStep: nextPractice(activity, matches.at(-1)?.evidence || {}, nextStep),
         trend: comparableTrend(matches), visits, completed: matches.filter(row => row.outcome === "completed").length, observations,
         ...(crayon ? { activeMs } : {})
       }];
     });
   }
 
-  function reportContent(householdId, childId, from, to, rows, history = rows) {
+  function reportContent(householdId, childId, from, to, rows, history = rows, periodReport = true) {
     const child = sql("SELECT nickname FROM children WHERE household_id = ? AND id = ?").get(householdId, childId);
     const inPeriod = day => day >= from && day <= to;
     const selected = rows.filter(row => inPeriod(row.playDate) || (row.activity === "crayon" &&
       Object.keys(row.evidence.foregroundByDate || {}).some(inPeriod)));
+    const daily = periodReport ? lessons.dayCounts(childId,from,to) : [];
+    const decisions = lessons.checks(childId);
+    const teachingInPeriod = d => inPeriod(d.playDate) && d.events.length ||
+      [d.immediate, d.later].some(check => check && inPeriod(check.playDate));
+    const observedActivities = new Set(daily.map(row => row.activity));
+    if (periodReport) {
+      for (const d of decisions) if (teachingInPeriod(d)) observedActivities.add(d.activity);
+    }
+    const groups = observationGroups(selected, history, from, to, observedActivities);
+    const facts = periodReport ? [] : lessons.history(childId);
+    for (const group of groups) {
+      if (group.activity === "crayon") continue;
+      const ids = new Set(group.observations.map(o => o.id));
+      group.teaching = decisions.filter(d => d.activity === group.activity && (ids.has(d.attemptId) || periodReport && teachingInPeriod(d)) &&
+        (d.events.length || d.immediate || d.later)).map(d => ({
+          target:d.target,strategyId:d.strategyId,playDate:d.playDate,status:inPeriod(d.playDate) ? d.events.at(-1)?.status : undefined,
+          immediate:d.immediate && inPeriod(d.immediate.playDate) ? d.immediate : null,later:d.later && inPeriod(d.later.playDate) ? d.later : null
+        }));
+      const counts = new Map();
+      for (const f of facts) {
+        if (!ids.has(f.attemptId) || !inPeriod(f.playDate)) continue;
+        const key = f.playDate+"|"+f.target;
+        const row = counts.get(key) || {playDate:f.playDate,target:f.target,success:0,error:0,assisted:0,uncertain:0};
+        if (Object.hasOwn(row,f.outcome)) row[f.outcome]++;
+        counts.set(key,row);
+      }
+      group.firstResponses = periodReport ? daily.filter(row=>row.activity === group.activity) : [...counts.values()];
+    }
     return {
       childId, childName: child?.nickname || "Child", from, to, timeZone: currentZone(householdId),
       updatedAt: selected.length ? selected.reduce((latest, row) => Math.max(latest, row.acceptedAt), 0) : null,
-      interpretation: "unavailable", activities: observationGroups(selected, history, from, to)
+      interpretation: "unavailable", activities: groups
     };
   }
 
@@ -829,7 +904,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   }
 
   function publish(householdId, childId, kind, activity, key, from, to, rows, origin, history = rows) {
-    return publishSnapshot(householdId, kind, activity, key, reportContent(householdId, childId, from, to, rows, history), now(), origin);
+    return publishSnapshot(householdId, kind, activity, key, reportContent(householdId, childId, from, to, rows, history, kind === "weekly"), now(), origin);
   }
 
   function publishSnapshot(householdId, kind, activity, key, snapshot, qualifiedAt, origin) {
@@ -1013,6 +1088,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
           consents: sql(`SELECT scope, method, state, notice, authorized_uses AS authorizedUses, submitted_at AS submittedAt,
             confirmed_at AS confirmedAt, dispatched_at AS dispatchedAt, bounced_at AS bouncedAt FROM pilot_consents WHERE child_id = ?`).all(profile.id),
           attempts: reads(profile.id),
+          tutor: lessons.export(profile.id),
           events: events.map(row => ({ ...row, event: JSON.parse(row.event) })),
           preferences: preferences.map(row => ({ ...row, value: JSON.parse(row.value) })),
           difficulty: sql("SELECT game, level FROM difficulty WHERE child_id = ?").all(profile.id),
@@ -1057,6 +1133,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   function expire(origin) {
     const time = now();
     transaction(() => {
+      lessons.expire(time - 90 * DAY);
       sql("DELETE FROM pilot_events WHERE recorded_at <= ?").run(time - 90 * DAY);
       sql("DELETE FROM pilot_account_tokens WHERE expires_at <= ?").run(time);
       disposeAccountMail();
@@ -1088,7 +1165,15 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
 
   return {
     synthetic: synthetic === true, allowSoundFixtures: synthetic === true, submitEmailConsent, restrictBouncedConsent, curriculum,
-    drawings, account, registerHousehold, bindInvite, inviteMatches, setZone, issueAccountLink, consumeAccountLink,
+    drawings, access, lessonSnapshot,
+    beginLesson(session,input) { return access(session).remoteTeaching && lessons.beginDecision(session,input,dayAt(session.household_id)); },
+    finishLesson:lessons.finishDecision, lessonMetrics:lessons.metrics,
+    setAccess(household,child,plan,tutor) {
+      if (!isUuid(household) || !isUuid(child) || !["free","pilot","all-access"].includes(plan) ||
+        typeof tutor !== "boolean" || plan === "free" && tutor || !sql("SELECT 1 FROM children WHERE household_id=? AND id=?").get(household,child)) return false;
+      sql(`INSERT INTO pilot_access VALUES (?,?,?) ON CONFLICT(child) DO UPDATE SET plan=excluded.plan,tutor=excluded.tutor`).run(child,plan,Number(tutor));
+      return true;
+    }, account, registerHousehold, bindInvite, inviteMatches, setZone, issueAccountLink, consumeAccountLink,
     device, touch, selectChild, devices, revokeDevice,
     accountLink, enrollChild, pickerChildren, consent, describeChild, submitConsent, approveConsent, pendingConsents, pendingConsentForm,
     progress, sync, advanceProgress, live, reports, savedReport, closeWeeks,
@@ -1099,4 +1184,4 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   };
 }
 
-module.exports = { openPilot, validZone, validDate, localDate, datePlus, weekStart };
+module.exports = { openPilot, validZone, validDate, localDate, datePlus, weekStart, NOTICE_VERSION, PREVIOUS_NOTICE_VERSION };

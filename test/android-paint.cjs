@@ -87,7 +87,11 @@ async function main() {
     page.setDefaultTimeout(15000);
     const problems = [];
     page.on("pageerror", error => problems.push(error.message));
-    await page.getByLabel("Email address", { exact: true }).fill(email);
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    const emailField = page.getByLabel("Email address", { exact: true });
+    await emailField.filter({visible:true}).or(retry.filter({visible:true})).first().waitFor();
+    if (await retry.isVisible()) await retry.click();
+    await emailField.fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
@@ -97,11 +101,50 @@ async function main() {
     assert.equal(await page.locator("#paint-screen .kid-art").getAttribute("src"), "assets/kid.png");
     assert.ok(await page.evaluate(() => innerWidth > innerHeight), "The installed app must be landscape.");
 
-    android("reverse", "--remove", endpoint);
     const pot = n => page.locator(`#paint-pots [data-color="${n}"]`);
     const mark = n => page.locator(`#paint-labels [data-cell="${n}"]`);
     const cells = Paint.layout(0);
     const first = cells[0];
+    const mode = process.env.SNAPDLY_TEST_LESSON;
+    if (mode && !["live","fallback"].includes(mode)) throw new Error("SNAPDLY_TEST_LESSON accepts live or fallback.");
+    if (mode) {
+      // Observe the first-party response while leaving the request and its timeout untouched.
+      await page.evaluate(() => {
+        const original = window.fetch;
+        window.fetch = async function(input, options) {
+          const response = await original.call(this,input,options);
+          if (input === "/api/player/lesson-decision") {
+            const {decision} = await response.clone().json();
+            window.observedLesson = decision && {strategy:decision.strategyId,source:decision.source,reason:decision.reason,
+              model:decision.model,latency:decision.latencyMs,fallback:decision.fallback};
+          }
+          return response;
+        };
+      });
+      const examples = cells.filter(r => r.color === 5);
+      assert.ok(examples.length >= 3);
+      await tap(pot(2));
+      await tap(mark(examples[0].id));
+      await tap(mark(examples[1].id));
+      await tap(page.getByRole("button", { name: "Show a match" }));
+      await page.waitForFunction(() => window.observedLesson !== undefined);
+      const decision = await page.evaluate(() => window.observedLesson);
+      assert.ok(decision, "The server recognized the two comparable independent errors.");
+      if (mode === "live") assert.equal(decision.source,"model","The approved Bedrock route must return a valid in-deadline result.");
+      else assert.equal(decision.source,"unavailable");
+      if (decision.strategy !== "continue") {
+        assert.ok(["compare-marks","match-mark"].includes(decision.strategy));
+        await tap(page.getByRole("button", {name:"Show me",exact:true}));
+        const demo=page.getByRole("dialog",{name:/Look at both marks|Match the mark/});
+        await demo.waitFor();
+        await tap(demo.getByRole("button",{name:"Keep playing"}));
+      }
+      // The hint revealed a region for pot 2. This third pot-5 region was never revealed.
+      await tap(pot(5));
+      await tap(mark(examples[2].id));
+      await writeFile(join(evidenceDir,"android-lesson-result.json"),JSON.stringify(decision,null,2)+"\n");
+    }
+    android("reverse", "--remove", endpoint);
     await tap(pot(first.color === 1 ? 2 : 1));
     await tap(mark(first.id));
     assert.equal(await mark(first.id).count(), 1);
@@ -137,9 +180,9 @@ async function main() {
     assert.equal(archive.length, 1);
     const saved = await parentApi("parent/reports/" + archive[0].id);
     const paint = saved.snapshot.activities.find(activity => activity.activity === "paint").observations[0];
-    assert.equal(paint.evidence.mistakes, 1);
-    assert.equal(paint.evidence.corrections, 1);
-    assert.equal(paint.evidence.hints, 1);
+    assert.equal(paint.evidence.mistakes, mode ? 3 : 1);
+    assert.equal(paint.evidence.corrections, mode ? 3 : 1);
+    assert.equal(paint.evidence.hints, mode ? 2 : 1);
     assert.equal(paint.evidence.filled, 20);
     assert.deepEqual(problems, []);
     const platform = /^emulator-/.test(serial) ? "Pixel Tablet emulator" : android("shell", "getprop", "ro.product.model");
@@ -168,6 +211,41 @@ async function main() {
       ". The installed app played a bundled letter cue with the backend disconnected.";
     await writeFile(join(evidenceDir, "android-sound-result.txt"), soundNotes + "\n");
     console.log(soundNotes);
+    forward();
+    await page.getByRole("button", { name: /Games$/ }).last().click();
+    await page.getByRole("option", { name: /Sand Letters/ }).click();
+    await page.getByRole("button", { name: "Choose a letter" }).click();
+    await page.getByRole("button", { name: "Practice capital L", exact: true }).click();
+    const trace = page.getByRole("button", { name: "Trace it", exact: true });
+    if (await trace.isVisible()) await trace.click();
+    const surface = page.getByRole("img", { name: "Writing surface", exact: true });
+    await surface.waitFor();
+    android("reverse", "--remove", endpoint);
+    const bounds = await surface.boundingBox();
+    const touch = await page.context().newCDPSession(page);
+    // A finger draws the vertical and horizontal of L as one continuous stroke.
+    const stroke = [[28,16], [28,35], [28,60], [28,84], [50,84], [75,84]];
+    for (const [i, [x, y]] of stroke.entries()) {
+      await touch.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: [
+        {x: bounds.x + x * bounds.width / 100, y: bounds.y + y * bounds.height / 100}
+      ] });
+    }
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByText("You made it!", { exact: true }).waitFor();
+    await page.screenshot({ path: join(evidenceDir, "android-sand-offline-trace.png") });
+    const outcome = await page.evaluate(() => {
+      const board = [...BeachPilot.active.values()].find(attempt =>
+        attempt.activity === "sand-letters" && attempt.evidence.stage === "trace");
+      return board && SnapdlyLessons.deriveOpportunities(board).map(({target, stage, outcome}) => ({target, stage, outcome}));
+    });
+    assert.deepEqual(outcome, [{target:"L", stage:"trace", outcome:"success"}]);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    assert.deepEqual(problems, []);
+    const sandNotes = "PASS Android " + androidVersion + " " + platform +
+      ". A finger traced a capital L with the reverse mapping removed. The bundled handwriting scorer recognized it and recorded one independent trace.";
+    await writeFile(join(evidenceDir, "android-sand-result.txt"), sandNotes + "\n");
+    console.log(sandNotes);
   } finally {
     try { forward(); } catch {}
     await browser?.close().catch(() => {});

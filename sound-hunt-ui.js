@@ -82,6 +82,7 @@
 
   function close() {
     if (!current) return;
+    ActivityTeaching.cancel();
     stopSpeech(current);
     cancelDrag(current);
     end(current, "left");
@@ -116,6 +117,7 @@
   }
 
   function picker(game) {
+    ActivityTeaching.cancel();
     cancelDrag(game);
     end(game, "left");
     stopSpeech(game);
@@ -147,6 +149,11 @@
     end(game, "left");
     stopSpeech(game);
     game.activity = activity;
+    if (game.fixedPlay) {
+      game.run = { selected: 1, cleared: new Set(), unlocked: new Set([1]) };
+      selectLevel(game, 1);
+      return;
+    }
     try {
       const remote = game.pilot?.progress(activity) || {};
       const key = `${game.childId}:${activity}`;
@@ -190,12 +197,31 @@
     nextBoard(game, level);
   }
 
-  function nextBoard(game, level, offer) {
+  function practiceTarget(game, level) {
+    if (!window.SnapdlyLessonClient?.enabled()) return;
+    const cacheKey = game.activity + ":" + level;
+    game.targetChoices ||= new Map();
+    if (!game.targetChoices.has(cacheKey)) {
+      const plans = SoundHunt.feasiblePlans(game.activity, level, game.bank.words, undefined, game.bank.letters);
+      const ids = Array.from(new Set(plans.map(plan => plan.groups[0].id)));
+      game.targetChoices.set(cacheKey, new Map(ids.map(id => [SoundHunt.targetClass(game.activity, id), id])));
+    }
+    const choices = game.targetChoices.get(cacheKey);
+    if (!choices.size) return;
+    const target = window.SnapdlyLessonClient.select({ activity: game.activity, stage: String(level),
+      format: SoundHunt.formatForLevel(level), candidates: [...choices.keys()],
+      seed: game.visit.id + "-" + (game.visit.number + 1) });
+    return choices.has(target) ? [choices.get(target)] : undefined;
+  }
+
+  function nextBoard(game, level, offer, prepared) {
+    ActivityTeaching.cancel();
     stopSpeech(game);
     stopDrag(game);
     const mode = offer?.kind || "ordinary";
     const previous = game.board?.signature;
-    const board = SoundHunt.createBoard(game.activity, level, { ...game.bank, previous, requested: offer?.requested, contrast: offer?.contrast, avoid: offer?.avoid })
+    const board = prepared || SoundHunt.createBoard(game.activity, level, { ...game.bank, previous,
+      requested: offer?.requested || (!offer ? practiceTarget(game, level) : undefined), contrast: offer?.contrast, avoid: offer?.avoid })
       || SoundHunt.createBoard(game.activity, level, { ...game.bank, previous });
     game.board = board;
     game.failedClips = new Set();
@@ -213,6 +239,7 @@
       evidence: {
         runNumber: game.run.number, predecessorRunId: game.run.predecessor, visitId: game.visit.id,
         boardInVisit: ++game.visit.number, boardType: mode, round: level, adaptiveFrom: offer?.from, adaptiveTo: offer?.to,
+        ...(offer?.decisionId ? { decisionId: offer.decisionId } : {}),
         ...SoundHunt.evidence(board)
       }
     });
@@ -396,7 +423,9 @@
     game.status = make("p", "", "hunt-status");
     game.status.setAttribute("role", "status");
     game.actions = make("div", "", "hunt-actions");
-    game.screen.replaceChildren(heading, levels, game.targets, game.choices, game.status, game.actions);
+    game.screen.replaceChildren(heading);
+    if (!game.fixedPlay) game.screen.append(levels);
+    game.screen.append(game.targets, game.choices, game.status, game.actions);
     if (game.board) paintBoard(game);
   }
 
@@ -430,8 +459,58 @@
     return null;
   }
 
+  function offerTeaching(game, record, board) {
+    const recent = game.visit.recent;
+    const earlier = recent.slice(0, -1).flatMap(board => board.lessonErrors);
+    const fact = recent.at(-1)?.lessonErrors.find(value => earlier.some(prior => prior.target === value.target));
+    if (!fact) return;
+    const match = game.bank.words.find(word => word.letter === fact.target);
+    const familiar = match && game.activity === LETTER
+      ? window.SnapdlyLessonClient.examples(PICTURE, SoundHunt.targetClass(PICTURE, match.phoneme)) : [];
+    const lessons = SoundHunt.teachingMaterial(board, fact, game.bank, familiar);
+    if (!lessons) return;
+    const isCurrent = () => current === game && game.board === board;
+    ActivityTeaching.offer(record, fact, "board-end", Object.keys(lessons), isCurrent, id => {
+      if (!isCurrent() || !lessons[id]) return;
+      const { entries, practice, check } = lessons[id];
+      const row = ActivityTeaching.row();
+      const titles = { "model-example": "Listen and match", "compare-sounds": "Listen to both sounds",
+        "picture-letter-bridge": "From a picture to a letter", "x-association": "Find the letter X" };
+      const text = { "model-example": "These go together. Listen, then try a new match.",
+        "compare-sounds": "Listen to the first sound in each word. Which ones start alike?",
+        "picture-letter-bridge": "This picture starts with the sound of this letter.",
+        "x-association": "This word begins with the written letter X." };
+      let clip;
+      const play = index => {
+        clip?.pause();
+        if (muted() || !entries[index] || document.hidden) return;
+        clip = new Audio(entries[index].audio);
+        clip.addEventListener("ended", () => play(index + 1), { once: true });
+        clip.play().catch(() => {});
+      };
+      for (const entry of entries) row.append(ActivityTeaching.figure(picture(entry), entry.name || entry.id));
+      if (id === "picture-letter-bridge") row.firstElementChild.classList.add("teaching-fade-picture");
+      const hear = button("Listen again", () => play(0), "teaching-speaker");
+      const visual = make("div");
+      visual.append(row, hear);
+      ActivityTeaching.show(titles[id], text[id], visual, {
+        cleanup: () => clip?.pause(),
+        onContinue: () => {
+          if (current !== game || game.board !== board) return;
+          game.visit.teachingCheck = check;
+          nextBoard(game, 1, { kind: "practice", from: board.level, to: 1 }, practice);
+        }
+      });
+      play(0);
+    }, () => {
+      game.offered = true;
+      game.visit.recent = [];
+    });
+  }
+
   function onFinish(game) {
     const { visit, run, board, offer } = game;
+    const record = game.attempt;
     const evidence = SoundHunt.evidence(board);
     const required = Array.from({ length: 6 }, (_, index) => index + 1).find(level => !run.cleared.has(level));
     let next = visit.level;
@@ -440,7 +519,7 @@
     const cleanBefore = visit.clean;
     const checkPassed = offer?.kind === "readiness" && evidence.clean && !evidence.hints &&
       evidence.independent === evidence.opportunities;
-    if (!offer) {
+    if (!game.fixedPlay && !offer) {
       if (evidence.clean) visit.clean++;
       if (visit.clean === 3) {
         if (board.level < 6) run.unlocked.add(board.level + 1);
@@ -458,9 +537,10 @@
       const errors = board.events.filter(event => event.outcome.startsWith("wrong")).map(event => ({
         target: matchingKey(board.targets.find(target => target.id === event.targetId)), item: event.itemId
       }));
-      visit.recent.push({ ...evidence, targets: board.targets.map(matchingKey), errors,
+      const lessonErrors = ActivityTeaching.facts(record).filter(f => f.outcome === "error");
+      visit.recent.push({ ...evidence, targets: board.targets.map(matchingKey), errors, lessonErrors,
         words: [...board.targets.filter(target => !target.rule).map(word => word.id), ...board.choices.map(choice => choice.word.id)] });
-      if (visit.recent.length > 2) visit.recent.shift();
+      if (visit.recent.length > 3) visit.recent.shift();
     } else if (checkPassed) {
       for (let level = offer.from; level <= offer.to; level++) run.unlocked.add(level);
       for (let level = offer.from; level < offer.to; level++) run.cleared.add(level);
@@ -477,26 +557,26 @@
     if (run.done) game.actions.append(button("↻ Play activity again", () => newRun(game)));
     if (!complete) game.actions.append(button(next !== visit.level ? `→ Level ${next}` : "↻ Another board", () => {
       if (game.offered) visit.recent = [];
+      const check = visit.teachingCheck;
+      delete visit.teachingCheck;
       if (resetVisit) selectLevel(game, next);
-      else nextBoard(game, next);
+      else nextBoard(game, next, null, check);
     }));
     const candidate = !offer && !resetVisit && board.level === required && getCandidate(game);
-    if (candidate && game.recommend) {
-      Promise.resolve(game.recommend(game.activity, candidate, visit.recent.slice(-2))).then(result => {
-        if (result !== candidate.kind || current !== game || game.board !== board) return;
-        game.offered = true;
-        game.actions.append(button(candidate.kind === "practice" ? "Try a smaller board" : `Try Level ${candidate.to}`, () => {
-          visit.recent = [];
-          nextBoard(game, candidate.to, candidate);
-        }));
-      }).catch(() => {});
+    if (!offer && !resetVisit && board.level === required && window.SnapdlyLessonClient?.enabled()) {
+      if (candidate?.kind === "readiness") {
+        const success = ActivityTeaching.facts(record).find(f => f.outcome === "success");
+        ActivityTeaching.offer(record, success, "board-end", ["readiness-check"],
+          () => current === game && game.board === board, (_, decisionId) => nextBoard(game, candidate.to, { ...candidate, decisionId }),
+          () => { game.offered = true; visit.recent = []; }, "Try Level " + candidate.to);
+      } else offerTeaching(game, record, board);
     }
   }
 
-  function open(screen, { onExit, avatar, pilot, childId, recommend } = {}) {
+  function open(screen, { onExit, avatar, pilot, childId, fixedPlay = false, allowSoundFixtures = false } = {}) {
     close();
-    const bank = SoundHuntContent.available(!pilot || pilot.allowSoundFixtures === true);
-    current = { screen, onExit, avatar, pilot, childId: childId || "guest", recommend, bank };
+    const bank = SoundHuntContent.available(fixedPlay ? allowSoundFixtures : !pilot || pilot.allowSoundFixtures === true);
+    current = { screen, onExit, avatar, pilot, childId: childId || "guest", bank, fixedPlay };
     document.addEventListener("click", muteObserver);
     document.addEventListener("visibilitychange", visibilityObserver);
     picker(current);
