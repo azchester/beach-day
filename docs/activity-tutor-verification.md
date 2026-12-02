@@ -13,7 +13,7 @@ The December 2, 2026 build extends Beach Day at `bf673083f4e8ad863f4509c0896abcd
 | Sand Letters | Chromium and WebKit exercised offline scoring, blank recall, the fixed free sample, an unavailable classifier and repeat submissions. Two devices reached 25 then 26 distinct capitals for one archived report. See [scoring and per-capital synthetic results](games/sand-letters.md). |
 | Crayon and caregiver access | Crayon stayed open-ended and artwork stayed local. The phone and desktop portal displayed five areas and ten identities. Saved reports and PDFs opened, retries preserved archived text, and switching siblings preserved household and child scope. |
 | Free access | A previously tutored profile replayed the seven established games at fixed introductory difficulty. The browser observed zero gameplay, tutor or preference POSTs. The server rejected a direct difficulty change. Sand Letters provided its fixed L sample. |
-| Installed apps | Android 17 Pixel Tablet emulator and iPadOS 27.2 iPad Pro simulator passed the documented installed flows. [Builds, exercised scenarios and measurements](tutor-native-verification.md) |
+| Installed apps | The Android 17 Pixel Tablet emulator and iPadOS 27.2 iPad Pro simulator passed the documented installed flows. A physical iPad mini running iPadOS 27.2.1 also opened a live Bedrock teaching example in Paint by Number. [Device results](tutor-native-verification.md) |
 
 The December 2 local run passed 141 Node tests and 20 Python tests. Run `npm ci` and `npm test` from the repository root. The local Bedrock authoring suite uses Python 3.11 or newer. Install Playwright Chromium and WebKit for the browser checks. The standalone tests below create or intercept their own synthetic environments.
 
@@ -43,7 +43,9 @@ On December 2 the live check passed in AWS CloudShell using commit `bbf9e80`. Th
 | Sound Hunt, prior independent picture matches | `model-example` | `repeated_error` | 1,132 ms |
 | Sound Hunt, earlier unsuccessful bridge and repeated M distractor | `model-example` | `repeated_error` | 1,469 ms |
 
-Each case required a model-sourced answer. A disabled, timed-out or discarded answer fails the rehearsal. The approved continue choice passes. The [installed Android fixture](../test/android-paint.cjs) can exercise the same route using `SNAPDLY_TEST_LESSON=live`. The installed-device run used a local backend and verified the ordinary-play fallback. A live selection delivered end to end on an installed device remains open.
+Each CloudShell case required a model-sourced answer. A disabled, timed-out or discarded answer fails the rehearsal. The approved continue choice passes. The Android emulator verified the ordinary-play fallback. The [installed Android fixture](../test/android-paint.cjs) can exercise the live route using `SNAPDLY_TEST_LESSON=live`.
+
+The signed build from `d51a892` passed the live Paint by Number check on a physical iPad. The first Sun board timed out at 1,954 ms. On a fresh board, Bedrock selected `match-mark` for `repeated_error` in 1,645 ms. The tester tapped **Show me** and confirmed that **Match the mark** opened. [Physical iPad evidence](tutor-native-verification.md#physical-ipad-paint-by-number)
 
 Existing core approvals recorded under the earlier notice keep local practice, progress and reports. Sending a teaching request requires the current confirmed notice and its recorded authorization for Bedrock. A legacy approval by itself leaves remote teaching off.
 
@@ -55,5 +57,5 @@ For a routing or validation incident, set `SNAPDLY_TUTOR_REMOTE=off` on the app 
 | --- | --- |
 | Curriculum and content | Sign off on each of the 127 Sound Hunt picture/audio pairs and 26 letter cues. The checked-in approval manifest has zero approved entries. Review handwriting accuracy and abstentions on representative child-produced capitals. |
 | Mobile QA | Exercise touch, stylus, accessibility, audio, process death and sync on physical iPad and Android hardware. Measure the 50 ms p95 local-selection target on the oldest supported device. |
-| Inference and privacy | Complete the installed Paint demonstration against an authenticated, reachable live backend. Review current disclosures, consent and processor settings before family use. Test production removal and restore under the existing operations plan. |
+| Inference and privacy | Review current disclosures, consent and processor settings before family use. Test production removal and restore under the existing operations plan. |
 | Release and operations | Assign named release owners. Verify production mail and operator coverage, signing, store review, the reviewer household, public deletion path and an invited family's install through the distribution channels. |
