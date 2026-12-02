@@ -36,8 +36,7 @@ function settings(env = process.env) {
     throw new Error("MAIL_PREVIEW_DIR is for local development without an SMTP relay.");
   }
   const avatarMode = env.SNAPDLY_AVATARS || env.BEACH_DAY_AVATARS || "off";
-  if (!["off", "sample", "local", "openai"].includes(avatarMode)) throw new Error("SNAPDLY_AVATARS must be off, sample, local, or openai.");
-  if (enabled && avatarMode === "openai") throw new Error("The pilot only supports a snapdly-controlled illustrator.");
+  if (!["off", "sample", "local"].includes(avatarMode)) throw new Error("SNAPDLY_AVATARS must be off, sample, or local.");
   if (enabled && avatarMode === "sample" && !synthetic) throw new Error("Sample avatars require a synthetic pilot.");
   let remoteLedger;
   let mailKey;
@@ -109,10 +108,6 @@ function settings(env = process.env) {
   if (avatarMode === "sample" && ((!loopback && !syntheticHttps) || env.NODE_ENV === "production")) {
     throw new Error("Sample avatar generation is for local development.");
   }
-  const zdrConfirmed = env.SNAPDLY_AVATAR_ZDR_CONFIRMED ?? env.BEACH_DAY_AVATAR_ZDR_CONFIRMED;
-  if (avatarMode === "openai" && (!env.OPENAI_API_KEY || zdrConfirmed !== "1")) {
-    throw new Error("Live avatar generation requires an OpenAI key from a Zero Data Retention project and SNAPDLY_AVATAR_ZDR_CONFIRMED=1.");
-  }
   return {
     host,
     trustedProxies: trustedProxyAddresses(env.SNAPDLY_TRUSTED_PROXY_IPS),
@@ -125,8 +120,7 @@ function settings(env = process.env) {
       ledgerPath, remoteLedger, localRemovals, mailKey, inferenceOrigin, inferenceToken, emailPlusDelayMs
     } : null,
     avatar: {
-      mode: avatarMode, apiKey: avatarMode === "openai" ? env.OPENAI_API_KEY : undefined,
-      localOrigin: inferenceOrigin, localToken: inferenceToken
+      mode: avatarMode, localOrigin: inferenceOrigin, localToken: inferenceToken
     },
     mail: {
       url: env.SMTP_URL,

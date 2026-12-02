@@ -2,6 +2,8 @@
 
 These CloudFormation stacks target a Snapdly-owned AWS account. They are independent of the synthetic pilot server. A live deployment needs an account, an approved region and budget, private networking, and a named owner. The model template serves open-weight text inference. The existing local avatar renderer has a separate model and quality approval process.
 
+For general curriculum drafting, provision the dedicated text-only Bedrock project and workstation role. [Bedrock authoring setup](bedrock/README.md)
+
 ## Build the model image
 
 1. On an image builder, review and record the license, provenance, version and SHA-256 of the official x86_64 Ollama Linux archive, the model manifest and its license. Choose a model the CPU instance can run within the report deadline. The operations guide records the synthetic Qwen2.5 benchmark. Obtain the reviewed weights on a staging host before enabling the isolated service. [Pilot operations](../../docs/pilot-operations.md#use-local-models-on-the-approved-inference-host)

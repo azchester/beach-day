@@ -7,11 +7,12 @@ const readinessRounds = {
   "picnic-set": [1, 2], "picnic-serve": [1], "sound-picture": [2, 3, 4], "sound-letter": [2, 3, 4]
 };
 
-async function postJson(fetchModel, url, input, token) {
+async function postJson(fetchModel, url, input, token, synthetic) {
   const response = await fetchModel(url, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(4000),
     headers: { "Content-Type": "application/json", Accept: "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(synthetic ? { "X-Snapdly-Synthetic": "1" } : {}) },
     body: JSON.stringify(input)
   });
   if (!response.ok) {
@@ -50,13 +51,13 @@ function sentences(title, facts) {
 function localBriefInterpreter(origin, fetchModel = fetch, token) {
   if (!origin) return null;
   const cache = new Map();
-  return function interpret(report) {
+  return function interpret(report, synthetic = false) {
     const assessed = report.activities.filter(activity => activity.activity !== "crayon");
     if (!assessed.length) return report;
     const facts = assessed.map(factsFor);
     const choices = assessed.map((activity, i) => sentences(activity.title, facts[i]));
     const input = facts.map((item, i) => ({ ...item, options: Object.keys(choices[i]) }));
-    const key = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    const key = createHash("sha256").update(JSON.stringify([synthetic, input])).digest("hex");
     const existing = cache.get(key);
     if (existing?.expires > Date.now()) return { ...report, interpretation: existing.state, ...(existing.summary ? { summary: existing.summary } : {}) };
     if (cache.size >= 128) cache.delete(cache.keys().next().value);
@@ -64,7 +65,7 @@ function localBriefInterpreter(origin, fetchModel = fetch, token) {
     cache.set(key, entry);
     void (async () => {
       try {
-        const { activityIndex, option } = await postJson(fetchModel, `${origin}/v1/brief`, { observations: input }, token);
+        const { activityIndex, option } = await postJson(fetchModel, `${origin}/v1/brief`, { observations: input }, token, synthetic);
         if (!Number.isInteger(activityIndex) || !options.includes(option) || !choices[activityIndex]?.[option]) {
           throw new Error("Unsupported interpretation");
         }
@@ -79,7 +80,7 @@ function localBriefInterpreter(origin, fetchModel = fetch, token) {
 }
 
 function localGameRecommender(origin, fetchModel = fetch, token) {
-  return async function suggest(body) {
+  return async function suggest(body, synthetic = false) {
     const { activity, round, options: offered, evidence } = body;
     if (!origin || typeof activity !== "string" || !Object.hasOwn(readinessRounds, activity) ||
       !integer(round, 1, activity === "picnic-serve" ? 4 : 6) || !Array.isArray(offered) ||
@@ -96,7 +97,7 @@ function localGameRecommender(origin, fetchModel = fetch, token) {
     try {
       const result = await postJson(fetchModel, `${origin}/v1/recommendation`, {
         activity, round, options: [...permitted], evidence: { cleanBoards, hints, mistakes, distinctTargets }
-      }, token);
+      }, token, synthetic);
       return permitted.has(result.recommendation) ? result.recommendation : null;
     } catch {
       return null;

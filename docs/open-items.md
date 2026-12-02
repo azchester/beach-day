@@ -16,7 +16,7 @@ This table follows the December 1 Snapdly checklist. “Built” describes the i
 | 10 | Invited registration | Built invitation redemption from web and tablet through email verification and per-child consent. |
 | 11 | Theme selection | Built a persistent in-app selector. Beach Day is the available theme in this release. |
 | 12 | Per-child artwork in puzzles | Built separate scene backgrounds and per-profile avatar composition for all twelve puzzles, including the gallery and completed image. |
-| 13 | Private open-weight LLM on AWS | Built image preparation with model checksum verification, private host infrastructure and synthetic acceptance tooling. The owner has no AWS account yet. Live deployment and verification of production zero retention remain open. [AWS guide](../infra/aws/README.md) |
+| 13 | Private inference and personalized learning | Built private model hosting, local avatar isolation and Amazon Ergo support for synthetic progress briefs and adaptive practice. The authenticated Ergo rehearsal and live local deployment and avatar acceptance remain open. [AWS guide](../infra/aws/README.md) · [Ergo rehearsal](../infra/aws/bedrock/README.md#rehearse-progress-and-adaptive-play-with-ergo) |
 | 14 | Branding | Applied the snapdly identity to the tablet, caregiver portal and marketing site. The platform launchers use the same neutral mark. [Brand reference](store-review.md#snapdly-visual-identity) |
 | 15 | Marketing site | Built the public game tour at `/discover`, with invitation entry at `/join`. |
 | 16 | Staff dashboard | Built a separate, loopback-only staff service for named operators to handle invites, household support, consent and verified privacy cases. [Staff access](pilot-operations.md) |

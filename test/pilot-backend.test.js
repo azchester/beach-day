@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { once } = require("node:events");
 const { mkdtemp, readdir, readFile, rm } = require("node:fs/promises");
+const { Writable } = require("node:stream");
+const { setTimeout: wait } = require("node:timers/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -20,6 +22,7 @@ const { openStore } = require("../server/store");
 const { curriculumMap } = require("../server/curriculum-map");
 const { openRemovalLedger } = require("../server/removal-ledger");
 const { createRemovalService } = require("../services/removal-ledger");
+const { bedrockModel, createInferenceServer } = require("../services/inference");
 
 const origin = "http://snapdly.example.test";
 const password = "synthetic-beach-test";
@@ -42,7 +45,7 @@ function paint(childId, endedAt, { complete = true, scene = 0, counts = {}, mism
   };
 }
 
-async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, remoteRemoval = false, emailPlusDelayMs } = {}) {
+async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, recommendGame, remoteRemoval = false, emailPlusDelayMs } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "snapdly-pilot-test-"));
   const file = join(dir, "pilot.sqlite");
   const options = { synthetic: true, ledgerPath: join(dir, "removal-ledger.sqlite"), emailPlusDelayMs };
@@ -61,7 +64,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, recommendGame, r
   const store = openStore(file, now, options);
   const worker = createDeliveryWorker(store.pilot, previewProvider(join(dir, "mail")));
   const server = makeServer({ store, origin, now, pilotProvider: null, runPilotJobs: false,
-    avatarMode: renderAvatar ? "sample" : "off", renderAvatar, recommendGame });
+    avatarMode: renderAvatar ? "sample" : "off", renderAvatar, interpretBrief, recommendGame });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
@@ -1077,6 +1080,75 @@ test("Game recommendation falls back to standard progression on unsupported or u
   assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, null);
   assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, null);
   assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, "readiness");
+});
+
+test("Ergo synthetic rehearsal serves caregiver briefs and adaptive recommendations", async t => {
+  const live = process.env.SNAPDLY_PILOT_LIVE_BEDROCK === "1";
+  const secret = randomBytes(32).toString("hex");
+  const seen = [];
+  const model = bedrockModel(process.env.SNAPDLY_BEDROCK_PYTHON || "python3", live ? undefined
+    : (_file, [_worker, kind], _options, done) => ({
+      stdin: new Writable({
+        write(chunk, _encoding, complete) {
+          const input = JSON.parse(chunk);
+          const result = kind === "brief"
+            ? { activityIndex: 0, option: input.observations[0].options.at(-1) }
+            : { recommendation: input.options[0] };
+          done(null, JSON.stringify(result));
+          complete();
+        }
+      })
+    }));
+  const gateway = createInferenceServer({ secret, syntheticTextOnly: true, async chooseText(kind, input, signal) {
+    seen.push({ kind, input });
+    try { return await model(kind, input, signal); }
+    catch (error) {
+      if (live) t.diagnostic(error.message);
+      throw error;
+    }
+  } });
+  gateway.listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(() => new Promise(resolve => gateway.close(resolve)));
+  const modelOrigin = `http://127.0.0.1:${gateway.address().port}`;
+  const { family, file } = await fixture(t, {
+    interpretBrief: localBriefInterpreter(modelOrigin, fetch, secret),
+    recommendGame: localGameRecommender(modelOrigin, fetch, secret)
+  });
+  const { caregiver, tablet, profiles: [child], householdId } = await family("ergo@example.test", ["Synthetic June"]);
+  const player = await tablet(child);
+  assert.equal((await player.request("/api/player/sync", {
+    attempts: [paint(child.id, terminal - 1000, { mismatch: true, hint: true })]
+  })).status, 200);
+  const reportPath = `/api/parent/live/${child.id}`;
+  let report = (await caregiver.request(reportPath)).result;
+  for (let i = 0; report.interpretation === "pending" && i < 80; i++) {
+    await wait(50);
+    report = (await caregiver.request(reportPath)).result;
+  }
+  assert.equal(report.interpretation, "ready");
+  assert.match(report.summary, /Paint by Number/);
+  const request = { activity: "sound-letter", round: 3, options: ["readiness"], childId: child.id,
+    evidence: { cleanBoards: 2, hints: 0, mistakes: 0, distinctTargets: 2 } };
+  assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, "readiness");
+  assert.deepEqual(seen.map(item => item.kind), ["brief", "recommendation"]);
+  assert.equal(seen[0].input.observations[0].activity, "paint");
+  assert.deepEqual(seen[1].input, {
+    activity: request.activity, round: request.round, options: request.options, evidence: request.evidence
+  });
+  assert.doesNotMatch(JSON.stringify(seen), new RegExp(`${child.id}|Synthetic June|ergo@example`));
+
+  const db = new DatabaseSync(file);
+  try { db.prepare("UPDATE households SET email = ? WHERE id = ?").run("existing@example.com", householdId); }
+  finally { db.close(); }
+  assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, null);
+  assert.equal((await caregiver.request(reportPath)).result.interpretation, "pending");
+  for (let i = 0; report.interpretation !== "unavailable" && i < 20; i++) {
+    await wait(25);
+    report = (await caregiver.request(reportPath)).result;
+  }
+  assert.equal(report.interpretation, "unavailable");
+  assert.equal(seen.length, 2);
 });
 
 test("Photo withdrawal preserves play and reports while core withdrawal and account removal purge report mail and old links", async t => {

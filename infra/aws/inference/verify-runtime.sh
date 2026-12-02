@@ -1,6 +1,28 @@
 #!/usr/bin/env bash
 # Exercise only synthetic input on an acceptance instance with the prepared image.
 set -euo pipefail
+if [[ ${1:-} == image-worker && $# -le 2 ]]; then
+  launcher=${2:-/opt/snapdly/bin/offline-image-worker}
+  "$launcher" /usr/bin/python3 - <<'PY'
+import errno
+import socket
+
+for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+    try:
+        sock = socket.socket(family, socket.SOCK_STREAM)
+    except OSError as error:
+        if error.errno != errno.EPERM:
+            raise
+    else:
+        sock.close()
+        raise SystemExit("The image worker could open a socket.")
+print("Image worker socket isolation passed.")
+PY
+  exit 0
+elif [[ $# != 0 ]]; then
+  echo 'Usage: verify-runtime.sh [image-worker [LAUNCHER]]' >&2
+  exit 2
+fi
 unit=snapdly-model.service
 systemctl is-active --quiet "$unit"
 test "$(wc -l < /proc/swaps)" -eq 1

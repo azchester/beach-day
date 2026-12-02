@@ -21,6 +21,8 @@ Start inference with the local synthetic renderer and constrained text selector.
 SNAPDLY_INFERENCE_MODE=synthetic node services/inference.js
 ```
 
+Use the [Ergo rehearsal](../infra/aws/bedrock/README.md#rehearse-progress-and-adaptive-play-with-ergo) to run the same caregiver brief and adaptive progression workflows against the zero-retention Bedrock project with synthetic gameplay.
+
 Start the relay in another terminal with the shared environment. Only addresses under a reserved `.test` domain are accepted in this mode.
 
 ```sh
@@ -60,9 +62,20 @@ The gateway accepts `SNAPDLY_OLLAMA_ORIGIN` and `SNAPDLY_OLLAMA_MODEL`. The orig
 
 An optional local worker uses a Stable Diffusion-compatible Diffusers image-to-image checkpoint and Torchvision DeepLabV3 person weights. Supply approved local safetensors weights and pin compatible `torch`, `torchvision`, `diffusers`, `transformers`, `accelerate`, `safetensors` and `Pillow` releases for the selected hardware. Test foreground isolation and illustration quality on synthetic photos first. [Diffusers image-to-image pipeline](https://huggingface.co/docs/diffusers/using-diffusers/img2img) · [Torchvision DeepLabV3 weights](https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.segmentation.deeplabv3_resnet50.html)
 
+On the Snapdly x86-64 Linux host that runs the inference gateway, build and install the offline image worker launcher. It applies an unprivileged seccomp filter before starting Python. The filter blocks new network sockets for the worker and its children. The gateway can still reach its local text model. Run the verification command as the gateway's service user. [Launcher source](../infra/aws/inference/offline-image-worker.c)
+
+```sh
+build_dir=$(mktemp -d)
+cc -std=c11 -O2 -Wall -Wextra -Werror infra/aws/inference/offline-image-worker.c -o "$build_dir/offline-image-worker"
+sudo install -D -o root -g root -m 0755 "$build_dir/offline-image-worker" /opt/snapdly/bin/offline-image-worker
+infra/aws/inference/verify-runtime.sh image-worker
+```
+
+Start the gateway from the repository root with the shared `SNAPDLY_INFERENCE_TOKEN` in its environment. This example selects CPU; select `cuda` on a provisioned host with a compatible GPU. Configure the app with `SNAPDLY_AVATARS=local`, `SNAPDLY_INFERENCE_ORIGIN=http://127.0.0.1:8769` and the same token.
+
 ```sh
 export SNAPDLY_OLLAMA_MODEL=YOUR_APPROVED_LOCAL_MODEL_TAG
-export SNAPDLY_IMAGE_COMMAND='["/opt/snapdly/model-env/bin/python","services/diffusers-avatar.py","--model","/opt/models/beach-illustrator","--person-weights","/opt/models/person-segmentation.pth","--device","cuda"]'
+export SNAPDLY_IMAGE_COMMAND='["/opt/snapdly/bin/offline-image-worker","/opt/snapdly/model-env/bin/python","services/diffusers-avatar.py","--model","/opt/models/beach-illustrator","--person-weights","/opt/models/person-segmentation.pth","--device","cpu"]'
 node services/inference.js
 ```
 

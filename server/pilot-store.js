@@ -1087,7 +1087,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   }
 
   return {
-    allowSoundFixtures: synthetic === true, submitEmailConsent, restrictBouncedConsent, curriculum,
+    synthetic: synthetic === true, allowSoundFixtures: synthetic === true, submitEmailConsent, restrictBouncedConsent, curriculum,
     drawings, account, registerHousehold, bindInvite, inviteMatches, setZone, issueAccountLink, consumeAccountLink,
     device, touch, selectChild, devices, revokeDevice,
     accountLink, enrollChild, pickerChildren, consent, describeChild, submitConsent, approveConsent, pendingConsents, pendingConsentForm,
