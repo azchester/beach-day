@@ -78,10 +78,16 @@ function settings(env = process.env) {
   }
   const inferenceOrigin = localOrigin(env.SNAPDLY_INFERENCE_ORIGIN, "SNAPDLY_INFERENCE_ORIGIN");
   const inferenceToken = env.SNAPDLY_INFERENCE_TOKEN;
-  if (inferenceOrigin && (typeof inferenceToken !== "string" || !/^[\x21-\x7e]{32,}$/.test(inferenceToken))) {
+  const avatarOrigin = localOrigin(env.SNAPDLY_AVATAR_ORIGIN, "SNAPDLY_AVATAR_ORIGIN") || inferenceOrigin;
+  if ((inferenceOrigin || avatarOrigin) && (typeof inferenceToken !== "string" || !/^[\x21-\x7e]{32,}$/.test(inferenceToken))) {
     throw new Error("Set SNAPDLY_INFERENCE_TOKEN to an ASCII token of at least 32 characters.");
   }
-  if (avatarMode === "local" && !inferenceOrigin) throw new Error("Local avatars require SNAPDLY_INFERENCE_ORIGIN.");
+  if (avatarMode === "local" && !avatarOrigin) throw new Error("Local avatars require SNAPDLY_INFERENCE_ORIGIN or SNAPDLY_AVATAR_ORIGIN.");
+  const avatarTimeout = env.SNAPDLY_AVATAR_RENDER_TIMEOUT_MS && Number(env.SNAPDLY_AVATAR_RENDER_TIMEOUT_MS);
+  const maxAvatarMinutes = enabled ? 40 : 19;
+  if (env.SNAPDLY_AVATAR_RENDER_TIMEOUT_MS && (!Number.isInteger(avatarTimeout) || avatarTimeout < 1 || avatarTimeout > maxAvatarMinutes * 60_000)) {
+    throw new Error(`SNAPDLY_AVATAR_RENDER_TIMEOUT_MS must be a positive integer of at most ${maxAvatarMinutes} minutes.`);
+  }
   const mailOrigin = localOrigin(env.SNAPDLY_MAIL_ORIGIN, "SNAPDLY_MAIL_ORIGIN");
   if (mailOrigin && !env.SNAPDLY_MAIL_TOKEN) throw new Error("Local mail requires SNAPDLY_MAIL_TOKEN.");
   const relayPreview = env.SNAPDLY_SYNTHETIC_MAIL_RELAY === "1";
@@ -120,7 +126,7 @@ function settings(env = process.env) {
       ledgerPath, remoteLedger, localRemovals, mailKey, inferenceOrigin, inferenceToken, emailPlusDelayMs
     } : null,
     avatar: {
-      mode: avatarMode, localOrigin: inferenceOrigin, localToken: inferenceToken
+      mode: avatarMode, localOrigin: avatarOrigin, localToken: inferenceToken, timeout: avatarTimeout || undefined
     },
     mail: {
       url: env.SMTP_URL,

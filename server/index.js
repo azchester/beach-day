@@ -149,13 +149,13 @@ function sendPng(res, image) {
   res.end(Buffer.from(image));
 }
 
-function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar,
+function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar, avatarTimeout,
   now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
   if (pilot && !pilot.allowSoundFixtures) require("../scripts/check-sound-approvals").checkSoundApprovals();
   const avatars = renderAvatar ? createAvatarDrafts({
-    render: renderAvatar, now, draftLifetime: pilot ? 24 * 60 * 60 * 1000 : undefined,
+    render: renderAvatar, now, renderTimeout: avatarTimeout, draftLifetime: pilot ? 24 * 60 * 60 * 1000 : undefined,
     canUse: pilot && (async childId => {
       await reconcileRemovals();
       return store.childExists(childId) && pilot.consent(childId, "photo") === "confirmed" && pilot.consent(childId, "core") === "confirmed";
@@ -625,6 +625,7 @@ async function main() {
     mailPreview: Boolean(config.mail.previewDir),
     avatarMode: config.avatar.mode,
     renderAvatar: avatarRenderer(config.avatar),
+    avatarTimeout: config.avatar.timeout,
     interpretBrief: localBriefInterpreter(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),
     chooseLesson: config.pilot && require("../services/lesson-bedrock").lessonBedrock(process.env),
     recommendGame: localGameRecommender(config.pilot?.inferenceOrigin, fetch, config.pilot?.inferenceToken),

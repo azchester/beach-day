@@ -14,6 +14,7 @@ const imageInputLimit = 2 * 1024 * 1024;
 const imageOutputLimit = 8 * 1024 * 1024;
 const textTimeout = 3500;
 const imageTimeout = 165_000;
+const sagemakerImageTimeout = 35 * 60_000;
 
 function offered(values, allowed) {
   if (!Array.isArray(values) || !values.length || values.length > allowed.length ||
@@ -70,7 +71,7 @@ function textOutput(kind, input, result) {
   return { recommendation };
 }
 
-function createInferenceServer({ secret, chooseText, renderImage, syntheticTextOnly = false }) {
+function createInferenceServer({ secret, chooseText, renderImage, syntheticTextOnly = false, avatarTimeout = imageTimeout }) {
   let textInFlight = 0;
   let imageInFlight = 0;
   return createServer(async (request, response) => {
@@ -89,7 +90,7 @@ function createInferenceServer({ secret, chooseText, renderImage, syntheticTextO
         imageInFlight++;
         let source, output, preview;
         try {
-          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(imageTimeout)]);
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(avatarTimeout)]);
           source = await readBytes(request, imageInputLimit);
           const image = sharp(source, { limitInputPixels: 1024 * 1024 });
           const metadata = await image.metadata();
@@ -258,8 +259,17 @@ if (require.main === module) {
     renderImage: env.SNAPDLY_IMAGE_COMMAND && imageProcess(JSON.parse(env.SNAPDLY_IMAGE_COMMAND))
   };
   if (bedrock) models.chooseText = bedrockModel(env.SNAPDLY_BEDROCK_PYTHON || "python3");
+  const sagemaker = env.SNAPDLY_IMAGE_BACKEND === "sagemaker";
+  if (sagemaker) {
+    if (synthetic || bedrock || models.renderImage) throw new Error("Choose one avatar renderer.");
+    models.renderImage = require("./sagemaker-avatar").sagemakerAvatar({
+      endpoint: env.SNAPDLY_SAGEMAKER_ENDPOINT, component: env.SNAPDLY_SAGEMAKER_COMPONENT, region: env.AWS_REGION
+    });
+  }
   if (!models.chooseText && !models.renderImage) throw new Error("Configure at least one local model.");
-  createInferenceServer({ secret, ...models, syntheticTextOnly: bedrock }).listen(bind, () => console.log("Inference gateway is ready."));
+  createInferenceServer({ secret, ...models, syntheticTextOnly: bedrock,
+    avatarTimeout: sagemaker ? sagemakerImageTimeout : imageTimeout
+  }).listen(bind, () => console.log("Inference gateway is ready."));
 }
 
 module.exports = { bedrockModel, createInferenceServer, imageProcess, ollamaModel, syntheticModels };

@@ -1,0 +1,8 @@
+# Install the matching CUDA builds of torch and torchvision first.
+accelerate==1.16.0
+diffusers==0.43.0
+huggingface-hub==2.5.0
+onnxruntime==1.32.0
+Pillow==13.0.0
+safetensors==0.8.0
+transformers==5.25.0
