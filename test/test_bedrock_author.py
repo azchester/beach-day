@@ -97,7 +97,13 @@ class BedrockAuthorTests(unittest.TestCase):
     def draft(self):
         return author.draft_curriculum(self.control, self.runtime, PROJECT_ID, PROMPT)
 
-    def test_synthetic_pilot_uses_verified_sonnet_for_both_text_workflows(self):
+    def test_synthetic_pilot_uses_verified_ergo_for_both_text_workflows(self):
+        self.control.get_inference_profile.return_value = {
+            "inferenceProfileId": author.ERGO_PROFILE,
+            "status": "ACTIVE",
+            "type": "SYSTEM_DEFINED",
+            "models": [{"modelArn": "arn:aws:bedrock:us-east-2::foundation-model/amazon.ergo-1.0"}],
+        }
         cases = [
             ("brief", {"observations": [{"activity": "paint", "options": ["assistance"]}]},
              {"activityIndex": 0, "option": "assistance"}),
@@ -106,17 +112,34 @@ class BedrockAuthorTests(unittest.TestCase):
         ]
         for kind, evidence, result in cases:
             with self.subTest(kind=kind):
-                self.runtime.converse.return_value["output"]["message"]["content"] = [{"text": json.dumps(result)}]
+                self.runtime.converse.return_value["output"]["message"]["content"] = [
+                    {"reasoningContent": {"text": "Excluded from the selection"}},
+                    {"text": "```json\n" + json.dumps(result) + "\n```"},
+                ]
                 self.assertEqual(pilot.select_option(self.control, self.runtime, PROJECT_ID, kind, evidence), result)
                 request = self.runtime.converse.call_args.kwargs
-                self.assertEqual(request["modelId"], author.SONNET_PROFILE)
+                self.assertEqual(request["modelId"], author.ERGO_PROFILE)
                 self.assertEqual(request["projectIdentifier"], PROJECT_ID)
+                self.assertEqual(request["inferenceConfig"], {"maxTokens": 2048})
+                self.assertEqual(request["additionalModelRequestFields"], {"reasoning_effort": "low"})
                 self.assertEqual(request["messages"], [{"role": "user", "content": [
                     {"text": json.dumps(evidence, separators=(",", ":"))}
                 ]}])
         self.assertEqual(self.control.get_project.call_count, 2)
         self.assertEqual(self.control.get_inference_profile.call_count, 2)
+        self.control.get_inference_profile.assert_called_with(inferenceProfileIdentifier=author.ERGO_PROFILE)
         self.assertEqual(self.control.get_model_invocation_logging_configuration.call_count, 2)
+
+    def test_ergo_pilot_rejects_non_us_destination_before_inference(self):
+        self.control.get_inference_profile.return_value = {
+            "inferenceProfileId": author.ERGO_PROFILE,
+            "status": "ACTIVE",
+            "type": "SYSTEM_DEFINED",
+            "models": [{"modelArn": "arn:aws:bedrock:eu-west-1::foundation-model/amazon.ergo-1.0"}],
+        }
+        with self.assertRaisesRegex(author.AuthoringError, "outside the approved destinations"):
+            pilot.select_option(self.control, self.runtime, PROJECT_ID, "brief", {})
+        self.runtime.converse.assert_not_called()
 
     def test_synthetic_pilot_fails_closed_on_logging_or_production(self):
         self.control.get_model_invocation_logging_configuration.return_value["loggingConfig"] = {}

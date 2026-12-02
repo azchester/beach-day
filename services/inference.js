@@ -227,8 +227,12 @@ function bedrockModel(python, run = execFile) {
   return (kind, input, signal) => new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const child = run(python, [worker, kind], { signal, killSignal: "SIGKILL", maxBuffer: 2048 },
-      (error, stdout) => {
-        if (error) return reject(new Error("Bedrock pilot inference is unavailable."));
+      (error, stdout, stderr) => {
+        if (error) {
+          // Keep worker output out of HTTP responses and expose only sanitized SDK diagnostics to the test.
+          const diagnostic = stderr?.match(/^Bedrock Converse failed \([A-Za-z0-9, -]{1,165}\)\.$/m)?.[0];
+          return reject(new Error(diagnostic || "Bedrock pilot inference is unavailable."));
+        }
         try { resolve(JSON.parse(stdout)); }
         catch { reject(new Error("Bedrock pilot inference returned invalid JSON.")); }
       });

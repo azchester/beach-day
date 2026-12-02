@@ -3,10 +3,11 @@
 import json
 import logging
 import os
+import re
 import sys
 
 from bedrock_author import (
-    AuthoringError, SONNET_PROFILE, aws_clients, converse_failure,
+    AuthoringError, ERGO_PROFILE, aws_clients, converse_failure,
     named_project, read_prompt, verify_configuration,
 )
 
@@ -27,25 +28,24 @@ INSTRUCTIONS = {
 
 
 def select_option(control, runtime, project_id, kind, evidence):
-    verify_configuration(control, project_id, model_id=SONNET_PROFILE)
+    verify_configuration(control, project_id, model_id=ERGO_PROFILE)
     try:
         response = runtime.converse(
-            modelId=SONNET_PROFILE,
+            modelId=ERGO_PROFILE,
             projectIdentifier=project_id,
             system=[{"text": INSTRUCTIONS[kind]}],
             messages=[{"role": "user", "content": [{"text": json.dumps(evidence, separators=(",", ":"))}]}],
-            inferenceConfig={"maxTokens": 96},
-            additionalModelRequestFields={
-                "thinking": {"type": "between_tools"},
-                "output_config": {"effort": "low"},
-            },
+            inferenceConfig={"maxTokens": 2048},
+            additionalModelRequestFields={"reasoning_effort": "low"},
         )
     except Exception as error:
         raise AuthoringError(converse_failure(error)) from None
     if response.get("stopReason") != "end_turn":
-        raise AuthoringError("Sonnet did not return a complete pilot selection.")
+        raise AuthoringError("Ergo did not return a complete pilot selection.")
     blocks = response.get("output", {}).get("message", {}).get("content", [])
-    return json.loads("".join(block["text"] for block in blocks if isinstance(block.get("text"), str)))
+    output = "".join(block["text"] for block in blocks if isinstance(block.get("text"), str)).strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", output, re.DOTALL)
+    return json.loads(fenced[1] if fenced else output)
 
 
 def main(args):

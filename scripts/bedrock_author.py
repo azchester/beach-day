@@ -10,10 +10,11 @@ import sys
 REGION = "us-east-1"
 NOVA_MICRO = "amazon.nova-micro-v1:0"
 SONNET_PROFILE = "us.anthropic.claude-sonnet-5-5"
-MODELS = {"nova-micro": NOVA_MICRO, "sonnet-5.5": SONNET_PROFILE}
-SONNET_DESTINATIONS = {
-    f"arn:aws:bedrock:{region}::foundation-model/anthropic.claude-sonnet-5-5"
-    for region in ("us-east-1", "us-east-2", "us-west-2")
+ERGO_PROFILE = "us.amazon.ergo-1.0"
+MODELS = {"nova-micro": NOVA_MICRO, "sonnet-5.5": SONNET_PROFILE, "ergo": ERGO_PROFILE}
+PROFILE_REGIONS = {
+    SONNET_PROFILE: ("us-east-1", "us-east-2", "us-west-2"),
+    ERGO_PROFILE: ("us-east-1", "us-east-2", "us-west-1", "us-west-2"),
 }
 MAX_PROMPT_BYTES = 64 * 1024
 
@@ -53,8 +54,8 @@ def verify_configuration(control, project_id, *, model_id=NOVA_MICRO):
         raise AuthoringError("Bedrock did not confirm the regional invocation logging configuration.")
     if logging_state.get("loggingConfig") is not None:
         raise AuthoringError("Curriculum authoring requires regional model invocation logging to be disabled.")
-    if model_id == SONNET_PROFILE:
-        verify_sonnet_profile(control)
+    if model_id in PROFILE_REGIONS:
+        verify_profile(control, model_id)
 
 
 def read_prompt(stream):
@@ -70,20 +71,25 @@ def read_prompt(stream):
     return prompt
 
 
-def verify_sonnet_profile(control):
+def verify_profile(control, model_id):
     try:
-        profile = control.get_inference_profile(inferenceProfileIdentifier=SONNET_PROFILE)
+        profile = control.get_inference_profile(inferenceProfileIdentifier=model_id)
     except Exception:
-        raise AuthoringError("Could not read the US Sonnet 5.5 profile. Check account access and role permissions.") from None
+        raise AuthoringError(f"Could not read the {model_id} profile. Check account access and role permissions.") from None
+    foundation_model_id = model_id.removeprefix("us.")
+    approved = {
+        f"arn:aws:bedrock:{region}::foundation-model/{foundation_model_id}"
+        for region in PROFILE_REGIONS[model_id]
+    }
     destinations = {model.get("modelArn") for model in profile.get("models", [])}
     if (
-        profile.get("inferenceProfileId") != SONNET_PROFILE
+        profile.get("inferenceProfileId") != model_id
         or profile.get("status") != "ACTIVE"
         or profile.get("type") != "SYSTEM_DEFINED"
         or not destinations
-        or not destinations <= SONNET_DESTINATIONS
+        or not destinations <= approved
     ):
-        raise AuthoringError("The US Sonnet 5.5 profile is inactive or routes outside the approved destinations.")
+        raise AuthoringError(f"The {model_id} profile is inactive or routes outside the approved destinations.")
 
 
 def converse_failure(error):
@@ -162,7 +168,7 @@ def aws_clients():
 def main(argv=None):
     parser = AuthoringParser(description=__doc__)
     parser.add_argument("--model", choices=MODELS, default="nova-micro",
-                        help="Select the authoring model. Sonnet 5.5 uses US cross-region inference.")
+                        help="Select the authoring model. Sonnet and Ergo use US cross-region inference.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="Verify Bedrock retention and logging without submitting a prompt.")
     commands.add_parser("curriculum", help="Read one general curriculum prompt from stdin and print the draft.")
@@ -178,6 +184,8 @@ def main(argv=None):
             verify_configuration(control, project_id, model_id=model_id)
             if model_id == SONNET_PROFILE:
                 print("The US Sonnet 5.5 inference profile is active and its destinations are approved.")
+            if model_id == ERGO_PROFILE:
+                print("The US Ergo 1.0 inference profile is active and its destinations are approved.")
             print("Bedrock project is active with retention set to none and regional invocation logging disabled.")
         else:
             prompt = read_prompt(sys.stdin.buffer)

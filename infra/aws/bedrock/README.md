@@ -2,7 +2,7 @@
 
 Use the workstation CLI to draft general lesson text for educator review. It sends one text prompt and prints the draft to stdout. The default is Amazon Nova Micro in Northern Virginia (`us-east-1`). The author can select Claude Sonnet 5.5 through its US inference profile after the account and role have access. Child photos, play history and individual reports belong in the pilot's local inference workflow. [Nova Micro model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html) · [Sonnet 5.5 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html) · [Local model setup](../README.md)
 
-The synthetic pilot can exercise caregiver progress briefs and adaptive play with the US Sonnet profile and zero-retention project. The gateway sends allowed lesson choices and counts from test gameplay. It checks returned choices against the same rules as local inference. [Synthetic pilot setup](#rehearse-progress-and-adaptive-play-with-sonnet)
+The synthetic pilot exercises caregiver progress briefs and adaptive play with the US Ergo profile and zero-retention project. The gateway sends allowed lesson choices and counts from test gameplay. It checks returned choices against the same rules as local inference. [Synthetic pilot setup](#rehearse-progress-and-adaptive-play-with-ergo)
 
 ## Start with a standalone Free account
 
@@ -111,9 +111,11 @@ printf '%s\n' 'In one sentence, tell a preschooler how to sort seashells by shap
 
 The metadata check verifies profile status and routing. A successful synthetic draft verifies actual inference access.
 
-## Rehearse progress and adaptive play with Sonnet
+## Rehearse progress and adaptive play with Ergo
 
-Use the activated US profile and the named project from the steps above. Run the app's two-workflow check from the repository root with Node.js 22.16 or newer and MFA-backed AWS credentials for the configured authoring role. The check creates a disposable synthetic household and exercises both the caregiver and player APIs. The Sonnet calls use credits at the normal inference rate.
+Use `us.amazon.ergo-1.0` with the named project from the steps above. Verify model availability and redeploy the existing stack with the same project ID and trusted principal. Append `EnableErgo=true` to the parameter overrides. The role update permits the US profile and its approved US destination model ARNs. [Ergo model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html)
+
+Run the app's two-workflow check from the repository root with Node.js 24 and MFA-backed AWS credentials for the configured authoring role. The check creates a disposable synthetic household and exercises both the caregiver and player APIs. The Ergo calls use credits at the normal inference rate.
 
 ```sh
 npm ci
@@ -121,18 +123,18 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r scripts/requirements-bedrock.txt
 export SNAPDLY_BEDROCK_PROJECT_ID=YOUR_PROJECT_ID
 export SNAPDLY_BEDROCK_ROLE_ARN=YOUR_ROLE_ARN
-.venv/bin/python scripts/bedrock_author.py --model sonnet-5.5 check
+.venv/bin/python scripts/bedrock_author.py --model ergo check
 
 SNAPDLY_SYNTHETIC=1 SNAPDLY_PILOT_LIVE_BEDROCK=1 \
   SNAPDLY_BEDROCK_PYTHON="$PWD/.venv/bin/python" \
-  node --test --test-name-pattern='Sonnet synthetic rehearsal' test/pilot-backend.test.js
+  node --test --test-name-pattern='Ergo synthetic rehearsal' test/pilot-backend.test.js
 ```
 
-For an interactive rehearsal, use a fresh database and test household from the [pilot operations guide](../../../docs/pilot-operations.md#synthetic-rehearsal). Start its inference gateway with Sonnet selected, using the same project, role and shared inference token.
+For an interactive rehearsal, use a fresh database and test household from the [pilot operations guide](../../../docs/pilot-operations.md#synthetic-rehearsal). Start its inference gateway with Ergo selected, using the same project, role and shared inference token.
 
 ```sh
 SNAPDLY_SYNTHETIC=1 SNAPDLY_INFERENCE_MODE=bedrock \
   SNAPDLY_BEDROCK_PYTHON="$PWD/.venv/bin/python" node services/inference.js
 ```
 
-The text gateway accepts Sonnet requests marked by the synthetic pilot for a reserved `.test` or `.invalid` household. The avatar endpoint uses the local synthetic renderer. The family pilot uses Snapdly-hosted inference for gameplay evidence and photos. Factual briefs and standard lesson progression are available when Sonnet times out or returns an unsupported choice. [Pilot privacy requirements](../../../docs/product-mvp.md#photo-and-profile-data)
+The text gateway accepts Ergo requests marked by the synthetic pilot for a reserved `.test` or `.invalid` household. The avatar endpoint uses the local synthetic renderer. The family pilot uses Snapdly-hosted inference for gameplay evidence and photos. Factual briefs and standard lesson progression are available when Ergo times out or returns an unsupported choice. [Pilot privacy requirements](../../../docs/product-mvp.md#photo-and-profile-data)

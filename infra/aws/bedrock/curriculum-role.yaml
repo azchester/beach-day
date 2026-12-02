@@ -1,5 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Workstation role for text-only curriculum authoring in a named us-east-1 Bedrock project.
+Description: Workstation role for text-only curriculum authoring and synthetic pilot inference in a named Bedrock project.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   ProjectId:
@@ -16,16 +20,28 @@ Parameters:
     Description: Allow the US Sonnet 5.5 profile after verifying model entitlement.
     Default: 'false'
     AllowedValues: ['false', 'true']
+  EnableErgo:
+    Type: String
+    Description: Allow the US Ergo 1.0 profile for the synthetic pilot.
+    Default: 'false'
+    AllowedValues: ['false', 'true']
 
 Conditions:
   TrustsIamUser: !Equals
     - !Select [0, !Split ['/', !Select [5, !Split [':', !Ref TrustedPrincipalArn]]]]
     - user
   SonnetEnabled: !Equals [!Ref EnableSonnet55, 'true']
+  ErgoEnabled: !Equals [!Ref EnableErgo, 'true']
 
 Resources:
   CurriculumRole:
     Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Scope curriculum authoring and synthetic pilot inference to a named zero-retention project.
+        must:
+          - Require MFA for the trusted IAM user.
+          - Use explicit US inference profiles and destination model ARNs.
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -74,6 +90,10 @@ Resources:
                         - SonnetEnabled
                         - !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.anthropic.claude-sonnet-5-5'
                         - !Ref AWS::NoValue
+                      - !If
+                        - ErgoEnabled
+                        - !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
+                        - !Ref AWS::NoValue
               - !If
                 - SonnetEnabled
                 - Sid: ReadSonnetProfile
@@ -103,6 +123,38 @@ Resources:
                   Condition:
                     ArnEquals:
                       bedrock:InferenceProfileArn: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.anthropic.claude-sonnet-5-5'
+                - !Ref AWS::NoValue
+
+              - !If
+                - ErgoEnabled
+                - Sid: ReadErgoProfile
+                  Effect: Allow
+                  Action: bedrock:GetInferenceProfile
+                  Resource: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
+                - !Ref AWS::NoValue
+              - !If
+                - ErgoEnabled
+                - Sid: InvokeErgoProfileInProject
+                  Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
+                  Condition:
+                    ArnEquals:
+                      bedrock:ProjectArn: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:project/${ProjectId}'
+                - !Ref AWS::NoValue
+              - !If
+                - ErgoEnabled
+                - Sid: RouteErgoThroughUSProfile
+                  Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource:
+                    - 'arn:aws:bedrock:us-east-1::foundation-model/amazon.ergo-1.0'
+                    - 'arn:aws:bedrock:us-east-2::foundation-model/amazon.ergo-1.0'
+                    - 'arn:aws:bedrock:us-west-1::foundation-model/amazon.ergo-1.0'
+                    - 'arn:aws:bedrock:us-west-2::foundation-model/amazon.ergo-1.0'
+                  Condition:
+                    ArnEquals:
+                      bedrock:InferenceProfileArn: !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
                 - !Ref AWS::NoValue
 
 Outputs:

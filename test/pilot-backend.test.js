@@ -1082,7 +1082,7 @@ test("Game recommendation falls back to standard progression on unsupported or u
   assert.equal((await player.request("/api/player/recommendation", request)).result.recommendation, "readiness");
 });
 
-test("Sonnet synthetic rehearsal serves caregiver briefs and adaptive recommendations", async t => {
+test("Ergo synthetic rehearsal serves caregiver briefs and adaptive recommendations", async t => {
   const live = process.env.SNAPDLY_PILOT_LIVE_BEDROCK === "1";
   const secret = randomBytes(32).toString("hex");
   const seen = [];
@@ -1099,9 +1099,13 @@ test("Sonnet synthetic rehearsal serves caregiver briefs and adaptive recommenda
         }
       })
     }));
-  const gateway = createInferenceServer({ secret, syntheticTextOnly: true, chooseText(kind, input, signal) {
+  const gateway = createInferenceServer({ secret, syntheticTextOnly: true, async chooseText(kind, input, signal) {
     seen.push({ kind, input });
-    return model(kind, input, signal);
+    try { return await model(kind, input, signal); }
+    catch (error) {
+      if (live) t.diagnostic(error.message);
+      throw error;
+    }
   } });
   gateway.listen(0, "127.0.0.1");
   await once(gateway, "listening");
@@ -1111,7 +1115,7 @@ test("Sonnet synthetic rehearsal serves caregiver briefs and adaptive recommenda
     interpretBrief: localBriefInterpreter(modelOrigin, fetch, secret),
     recommendGame: localGameRecommender(modelOrigin, fetch, secret)
   });
-  const { caregiver, tablet, profiles: [child], householdId } = await family("sonnet@example.test", ["Synthetic June"]);
+  const { caregiver, tablet, profiles: [child], householdId } = await family("ergo@example.test", ["Synthetic June"]);
   const player = await tablet(child);
   assert.equal((await player.request("/api/player/sync", {
     attempts: [paint(child.id, terminal - 1000, { mismatch: true, hint: true })]
@@ -1132,7 +1136,7 @@ test("Sonnet synthetic rehearsal serves caregiver briefs and adaptive recommenda
   assert.deepEqual(seen[1].input, {
     activity: request.activity, round: request.round, options: request.options, evidence: request.evidence
   });
-  assert.doesNotMatch(JSON.stringify(seen), new RegExp(`${child.id}|Synthetic June|sonnet@example`));
+  assert.doesNotMatch(JSON.stringify(seen), new RegExp(`${child.id}|Synthetic June|ergo@example`));
 
   const db = new DatabaseSync(file);
   try { db.prepare("UPDATE households SET email = ? WHERE id = ?").run("existing@example.com", householdId); }
