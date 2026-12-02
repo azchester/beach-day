@@ -1,8 +1,23 @@
 # Installed tablet verification
 
-The synthetic backend selected live Bedrock strategies in AWS CloudShell on December 2. Installed app runs below exercised the local teaching fallback. [Live decisions and measured latency](activity-tutor-verification.md#live-teaching-rehearsal-and-operational-controls)
+## Physical iPad Paint by Number
 
-On December 2, 2026, the activity and tutor build based on `bf67308` ran on the Android 17 Pixel Tablet emulator and the iPad Pro 11-inch (M5) iPadOS 27.2 simulator. The apps used separate invited synthetic households with approved core consent, default avatars, a loopback HTTPS backend, temporary SQLite storage and file-only mail. Xcode 27.2 built the iPad app. The Android debug build used API 37 and a test-only CA. All hardware used for these runs was simulated.
+**Passed on December 2, 2026.** On an iPad mini (6th generation) running iPadOS 27.2.1, the tester tapped **Show me** and confirmed that **Match the mark** opened on the Sun board. Xcode installed the development-signed App scheme, version 1.0 (1), from commit `d51a892`.
+
+The app bundled the private HTTPS origin for an isolated synthetic backend with its own SQLite database and file-only preview mail. The player API confirmed `tutor=true` and `remoteTeaching=true` for Sunny under the current `snapdly-pilot-2` core consent. Before installation, a separate synthetic household received a model decision from the same backend using the curriculum role and `us.amazon.ergo-1.0` in `us-east-1`. [Bedrock configuration and CloudShell rehearsal](activity-tutor-verification.md#live-teaching-rehearsal-and-operational-controls)
+
+On each fresh Sun board, the tester selected pot **2**, tapped two different untouched regions marked **5**, then tapped **Show a match** and left the board still. Both requests were eligible for `match-mark` and `compare-marks`.
+
+| iPad attempt | Decision source | Strategy | Reason | Server latency | On the iPad |
+| --- | --- | --- | --- | ---: | --- |
+| First Sun board | `unavailable` | `continue` | `ordinary_practice` | 1,954 ms | The request timed out. Play continued without an offer. |
+| Fresh Sun board | `model` | `match-mark` | `repeated_error` | 1,645 ms | **Show me** opened **Match the mark**. |
+
+The app recorded the second offer as `offered`, `accepted` and `delivered`. After **Keep playing**, the tester selected pot **5** and filled a third untouched **5**. The saved board recorded a correct first response on that region with no cue.
+
+## Simulator and emulator verification
+
+On December 2, 2026, the activity and tutor build based on `bf67308` ran on the Android 17 Pixel Tablet emulator and the iPad Pro 11-inch (M5) iPadOS 27.2 simulator. The apps used separate invited synthetic households with approved core consent, default avatars, a loopback HTTPS backend, temporary SQLite storage and file-only mail. Xcode 27.2 built the iPad app. The Android debug build used API 37 and a test-only CA.
 
 | Flow | Observed result |
 | --- | --- |
@@ -22,7 +37,7 @@ The reproducible Android harness is `test/android-paint.cjs`. Follow the install
 
 The Paint, Sound and Sand results above establish installed simulator and emulator behavior for the exercised scenarios. Representative child handwriting, stylus behavior on physical hardware, device latency and public distribution require separate evidence.
 
-## Final debug builds
+### Final debug builds
 
 After the consent, free-play and cache changes, Gradle and Xcode rebuilt the apps and both installed on the dedicated tablets. All 508 generated web assets matched byte for byte inside the APK and the iPad app. The final emulator APK had SHA-256 `37ed3c2adfcea18df57b61ccc20aa193458ab619874423c98006a57b9b566004`. The shared web manifest had SHA-256 `1563c8bd18bfa25988de6bac08b196ca3427482a1c547049be7449c7b109dff0`, calculated from sorted relative paths, a zero byte and each file's binary SHA-256 digest.
 
@@ -32,4 +47,4 @@ Both installed apps connected to a restarted local backend with separate, newly 
 
 Run `npm run tablet:sync` after editing the web assets. The bundler copies the authored files to `mobile/www` and Capacitor copies them into the Android and iOS projects. All three copies are generated and Git-ignored. The baseline build already includes all root game scripts, styles and non-marketing assets. This change uses that path for the engine, lesson client, Sand Letters worker, content, sounds and stylesheet.
 
-Set `SNAPDLY_API_ORIGIN` to the intended HTTPS backend while building. The default is the example host `https://pilot.example.test`. The simulator and emulator used a private loopback origin. The Android fixture added the private CA to a temporary debug-only copy of the native project. Device signing, store installation and production certificate trust remain release checks. No physical iPad or Android tablet was attached during the December 2 device inventory.
+Set `SNAPDLY_API_ORIGIN` to the intended HTTPS backend while building. The default is the example host `https://pilot.example.test`. The simulator and emulator used a private loopback origin. The Android fixture added the private CA to a temporary debug-only copy of the native project. The physical iPad used a trusted private HTTPS endpoint. Physical Android testing, distribution signing, store installation and production certificate trust remain release checks.
