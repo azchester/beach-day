@@ -1,6 +1,6 @@
 # Bedrock for curriculum authors
 
-Use the workstation CLI to draft general lesson text for educator review. It sends one text prompt and prints the draft to stdout. The default is Amazon Nova Micro in Northern Virginia (`us-east-1`). The author can select Claude Haiku 5.5 through its US inference profile after the account and role have access. Child photos, play history and individual reports belong in the pilot's local inference workflow. [Nova Micro model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html) · [Haiku 5.5 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html) · [Local model setup](../README.md)
+Use the workstation CLI to draft general lesson text for educator review. It sends one text prompt and prints the draft to stdout. The default is Amazon Nova Micro in Northern Virginia (`us-east-1`). The author can select Claude Sonnet 5.5 through its US inference profile after the account and role have access. Child photos, play history and individual reports belong in the pilot's local inference workflow. [Nova Micro model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html) · [Sonnet 5.5 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html) · [Local model setup](../README.md)
 
 ## Start with a standalone Free account
 
@@ -86,25 +86,25 @@ printf '%s\n' 'Draft a three-step preschool lesson about sorting seashells by sh
 
 `check` reads the AWS settings without invoking a model. Each `curriculum` call repeats the checks and includes the verified project ID in the Converse request. The example prompt exercises model access and incurs an on-demand inference charge. Review drafts before adding them to the curriculum. Bedrock ZDR covers inference content. Shell history, terminal capture, and files an author chooses to save have their own retention. [Converse API](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html)
 
-## Use Claude Haiku 5.5
+## Use Claude Sonnet 5.5
 
-Haiku 5.5 on `bedrock-runtime` uses the US profile `us.anthropic.claude-haiku-5-5`. From Northern Virginia, AWS documents destinations in Northern Virginia, Ohio, and Oregon. AWS bills Haiku 5.5 through Marketplace. Check the existing account entitlement before enabling the role policy. The author role has no Marketplace purchase permissions. [Haiku 5.5 routing and billing](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html) · [Model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
+Sonnet 5.5 on `bedrock-runtime` uses the US profile `us.anthropic.claude-sonnet-5-5`. From Northern Virginia, AWS documents destinations in Northern Virginia, Ohio, and Oregon. AWS bills Sonnet 5.5 through Marketplace. Check the existing account entitlement before enabling the role policy. The author role has no Marketplace purchase permissions. [Sonnet 5.5 routing and billing](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html) · [Model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html)
 
 ```sh
 aws bedrock get-foundation-model-availability --region us-east-1 \
-  --model-id anthropic.claude-haiku-5-5 \
+  --model-id anthropic.claude-sonnet-5-5 \
   --query '{authorization:authorizationStatus,entitlement:entitlementAvailability,region:regionAvailability,agreement:agreementAvailability.status}'
 aws bedrock get-inference-profile --region us-east-1 \
-  --inference-profile-identifier us.anthropic.claude-haiku-5-5 \
+  --inference-profile-identifier us.anthropic.claude-sonnet-5-5 \
   --query '{status:status,models:models}'
 ```
 
-Once the account has access, redeploy the existing stack using the same project ID and trusted principal. Append `EnableHaiku55=true` to the `--parameter-overrides` list above. The role update permits the one US profile and its documented destination model ARNs. Each Haiku run checks the profile alongside project retention and source-region logging. [Regional IAM requirements](https://docs.aws.amazon.com/bedrock/latest/userguide/geographic-cross-region-inference.html)
+Once the account has access, redeploy the existing stack using the same project ID and trusted principal. Append `EnableSonnet55=true` to the `--parameter-overrides` list above. The role update permits the one US profile and its documented destination model ARNs. Each Sonnet run checks the profile alongside project retention and source-region logging. [Regional IAM requirements](https://docs.aws.amazon.com/bedrock/latest/userguide/geographic-cross-region-inference.html)
 
 ```sh
-python scripts/bedrock_author.py --model haiku-5.5 check
+python scripts/bedrock_author.py --model sonnet-5.5 check
 printf '%s\n' 'In one sentence, tell a preschooler how to sort seashells by shape.' |
-  python scripts/bedrock_author.py --model haiku-5.5 curriculum
+  python scripts/bedrock_author.py --model sonnet-5.5 curriculum
 ```
 
 The metadata check verifies profile status and routing. A successful synthetic draft verifies actual inference access.

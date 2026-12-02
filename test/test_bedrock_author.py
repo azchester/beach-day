@@ -82,10 +82,10 @@ class BedrockAuthorTests(unittest.TestCase):
             "ResponseMetadata": {"HTTPStatusCode": 200},
         }
         self.control.get_inference_profile.return_value = {
-            "inferenceProfileId": "us.anthropic.claude-haiku-5-5",
+            "inferenceProfileId": "us.anthropic.claude-sonnet-5-5",
             "status": "ACTIVE",
             "type": "SYSTEM_DEFINED",
-            "models": [{"modelArn": "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-5-5"}],
+            "models": [{"modelArn": "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-5-5"}],
         }
         self.runtime.converse.return_value = {
             "stopReason": "end_turn",
@@ -144,28 +144,28 @@ class BedrockAuthorTests(unittest.TestCase):
         self.assertEqual(output.strip(), DRAFT)
         self.assertEqual(diagnostics, "")
 
-    def test_haiku_uses_the_us_profile_in_the_verified_project(self):
-        status, output, diagnostics = self.run_cli("--model", "haiku-5.5", "curriculum")
+    def test_sonnet_uses_the_us_profile_in_the_verified_project(self):
+        status, output, diagnostics = self.run_cli("--model", "sonnet-5.5", "curriculum")
         self.assertEqual((status, output.strip(), diagnostics), (0, DRAFT, ""))
         self.control.get_inference_profile.assert_called_once_with(
-            inferenceProfileIdentifier="us.anthropic.claude-haiku-5-5",
+            inferenceProfileIdentifier="us.anthropic.claude-sonnet-5-5",
         )
         request = self.runtime.converse.call_args.kwargs
-        self.assertEqual(request["modelId"], "us.anthropic.claude-haiku-5-5")
+        self.assertEqual(request["modelId"], "us.anthropic.claude-sonnet-5-5")
         self.assertEqual(request["projectIdentifier"], PROJECT_ID)
         self.assertEqual(request["messages"], [{"role": "user", "content": [{"text": PROMPT}]}])
 
-    def test_haiku_check_validates_routing_without_invoking(self):
-        status, output, diagnostics = self.run_cli("--model", "haiku-5.5", "check")
+    def test_sonnet_check_validates_routing_without_invoking(self):
+        status, output, diagnostics = self.run_cli("--model", "sonnet-5.5", "check")
         self.assertEqual(status, 0)
-        self.assertIn("Haiku 5.5 inference profile is active", output)
+        self.assertIn("Sonnet 5.5 inference profile is active", output)
         self.assertEqual(diagnostics, "")
         self.runtime.converse.assert_not_called()
 
-    def test_haiku_rejects_unapproved_destinations_before_sending_text(self):
+    def test_sonnet_rejects_unapproved_destinations_before_sending_text(self):
         profile = self.control.get_inference_profile.return_value
-        profile["models"].append({"modelArn": "arn:aws:bedrock:eu-west-1::foundation-model/anthropic.claude-haiku-5-5"})
-        status, output, diagnostics = self.run_cli("--model", "haiku-5.5", "curriculum")
+        profile["models"].append({"modelArn": "arn:aws:bedrock:eu-west-1::foundation-model/anthropic.claude-sonnet-5-5"})
+        status, output, diagnostics = self.run_cli("--model", "sonnet-5.5", "curriculum")
         self.assertEqual((status, output), (1, ""))
         self.assertIn("outside the approved destinations", diagnostics)
         self.runtime.converse.assert_not_called()
