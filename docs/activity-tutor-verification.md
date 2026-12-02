@@ -35,7 +35,15 @@ aws sts get-caller-identity --query Arn --output text
 SNAPDLY_LIVE_LESSON_TEST=1 node --test --test-name-pattern='Live Bedrock strategy' test/pilot-backend.test.js
 ```
 
-The live check requires a model-sourced answer for Paint and for each of the two Sound histories. A disabled, timed-out or discarded answer fails the rehearsal. The approved continue choice passes. The [installed Android fixture](../test/android-paint.cjs) can exercise the same route using `SNAPDLY_TEST_LESSON=live`. Live Bedrock acceptance is pending authentication as the authorized IAM user.
+On December 2 the live check passed in AWS CloudShell using commit `bbf9e80`. The Snapdly author IAM user assumed the curriculum role in Northern Virginia. The application verified the named project's active status, zero retention, disabled regional invocation logging and the active US Ergo inference profile. Each result passed the server's eligible-strategy and reason checks.
+
+| Synthetic history | Model-selected strategy | Reason | End-to-end server decision time |
+| --- | --- | --- | --- |
+| Paint, repeated mismatches | `match-mark` | `repeated_error` | 1,330 ms |
+| Sound Hunt, prior independent picture matches | `model-example` | `repeated_error` | 1,132 ms |
+| Sound Hunt, earlier unsuccessful bridge and repeated M distractor | `model-example` | `repeated_error` | 1,469 ms |
+
+Each case required a model-sourced answer. A disabled, timed-out or discarded answer fails the rehearsal. The approved continue choice passes. The [installed Android fixture](../test/android-paint.cjs) can exercise the same route using `SNAPDLY_TEST_LESSON=live`. The installed-device run used a local backend and verified the ordinary-play fallback. A live selection delivered end to end on an installed device remains open.
 
 Existing core approvals recorded under the earlier notice keep local practice, progress and reports. Sending a teaching request requires the current confirmed notice and its recorded authorization for Bedrock. A legacy approval by itself leaves remote teaching off.
 
@@ -47,5 +55,5 @@ For a routing or validation incident, set `SNAPDLY_TUTOR_REMOTE=off` on the app 
 | --- | --- |
 | Curriculum and content | Sign off on each of the 127 Sound Hunt picture/audio pairs and 26 letter cues. The checked-in approval manifest has zero approved entries. Review handwriting accuracy and abstentions on representative child-produced capitals. |
 | Mobile QA | Exercise touch, stylus, accessibility, audio, process death and sync on physical iPad and Android hardware. Measure the 50 ms p95 local-selection target on the oldest supported device. |
-| Inference and privacy | Complete the signed live role/project rehearsal and installed Paint demonstration. Review current disclosures, consent and processor settings before family use. Test production removal and restore under the existing operations plan. |
+| Inference and privacy | Complete the installed Paint demonstration against an authenticated, reachable live backend. Review current disclosures, consent and processor settings before family use. Test production removal and restore under the existing operations plan. |
 | Release and operations | Assign named release owners. Verify production mail and operator coverage, signing, store review, the reviewer household, public deletion path and an invited family's install through the distribution channels. |

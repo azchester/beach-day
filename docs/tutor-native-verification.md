@@ -1,5 +1,7 @@
 # Installed tablet verification
 
+The synthetic backend selected live Bedrock strategies in AWS CloudShell on December 2. Installed app runs below exercised the local teaching fallback. [Live decisions and measured latency](activity-tutor-verification.md#live-teaching-rehearsal-and-operational-controls)
+
 On December 2, 2026, the activity and tutor build based on `bf67308` ran on the Android 17 Pixel Tablet emulator and the iPad Pro 11-inch (M5) iPadOS 27.2 simulator. The apps used separate invited synthetic households with approved core consent, default avatars, a loopback HTTPS backend, temporary SQLite storage and file-only mail. Xcode 27.2 built the iPad app. The Android debug build used API 37 and a test-only CA. All hardware used for these runs was simulated.
 
 | Flow | Observed result |
