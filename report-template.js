@@ -169,11 +169,11 @@
         const notes = [];
         if (!finished || visits || minutes) notes.push(count(visits, "visit") + " · " + duration + " of foreground time");
         if (finished) notes.push("Finished a page.");
-        return { title, notes, observations: [], nextStep: activity.nextStep };
+        return { activity: activity.activity, title, notes, observations: [], nextStep: activity.nextStep };
       }
       const trend = Object.hasOwn(activity, "trend") ? activity.trend : activity.activity === "paint" && paintTrend(observations);
       return {
-        title, notes:practiceNotes(activity), skill: activity.skill || (activity.activity === "paint" ? "Visually matching identical marks" : null),
+        activity: activity.activity, title, notes: practiceNotes(activity), skill: activity.skill || (activity.activity === "paint" ? "Visually matching identical marks" : null),
         observations: observations.map(row => ({
           title: dateLabel(row.playDate) + " · " + (statuses[row.outcome] || "Played"),
           detail: observationText(activity.activity, row), progression: row.progression

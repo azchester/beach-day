@@ -32,7 +32,7 @@ const staticFiles = new Set([
   "lesson-engine.js","lesson-client.js","activity-teaching.js","sand-letters.js","sand-letters-ui.js","sand-letters-worker.js","sand-letters-content.js","sand-letters-model.js","sand-letters.css",
   "brand.css", "themes.css", "themes.js",
   "curriculum-ui.js",
-  "family-picnic.js", "family-picnic.css", "styles.css", "family.css", "report.css", "report-template.js", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
+  "family-picnic.js", "family-picnic.css", "styles.css", "family.css", "report.css", "portal.css", "report-template.js", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
   "puzzle-art.js", "puzzle-layout.js", "menu.js", "paint-layouts.js", "paint.js", "crayon.js", "kid.js", "sound.js", "favicon.ico",
   "pilot.js", "paint-progress.js", "portal.js", "picnic.js", "picnic-ui.js", "picnic.css", "sound-hunt.js",
   "sound-hunt-ui.js", "sound-hunt-approvals.js", "sound-hunt-content.js", "sound-hunt.css", "pilot-games.js", "crayon-downloads.js",
