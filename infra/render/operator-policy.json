@@ -1,0 +1,6 @@
+{
+  "serviceUser": "snapdly",
+  "staff": {
+    "aaronchester": { "uid": 12003, "roles": ["invites"] }
+  }
+}

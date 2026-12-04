@@ -21,3 +21,6 @@
 !/infra/render/nginx.conf.template
 !/infra/render/readiness.js
 !/infra/render/start.sh
+!/infra/render/snapdly-operator
+!/infra/render/operator-policy.json
+!/infra/render/check-avatar.js

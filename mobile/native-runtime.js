@@ -20,7 +20,7 @@
     }));
     const headers = Object.fromEntries(new Headers(options.headers));
     headers.Origin = backend.origin;
-    if (url.pathname === "/api/auth/pair" || url.pathname === "/api/auth/synthetic") {
+    if (["/api/auth/start", "/api/auth/pair", "/api/auth/synthetic"].includes(url.pathname)) {
       // The native HTTP client's default agent can omit the tablet platform.
       headers["User-Agent"] = navigator.userAgent;
     }
@@ -39,7 +39,7 @@
       const rejected = [401, 403].includes(result.status);
       const signedOut = url.pathname === "/api/session" && result.status === 200 &&
         (typeof result.data === "string" ? JSON.parse(result.data) : result.data)?.signedIn === false;
-      if (signedOut || result.headers?.["set-cookie"] || (url.pathname === "/api/player/state" && rejected)) {
+      if (signedOut || (url.pathname === "/api/auth/start" && result.status === 200) || result.headers?.["set-cookie"] || (url.pathname === "/api/player/state" && rejected)) {
         await session.persistSession({ clear: signedOut || url.pathname === "/api/logout" || rejected });
       }
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import Capacitor
+import GoogleSignIn
 import CryptoKit
 import Security
 import UniformTypeIdentifiers
@@ -14,8 +15,69 @@ public struct CapacitorView: UIViewControllerRepresentable {
 
 final class SnapdlyBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(SnapdlyGoogleSignIn())
         bridge?.registerPluginInstance(SnapdlyQueueCipher())
         bridge?.registerPluginInstance(SnapdlyDrawingExport())
+    }
+}
+
+@objc(SnapdlyGoogleSignIn)
+final class SnapdlyGoogleSignIn: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "SnapdlyGoogleSignIn"
+    let jsName = "SnapdlyGoogleSignIn"
+    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "signIn", returnType: CAPPluginReturnPromise)]
+
+    @objc func signIn(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let presenter = self.bridge?.viewController,
+                  let key = Bundle.main.object(forInfoDictionaryKey: "SnapdlyFirebaseApiKey") as? String,
+                  let backend = self.getConfig().getString("backendOrigin") else {
+                call.reject("Google sign-in is unavailable.")
+                return
+            }
+            do {
+                let google = GIDSignIn.sharedInstance
+                let account = try await google.signIn(withPresenting: presenter).user
+                defer { google.signOut() }
+                guard let credential = account.idToken?.tokenString else {
+                    call.reject("Google could not verify this account.")
+                    return
+                }
+                // Exchange the Google credential for the Firebase ID token accepted by Snapdly.
+                var endpoint = URLComponents(string: "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp")!
+                endpoint.queryItems = [URLQueryItem(name: "key", value: key)]
+                var request = URLRequest(url: endpoint.url!)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+                request.httpBody = try JSONEncoder().encode(FirebaseRequest(
+                    postBody: "providerId=google.com&id_token=" + credential, requestUri: backend))
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200,
+                      let token = try? JSONDecoder().decode(FirebaseResponse.self, from: data).idToken,
+                      !token.isEmpty else {
+                    call.reject("Firebase could not complete Google sign-in. Please try again.")
+                    return
+                }
+                call.resolve(["idToken": token])
+            } catch {
+                if (error as NSError).domain == kGIDSignInErrorDomain && (error as NSError).code == GIDSignInError.canceled.rawValue {
+                    call.reject("Google sign-in was canceled.")
+                } else {
+                    call.reject("Google sign-in could not finish. Check your connection and try again.")
+                }
+            }
+        }
+    }
+
+    private struct FirebaseRequest: Encodable {
+        let postBody: String
+        let requestUri: String
+        let returnSecureToken = true
+    }
+
+    private struct FirebaseResponse: Decodable {
+        let idToken: String
     }
 }
 

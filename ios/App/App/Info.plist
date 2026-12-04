@@ -2,6 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>GIDClientID</key>
+	<string>412052199067-8k9eqpot6r3khhg1haeq48bb8mm9rdfj.apps.googleusercontent.com</string>
+	<key>SnapdlyFirebaseApiKey</key>
+	<string>AIzaSyAZYy5JwPiwOcKZfc0bOQC_f47c7RK7vO4</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array><string>com.googleusercontent.apps.412052199067-8k9eqpot6r3khhg1haeq48bb8mm9rdfj</string></array>
+		</dict>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

@@ -44,6 +44,8 @@
   const avatarStatus = byId("avatar-status");
   const portal = window.SnapdlyPortal?.createPortal({ api, run, refresh, message, childName, action });
   const nativeBackend = window.SnapdlyNative && document.querySelector('meta[name="snapdly-backend"]')?.content;
+  const ipadGoogle = nativeBackend && window.Capacitor?.getPlatform() === "ios"
+    && window.Capacitor.isPluginAvailable("SnapdlyGoogleSignIn");
   if (window.SnapdlyNative) document.querySelector(".discover-link").hidden = true;
 
   function isTablet() {
@@ -616,7 +618,7 @@
       byId("back-to-sign-in").href = "/" + (invite ? location.hash : "");
       byId("connect-providers").replaceChildren(...providers.map(({ id, label }) => {
         const button = document.createElement("button");
-        button.className = "btn";
+        button.className = "btn google-sign-in";
         button.type = "submit";
         button.value = id;
         button.textContent = "Continue with " + label;
@@ -636,12 +638,12 @@
     byId("existing-account").hidden = !invite;
     byId("report-sign-in-note").hidden = !window.SnapdlyPortal?.reportPath();
     byId("sso-unavailable").hidden = available;
-    byId("start-pairing").hidden = !nativeBackend || !available;
+    byId("start-pairing").hidden = !nativeBackend || ipadGoogle || !available;
     const connectLink = byId("connect-tablet");
     connectLink.href = "/?connect=1" + (invite ? location.hash : "");
     connectLink.hidden = Boolean(nativeBackend) || !available;
-    byId("account-providers").replaceChildren(...(nativeBackend ? [] : providers.map(({ id, label, enabled }) => {
-      const button = action("Continue with " + label, "btn", event => run(event.currentTarget, () => startSso(id)));
+    byId("account-providers").replaceChildren(...(nativeBackend && !ipadGoogle ? [] : providers.map(({ id, label, enabled }) => {
+      const button = action("Continue with " + label, "btn google-sign-in", event => run(event.currentTarget, () => startSso(id)));
       button.disabled = !enabled;
       return button;
     })));
@@ -652,12 +654,19 @@
   async function startSso(provider, pairing) {
     const returnTo = window.SnapdlyPortal?.reportPath() ? location.pathname
       : query.has("view") ? "/?view=" + query.get("view") : "/";
-    const idToken = await googleSignIn();
+    const idToken = ipadGoogle
+      ? (await window.Capacitor.Plugins.SnapdlyGoogleSignIn.signIn()).idToken
+      : await googleSignIn();
     const { url } = await api("auth/start", {
       provider, idToken, pairing, invite, returnTo, kind: isTablet() ? "tablet" : "web",
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
     });
-    location.assign(url);
+    if (ipadGoogle) {
+      clearInvite();
+      await refresh();
+    } else {
+      location.assign(url);
+    }
   }
 
   async function pollPairing(pairing) {

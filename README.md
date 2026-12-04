@@ -18,7 +18,7 @@ SNAPDLY_ORIGIN=http://localhost:8766 MAIL_PREVIEW_DIR=.snapdly/outbox npm start
 
 Open `http://localhost:8766`. Run `SNAPDLY_ORIGIN=http://localhost:8766 npm run --silent invite -- caregiver@example.test` and deliver the printed link to that address. The link can be used once within seven days. The caregiver signs in with the provider account for that address, sets a six-digit caregiver PIN, and adds child profiles.
 
-Children choose a profile by picture. The **Profiles** button on the games menu returns to the family picker. Use the caregiver PIN to reopen caregiver controls after handoff or after the 15-minute unlock expires. In the installed tablet app, choose **Connect with single sign-on** and complete the connection using a browser.
+Children choose a profile by picture. The **Profiles** button on the games menu returns to the family picker. Use the caregiver PIN to reopen caregiver controls after handoff or after the 15-minute unlock expires. On iPad, choose **Continue with Google** to open the native account picker. For first registration on the iPad, paste your invitation under **Use an invitation** first. On Android, choose **Connect with single sign-on** and complete the connection in a browser.
 
 ### SSO configuration
 

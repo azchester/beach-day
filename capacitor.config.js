@@ -10,6 +10,7 @@ module.exports = {
     androidScheme: "https"
   },
   plugins: {
+    SnapdlyGoogleSignIn: { backendOrigin: process.env.SNAPDLY_API_ORIGIN || "https://pilot.example.test" },
     SnapdlyQueueCipher: { backendOrigin: process.env.SNAPDLY_API_ORIGIN || "https://pilot.example.test" }
   },
   android: { allowMixedContent: false },
