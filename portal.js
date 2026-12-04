@@ -348,7 +348,7 @@
       buildConfirmation({
         title: device ? "Sign out this device?" : "Sign out all devices?",
         detail: device
-          ? "The device will need the caregiver password to sign in again. If it is offline, unsent play will be cleared when it reconnects."
+          ? "The device will need single sign-on to reconnect. If it is offline, unsent play will be cleared when it reconnects."
           : "This includes the device you’re using now. Offline devices will sign out and clear unsent play when they reconnect.",
         label: device ? "Sign out device" : "Sign out all devices",
         work: async () => {

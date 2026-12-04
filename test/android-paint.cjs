@@ -3,6 +3,7 @@
 const { enterTabletTheme } = require("./tablet-theme.cjs");
 
 const assert = require("node:assert/strict");
+const { browserSignIn } = require("./sso-fixture.cjs");
 const { execFileSync } = require("node:child_process");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
@@ -12,7 +13,7 @@ const Paint = require("../paint");
 async function main() {
   const [fixturePath, evidenceDir] = process.argv.slice(2);
   if (!fixturePath || !evidenceDir) throw new Error("Usage: node test/android-paint.cjs SYNTHETIC_HOUSEHOLD_JSON EVIDENCE_DIR");
-  const { origin, email, password, children: [child] } = JSON.parse(await readFile(fixturePath, "utf8"));
+  const { origin, email, token, pin, children: [child] } = JSON.parse(await readFile(fixturePath, "utf8"));
   if (!/^https:\/\/127\.0\.0\.1:\d+$/.test(origin) || !email.endsWith(".test")) throw new Error("Use a private emulator HTTPS fixture.");
   await mkdir(evidenceDir, { recursive: true });
 
@@ -81,19 +82,14 @@ async function main() {
 
   try {
     forward();
-    await parentApi("login", { email, password, kind: "web" });
+    await parentApi("auth/synthetic", { token, kind: "web" });
+    await parentApi("parent/unlock", { pin });
     assert.equal((await reports()).length, 0, "Use a fresh synthetic household.");
     let { page, tap } = await connect();
     page.setDefaultTimeout(15000);
     const problems = [];
     page.on("pageerror", error => problems.push(error.message));
-    const retry = page.getByRole("button", { name: "Try again", exact: true });
-    const emailField = page.getByLabel("Email address", { exact: true });
-    await emailField.filter({visible:true}).or(retry.filter({visible:true})).first().waitFor();
-    if (await retry.isVisible()) await retry.click();
-    await emailField.fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await browserSignIn(page, { token, pin });
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
     await enterTabletTheme(page);
     await page.getByRole("option", { name: /Paint by Number/ }).click();

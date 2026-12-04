@@ -1,5 +1,7 @@
 "use strict";
 
+const { inviteHousehold } = require("./sso-fixture.cjs");
+
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { mkdtemp, rm } = require("node:fs/promises");
@@ -49,9 +51,8 @@ test("Named staff use a single-use code, scoped actions and case audit separatel
   assert.equal((await run("consent-queue", [])).status, 403);
   const caseId = randomUUID(), email = "household@example.test";
   const invitation = (await (await run("invite", [email, caseId])).json()).result;
-  const household = store.redeemInvite(new URL(invitation).hash.slice(8), email, "private hash", email);
+  const household = inviteHousehold(store, email, new URL(invitation).hash.slice(8), "America/New_York");
   assert.ok(household);
-  store.pilot.registerHousehold(household, "America/New_York");
   const child = store.addChild(household, "", "shell");
   assert.equal(store.renameChild(household, child.id, "Private child"), false);
   const caregiverToken = store.startSession(household, time + 15000, null, { kind: "tablet", platform: "iPad" });

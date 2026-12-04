@@ -8,7 +8,7 @@ The portal owns caregiver onboarding, child profiles and avatars, live and saved
 
 | Screen | What the caregiver can do |
 | --- | --- |
-| Sign in and redeem invitation | Redeem a valid invitation, verify the caregiver email, sign in to an existing household, or recover access through the verified email. |
+| Sign in and redeem invitation | Sign in with a linked SSO account or use an invitation for a first sign-in. Set a caregiver PIN and use it to unlock the portal. |
 | Household setup | Review the direct notice, give parental consent, check its confirmation status, confirm the household time zone, and follow tablet setup instructions. |
 | Reports | Select a child and date range, see live activity and supported trends, and open the archive. |
 | Saved report | Read the exact weekly or activity-completion report that was originally issued. An email link opens this report after sign-in. |
@@ -26,7 +26,7 @@ Use **Reports**, **Children**, **Devices**, and **Account** as the signed-in nav
 4. Prefill the household time zone from the setup device and let the caregiver correct it. Explain that the time zone controls report dates and the weekly reporting boundary.
 5. Show how to install snapdly and sign in on the tablet with the same caregiver account. When setup is complete, that tablet shows the household’s approved child profiles. If consent is still pending, keep the caregiver in setup and offer to check again. Selecting a child for handoff ends caregiver access on the tablet. After handoff, children choose profiles without entering credentials.
 
-Caregivers can edit a profile nickname and resume setup from either entry point using the same household. A failure while saving, submitting consent, or verifying an invitation shows a recoverable state and keeps completed steps intact. Access recovery sends a reset link to the verified caregiver email. The recovery screen gives the same acknowledgement whether or not a submitted address matches an account.
+Caregivers can edit a profile nickname and resume setup from either entry point using the same household. A failure while saving, submitting consent, or redeeming an invitation shows a recoverable state and keeps completed steps intact. Caregivers recover access to their SSO account through its provider.
 
 ### Consent confirmation
 
@@ -95,7 +95,7 @@ Follow the shared product brief’s retention schedule. Abandoned avatar drafts 
 
 | ID | Verify before inviting families |
 | --- | --- |
-| PORTAL-01 | Redeem fresh invitations from the web and tablet and verify invalid and reused invitations fail. Recover access through the verified email. Sign in on both surfaces to the same household. |
+| PORTAL-01 | Redeem fresh invitations from the web and tablet and verify invalid and reused invitations fail. Sign in on both surfaces to the same household and verify that each requires the caregiver PIN for portal access. |
 | PORTAL-02 | Use email-plus with two children. Verify a pending or failed confirmation keeps the relevant profile or scope gated. Send the follow-up after the configured delay and verify automatic activation for the first child. Confirm play and reporting work while photo permission remains pending and the second child remains gated. Run the signed-form fallback with a synthetic form and verify activation follows operator approval. |
 | PORTAL-03 | Generate and regenerate an avatar, approve it for one child, and verify it is the main character on the tablet. Test that a failed or expired draft keeps the current avatar and a late result cannot restore deleted artwork. |
 | PORTAL-04 | Use two households and a child session. Verify that neither an unrelated household nor a child session can load another person’s report or image, call household controls, or redeem a forwarded report link. |

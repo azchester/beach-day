@@ -1,4 +1,5 @@
 "use strict";
+const { browserSignIn } = require("./sso-fixture.cjs");
 
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
@@ -8,7 +9,7 @@ const Paint = require("../paint");
 const PaintProgress = require("../paint-progress");
 
 async function main() {
-  const { origin, email, password, children } = JSON.parse(await readFile(process.argv[2], "utf8"));
+  const { origin, email, token, pin, children } = JSON.parse(await readFile(process.argv[2], "utf8"));
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !email.endsWith(".test") || children.length < 2) {
     throw new Error("Use a fresh synthetic household with two children on loopback.");
   }
@@ -20,7 +21,7 @@ async function main() {
       assert(response.ok(), path + " rejected");
       return response.json();
     };
-    await post("login", { email, password, kind: "tablet" });
+    await post("auth/synthetic", { token, kind: "tablet" });
     const [first, sibling] = children;
     await post("player/select", { childId: first.id });
     const layouts = [{ width: 390, height: 844 }, { width: 1366, height: 940 }];
@@ -28,9 +29,7 @@ async function main() {
       const ctx = await browser.newContext({ viewport });
       const page = await ctx.newPage();
       await page.goto(origin + "/");
-      await page.getByLabel("Email address", { exact: true }).fill(email);
-      await page.getByLabel("Password", { exact: true }).fill(password);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await browserSignIn(page, { token, pin }, "web");
       await page.getByRole("button", { name: "Curriculum map" }).click();
       await page.locator("#curriculum-child").selectOption(first.id);
       await page.getByRole("button", { name: "Sensorial", exact: true }).click();

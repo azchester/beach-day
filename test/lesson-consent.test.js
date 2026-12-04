@@ -1,5 +1,7 @@
 "use strict";
 
+const { inviteHousehold } = require("./sso-fixture.cjs");
+
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { randomUUID } = require("node:crypto");
@@ -27,8 +29,7 @@ function fixture(t) {
     rmSync(dir, { recursive: true, force: true });
   });
   const email = "notice@example.test";
-  const household = store.redeemInvite(store.issueInvite(email), email, "synthetic", email);
-  store.pilot.registerHousehold(household, "UTC");
+  const household = inviteHousehold(store, email, store.issueInvite(email));
   db.prepare("UPDATE pilot_accounts SET verified_at = ? WHERE household_id = ?").run(now, household);
   return { store, db, household, now };
 }

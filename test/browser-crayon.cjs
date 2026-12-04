@@ -3,6 +3,7 @@
 const { enterTabletTheme } = require("./tablet-theme.cjs");
 
 const assert = require("node:assert/strict");
+const { browserSignIn } = require("./sso-fixture.cjs");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { chromium, webkit } = require("playwright");
@@ -10,7 +11,7 @@ const { chromium, webkit } = require("playwright");
 async function main() {
   const [fixturePath, evidenceDir] = process.argv.slice(2);
   if (!fixturePath || !evidenceDir) throw new Error("Usage: npm run test:browser:crayon -- HOUSEHOLD_JSON EVIDENCE_DIR");
-  const { origin, email, password, children: [child] } = JSON.parse(await readFile(fixturePath, "utf8"));
+  const { origin, email, token, pin, children: [child] } = JSON.parse(await readFile(fixturePath, "utf8"));
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !email.endsWith(".test")) {
     throw new Error("Use a new loopback synthetic fixture.");
   }
@@ -26,10 +27,7 @@ async function main() {
 
   const login = async (target, path) => {
     await target.goto(origin + path);
-    await target.getByLabel("Email address", { exact: true }).fill(email);
-    await target.getByLabel("Password", { exact: true }).fill(password);
-    await target.getByRole("button", { name: "Sign in", exact: true }).click();
-    await target.getByRole("heading", { name: "Parent portal", exact: true }).waitFor();
+    await browserSignIn(target, { token, pin }, path.includes("tablet=1") ? "tablet" : "web");
   };
   const reports = async () => {
     const response = await parent.request.get(origin + "/api/parent/reports?childId=" + child.id);
@@ -179,7 +177,7 @@ async function main() {
     });
     await page.goto(origin + "/?tablet=1");
     await page.locator("#open-caregiver").click();
-    await page.locator("#unlock-password").fill(password);
+    await page.getByLabel("Caregiver PIN", { exact: true }).fill(pin);
     await page.locator("#unlock-form button[type=submit]").click();
     const gallery = page.locator("#tablet-downloads");
     await gallery.locator("summary").click();

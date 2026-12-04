@@ -25,7 +25,7 @@ const { createRemovalService } = require("../services/removal-ledger");
 const { bedrockModel, createInferenceServer } = require("../services/inference");
 
 const origin = "http://snapdly.example.test";
-const password = "synthetic-beach-test";
+const { pin, seedIdentity } = require("./sso-fixture.cjs");
 const terminal = Date.parse("2026-11-29T23:50:00-05:00");
 const uid = randomUUID;
 
@@ -63,7 +63,7 @@ async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, 
   }
   const store = openStore(file, now, options);
   const worker = createDeliveryWorker(store.pilot, previewProvider(join(dir, "mail")));
-  const server = makeServer({ store, origin, now, pilotProvider: null, runPilotJobs: false,
+  const server = makeServer({ store, origin, now, pilotProvider: null, runPilotJobs: false, syntheticSso: true,
     avatarMode: renderAvatar ? "sample" : "off", renderAvatar, interpretBrief, recommendGame, chooseLesson });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -99,18 +99,12 @@ async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, 
   }
   async function family(email, children = ["Milo", "Quinn"]) {
     const caregiver = client();
-    const invite = store.issueInvite(email);
-    const credentials = { email, password };
-    assert.equal((await caregiver.request("/api/register", {
-      invite, ...credentials, kind: "web", timeZone: "America/New_York"
-    })).status, 201);
+    const token = seedIdentity(store, email);
+    assert.equal((await caregiver.request("/api/auth/synthetic", { token, kind: "web" })).status, 200);
     assert.equal((await caregiver.request("/api/children", { icon: "crab", nickname: "Denied", ageConfirmed: true })).status, 403);
+    assert.equal((await caregiver.request("/api/parent/pin", { pin, confirm: pin })).status, 200);
     await worker.drain();
-    const mail = (await inbox()).find(message => message.includes(`To: ${email}`) && message.includes("#verify="));
-    assert(mail);
-    const token = mail.match(/#verify=([A-Za-z0-9_-]{43})/)[1];
-    assert.equal((await caregiver.request("/api/account/verify", { token })).status, 200);
-    assert.equal((await caregiver.request("/api/account/verify", { token })).status, 400);
+    assert((await inbox()).some(message => message.includes(`To: ${email}`) && message.includes("snapdly caregiver notice")));
     const profiles = [];
     for (const nickname of children) {
       const { result: child, status } = await caregiver.request("/api/children", { icon: "shell", nickname: "", ageConfirmed: true });
@@ -128,13 +122,17 @@ async function fixture(t, { now = () => terminal, renderAvatar, interpretBrief, 
     }
     async function tablet(child) {
       const player = client();
-      assert.equal((await player.request("/api/login", { ...credentials, kind: "tablet" })).status, 200);
+      assert.equal((await player.request("/api/auth/synthetic", { token, kind: "tablet" })).status, 200);
       assert.equal((await player.request("/api/player/select", { childId: child.id })).status, 200);
       const { result } = await player.request("/api/player/state");
       assert.equal(result.childId, child.id);
       return player;
     }
-    return { caregiver, profiles, tablet, householdId: store.householdByEmail(email).id };
+    caregiver.signIn = async () => {
+      assert.equal((await caregiver.request("/api/auth/synthetic", { token, kind: "web" })).status, 200);
+      assert.equal((await caregiver.request("/api/parent/unlock", { pin })).status, 200);
+    };
+    return { caregiver, profiles, tablet, token, householdId: store.householdByEmail(email).id };
   }
   return { dir, file, baseUrl: `http://127.0.0.1:${server.address().port}`, options, store, worker, family, inbox, client, witnessPath };
 }
@@ -163,7 +161,7 @@ test("Email-plus confirms only an accepted, delayed, child-scoped follow-up and 
   assert.equal(store.pilot.approveConsent(first.id, "core"), false);
   time += delay - 1;
   assert.equal(await worker.sendOne(), false);
-  assert.equal((await caregiver.request("/api/login", { email: "email-plus@example.test", password, kind: "web" })).status, 200);
+  await caregiver.signIn();
   assert.equal((await submit({ scope: "photo" })).status, 201);
   time++;
   let attempts = 0;
@@ -675,7 +673,7 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
   let source;
   const renderAvatar = (photo) => new Promise(resolve => { source = photo; completeRender = resolve; });
   const { family, store, dir, file, options, worker, inbox, witnessPath } = await fixture(t, { renderAvatar, remoteRemoval: true });
-  const { caregiver, profiles: [milo, quinn], tablet, householdId } = await family("privacy@example.test");
+  const { caregiver, profiles: [milo, quinn], tablet, token, householdId } = await family("privacy@example.test");
   const player = await tablet(milo);
   const sibling = await tablet(quinn);
   const revision = store.pilot.submitConsent(milo.id, "photo", Buffer.from("%PDF-photo fixture"));
@@ -690,7 +688,6 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
   const queued = paint(milo.id, terminal);
   const key = randomBytes(32);
   const backupDirectory = join(dir, "backups");
-  await caregiver.request("/api/account/recovery", { email: "privacy@example.test" });
   const encrypted = await createBackup({ database: file, directory: backupDirectory, key, now: () => terminal });
   assert.notEqual((await readFile(encrypted)).subarray(0, 15).toString(), "SQLite format 3");
 
@@ -720,8 +717,6 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
     pilotOptions: { ...options, remoteLedger: null, ledgerPath: emptyPath } }), /checkpoint/);
   await assert.rejects(restoreBackup({ ...restoration, now: () => terminal, output: backupPath,
     provider: { async lookup() { throw new Error("Receipt lookup unavailable"); } } }), /Receipt lookup unavailable/);
-  const oldReset = (await inbox()).map(message => message.match(/#reset=([A-Za-z0-9_-]{43})/)?.[1]).find(Boolean);
-  assert(oldReset, "a reset link accepted after the snapshot existed");
   await restoreBackup({ ...restoration, output: backupPath, now: () => terminal });
   const restored = openStore(backupPath, () => terminal, options);
   try {
@@ -730,12 +725,12 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
     assert(restored.child(householdId, quinn.id));
     assert.equal(restored.pilot.savedReport(householdId, siblingReport.id).deliveryState, "sent");
     assert(restored.pilot.recoveryRequired(householdId));
-    assert(!restored.pilot.consumeAccountLink(oldReset, "reset", "ignored"));
+
     const sender = createDeliveryWorker(restored.pilot, { ...provider, async send() { assert.fail("Previously accepted mail was resent."); } });
     await sender.drain();
     assert.equal(restored.pilot.unreconciledDeliveries().length, 0);
 
-    const recoveredApp = makeServer({ store: restored, origin, now: () => terminal, runPilotJobs: false });
+    const recoveredApp = makeServer({ store: restored, origin, syntheticSso: true, now: () => terminal, runPilotJobs: false });
     recoveredApp.listen(0, "127.0.0.1");
     await once(recoveredApp, "listening");
     let restoredCookie = caregiver.rawCookie();
@@ -751,15 +746,10 @@ test("Verified removal blocks queued play, an in-flight avatar and pending repor
     try {
       assert.equal(await request(`/api/parent/reports/${siblingReport.id}`), 401);
       const email = "privacy@example.test";
-      assert.equal(await request("/api/login", { email, password }), 401);
-      assert.equal(await request("/api/account/recovery", { email }), 200);
-      await createDeliveryWorker(restored.pilot, provider).drain();
-      const freshToken = (await inbox()).map(message => message.match(/#reset=([A-Za-z0-9_-]{43})/)?.[1])
-        .find(token => token && token !== oldReset);
-      assert(freshToken);
-      const recoveredPassword = "fresh-synthetic-password";
-      assert.equal(await request("/api/account/reset", { token: freshToken, password: recoveredPassword }), 200);
-      assert.equal(await request("/api/login", { email, password: recoveredPassword }), 200);
+      assert.equal(await request("/api/auth/synthetic", { token }), 401);
+      const newIdentity = seedIdentity(restored, email);
+      assert.equal(await request("/api/auth/synthetic", { token: newIdentity }), 200);
+      assert.equal(await request("/api/parent/pin", { pin, confirm: pin }), 200);
       assert.equal(await request(`/api/parent/reports/${siblingReport.id}`), 200);
       assert.equal(await request(`/api/parent/reports/${kidReport.id}`), 404);
       assert.equal(await request("/api/player/select", { childId: quinn.id }), 200);
@@ -874,7 +864,7 @@ test("Longitudinal comparisons retain comparable observed play after event expir
   const independent = paint(child.id, time - 3000);
   const assisted = paint(child.id, time, { hint: true });
   assert.equal((await second.request("/api/player/sync", { attempts: [independent, assisted] })).result.accepted.length, 2);
-  assert.equal((await caregiver.request("/api/login", { email, password, kind: "web" })).status, 200);
+  await caregiver.signIn();
   const date = localDate(time, "America/New_York");
   const report = async from => (await caregiver.request(`/api/parent/live/${child.id}?from=${from}&to=${date}`)).result;
   const full = (await report("2026-11-29")).activities[0];
@@ -911,7 +901,7 @@ test("Detailed gameplay expires while derived progress and immutable report stay
   time += 29 * DAY;
   store.pilot.expire(origin);
   assert(store.child(householdId, child.id), "the caregiver gets a full 30 days after delivery acceptance");
-  assert.equal((await caregiver.request("/api/login", { email: "retention@example.test", password, kind: "web" })).status, 200);
+  await caregiver.signIn();
   assert.equal((await caregiver.request("/api/parent/reports/" + report.id)).status, 200);
   time += 2 * DAY;
   store.pilot.expire(origin);
@@ -1014,22 +1004,17 @@ test("All nine activity keys archive only a qualifying finish through the sync A
   assert.ok(liveOnly.every(record => liveIds.has(record.id)), "partial play remains visible in the live report");
 });
 
-test("Verified recovery opens the account and revokes its previous sessions", async t => {
-  const { family, worker, client, inbox } = await fixture(t);
-  const { caregiver, profiles: [child], tablet } = await family("recover@example.test", ["June"]);
+test("Signing in again requires the household PIN before reopening caregiver controls", async t => {
+  const { family, client } = await fixture(t);
+  const { caregiver, profiles: [child], tablet } = await family("locked@example.test", ["June"]);
   const player = await tablet(child);
-  const unlocked = client();
-  assert.deepEqual((await unlocked.request("/api/account/recovery", { email: "missing@example.test" })).result, { ok: true });
-  assert.deepEqual((await unlocked.request("/api/account/recovery", { email: "recover@example.test" })).result, { ok: true });
-  await worker.drain();
-  const sent = (await inbox()).filter(message => message.includes("#reset="));
-  assert.equal(sent.length, 1);
-  const token = sent[0].match(/#reset=([A-Za-z0-9_-]{43})/)[1];
-  const updatedPassword = "synthetic-new-password";
-  assert.equal((await unlocked.request("/api/account/reset", { token, password: updatedPassword })).status, 200);
-  assert.equal((await caregiver.request("/api/parent/reports")).status, 401);
-  assert.equal((await player.request("/api/player/state")).status, 401);
-  assert.equal((await unlocked.request("/api/login", { email: "recover@example.test", password: updatedPassword })).status, 200);
+  const guest = client();
+  assert.equal((await guest.request("/api/account/recovery", { email: "locked@example.test" })).status, 404);
+  assert.equal((await player.request("/api/parent/pin", { pin: "111111", confirm: "111111" })).status, 403);
+  assert.equal((await player.request("/api/parent/reports")).status, 403);
+  assert.equal((await player.request("/api/parent/unlock", { pin })).status, 200);
+  assert.equal((await player.request("/api/parent/reports")).status, 200);
+  assert.equal((await caregiver.request("/api/parent/reports")).status, 200);
 });
 
 test("Local inference receives evidence totals and applies only an offered factual interpretation", async () => {
@@ -1208,7 +1193,7 @@ test("drawing keys require the originating enrollment, confirmed child and a cur
   const release = (client, body = drawing) => client.request("/api/parent/drawing-key", body);
   assert.equal((await release(player)).status, 403);
   assert.equal((await release(caregiver)).status, 403);
-  assert.equal((await player.request("/api/parent/unlock", { password })).status, 200);
+  assert.equal((await player.request("/api/parent/unlock", { pin })).status, 200);
   const grant = await release(player);
   assert.equal(grant.status, 200);
   const context = JSON.stringify(["snapdly-drawing-v1", state.deviceId, first.id, drawing.drawingId, time]);
@@ -1568,7 +1553,7 @@ test("An enrolled tablet receives a scoped decision, syncs independent and assis
   time += DAY;
   const next = build(3, time - 1000, [[repeated[0], true]]);
   await sync(first, [next]);
-  await caregiver.request("/api/parent/unlock", { password });
+  await caregiver.request("/api/parent/unlock", { pin });
   const report = await caregiver.request("/api/parent/live/" + child.id + "?from=2026-11-29&to=2026-11-30");
   assert.equal(report.status, 200);
   const activity = report.result.activities.find(a => a.activity === "paint");

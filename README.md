@@ -10,15 +10,27 @@ Start with the [pilot build and verification guide](docs/pilot-build.md) to run 
 
 ## Household playtest
 
-Install dependencies with `npm ci` using Node.js 22.13 or newer. Start the local preview and capture deletion requests as email files without delivering them over the network.
+Install dependencies with `npm ci` using Node.js 22.16 or newer. Start the local preview and capture deletion requests as email files without delivering them over the network.
 
 ```sh
 MAIL_PREVIEW_DIR=.snapdly/outbox npm start
 ```
 
-From another terminal in the repository, run `npm run --silent invite`. Copy the printed link for an invited caregiver. Each link can be used once within seven days. The caregiver sets a household password, adds child profiles, and chooses **Child profiles** to hand off the tablet. Open [the family sign-in](http://127.0.0.1:8766/) on subsequent visits.
+Configure an SSO provider before signing in. Run `npm run --silent invite -- caregiver@example.test` and deliver the printed link to that address. The link can be used once within seven days. The caregiver signs in with the provider account for that address, sets a six-digit caregiver PIN, and adds child profiles.
 
-Children choose a profile by picture. Games save star choices to that profile. The **Profiles** button on the games menu returns to the family picker. The caregiver password is required when opening caregiver controls after choosing a child, and the caregiver unlock expires after 15 minutes.
+Children choose a profile by picture. The **Profiles** button on the games menu returns to the family picker. Use the caregiver PIN to reopen caregiver controls after handoff or after the 15-minute unlock expires. In the installed tablet app, choose **Connect with single sign-on** and complete the connection using a browser.
+
+### SSO configuration
+
+Set the client ID and secret for each provider you want to offer. Register the exact redirect URL under your `SNAPDLY_ORIGIN`.
+
+| Provider | Environment variables | Redirect path |
+| --- | --- | --- |
+| Google | `SNAPDLY_SSO_GOOGLE_CLIENT_ID`, `SNAPDLY_SSO_GOOGLE_CLIENT_SECRET` | `/api/auth/google/callback` |
+| Microsoft | `SNAPDLY_SSO_MICROSOFT_CLIENT_ID`, `SNAPDLY_SSO_MICROSOFT_CLIENT_SECRET` | `/api/auth/microsoft/callback` |
+| Facebook | `SNAPDLY_SSO_FACEBOOK_CLIENT_ID`, `SNAPDLY_SSO_FACEBOOK_CLIENT_SECRET` | `/api/auth/facebook/callback` |
+
+Use a Google web OAuth client, a Microsoft web registration that accepts organizational and personal accounts, or a Meta app with Facebook Login and email access enabled. Keep client secrets in the server environment. Send invitations only to the intended caregiver address. First sign-in requires the provider to share the invited address. Subsequent sign-ins use the linked provider account. Tablet connection codes expire after 10 minutes.
 
 For live deletion-request delivery, start the server with these settings in the environment or an untracked `.env` file.
 
@@ -42,7 +54,7 @@ Start the local preview with sample illustrations to test the full caregiver flo
 SNAPDLY_AVATARS=sample MAIL_PREVIEW_DIR=.snapdly/outbox npm start
 ```
 
-From the password-protected caregiver profile, choose **Create avatar** for a child. Upload a still JPEG, PNG, or WebP (up to 10 MB), review the illustration, and select **Approve and save**. Regenerate uses the same draft photo. **Manage avatar** lets you replace or delete the saved illustration, and the games use the default character whenever a profile has no saved avatar.
+From the PIN-protected caregiver profile, choose **Create avatar** for a child. Upload a still JPEG, PNG, or WebP (up to 10 MB), review the illustration, and select **Approve and save**. Regenerate uses the same draft photo. **Manage avatar** lets you replace or delete the saved illustration, and the games use the default character whenever a profile has no saved avatar.
 
 The server strips photo metadata and holds draft photos and previews in memory. It clears the draft on approval, discard, deletion, or after 20 minutes. Restarting the server clears unfinished drafts. Only approved illustrations are stored in SQLite. Avatar URLs require a caregiver session or the corresponding active child profile.
 

@@ -3,6 +3,7 @@
 const { enterTabletTheme } = require("./tablet-theme.cjs");
 
 const assert = require("node:assert/strict");
+const { browserSignIn } = require("./sso-fixture.cjs");
 const { mkdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
@@ -39,9 +40,7 @@ async function signIn(browser, fixture, child, errors) {
   page.setDefaultTimeout(12_000);
   page.on("pageerror", error => errors.push(error.message));
   await page.goto(fixture.origin + (child ? "/?tablet=1" : "/"));
-  await page.getByLabel("Email address", { exact: true }).fill(fixture.email);
-  await page.getByLabel("Password", { exact: true }).fill(fixture.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await browserSignIn(page, fixture, child ? "tablet" : "web");
   if (child) {
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
     await page.waitForURL("**/games");

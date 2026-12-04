@@ -1,5 +1,6 @@
 "use strict";
 
+const { pin, seedIdentity } = require("./sso-fixture.cjs");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { once } = require("node:events");
@@ -226,7 +227,7 @@ test("Approved avatar survives an unsuccessful replacement and an expiring draft
   const previewDir = join(home, "outbox");
   const worker = createDeliveryWorker(db.pilot, previewProvider(previewDir));
   const appOrigin = "http://snapdly.example.test";
-  const app = makeServer({ store: db, origin: appOrigin, now: () => time, runPilotJobs: false, avatarMode: "local",
+  const app = makeServer({ store: db, origin: appOrigin, now: () => time, runPilotJobs: false, avatarMode: "local", syntheticSso: true,
     renderAvatar: avatarRenderer({ mode: "local", localOrigin: inferenceOrigin, localToken: secret }) });
   const location = await run(app);
   t.after(async () => { await stop(app); await stop(gateway); db.close(); });
@@ -246,16 +247,11 @@ test("Approved avatar survives an unsuccessful replacement and an expiring draft
     return { status: response.status, result };
   }
 
-  const email = "avatar-check@example.test";
-  const invite = db.issueInvite(email);
-  const register = await request("register", { invite, email, password: "synthetic-avatar-test-pw", timeZone: "America/New_York" });
-  assert.equal(register.status, 201);
+  const token = seedIdentity(db, "avatar-check@example.test");
+  assert.equal((await request("auth/synthetic", { token, kind: "web" })).status, 200);
+  assert.equal((await request("parent/pin", { pin, confirm: pin })).status, 200);
   await worker.drain();
-  const messages = await Promise.all((await readdir(previewDir)).map(name => readFile(join(previewDir, name), "utf8")));
-  const verification = messages.map(message => message.match(/#verify=([A-Za-z0-9_-]{43})/)?.[1]).find(Boolean);
-  assert.equal((await request("account/verify", { token: verification })).status, 200);
-  const { result: child, status } = await request("children", { nickname: "", icon: "shell", ageConfirmed: true });
-  assert.equal(status, 201);
+  const { result: child } = await request("children", { nickname: "", icon: "shell", ageConfirmed: true });
   const coreRevision = db.pilot.submitConsent(child.id, "core", Buffer.from("%PDF-core fixture"));
   assert(db.pilot.approveConsent(child.id, "core", coreRevision));
   const path = `avatars/${child.id}`;
@@ -285,7 +281,8 @@ test("Approved avatar survives an unsuccessful replacement and an expiring draft
   assert.equal(failed.savedVersion, version);
   assert.deepEqual((await request(path + "/saved/" + version)).result, first);
   time += DAY + 1;
-  assert.equal((await request("login", { email, password: "synthetic-avatar-test-pw", kind: "web" })).status, 200);
+  assert.equal((await request("auth/synthetic", { token, kind: "web" })).status, 200);
+  assert.equal((await request("parent/unlock", { pin })).status, 200);
   assert.equal((await request(path)).result.status, "expired");
   assert.equal(db.avatarVersion(child.id), version);
   t.diagnostic(`Synthetic authenticated avatar preview available in ${generationMs.toFixed(1)} ms.`);

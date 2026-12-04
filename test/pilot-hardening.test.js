@@ -1,5 +1,7 @@
 "use strict";
 
+const { inviteHousehold } = require("./sso-fixture.cjs");
+
 const assert = require("node:assert/strict");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { once } = require("node:events");
@@ -31,8 +33,7 @@ async function fixture(t) {
 
 function household(store, email = "owner@example.test") {
   const invite = store.issueInvite(email);
-  const id = store.redeemInvite(invite, email, "synthetic-password-hash", email);
-  store.pilot?.registerHousehold(id, "UTC");
+  const id = inviteHousehold(store, email, invite);
   return id;
 }
 
@@ -83,7 +84,7 @@ test("SQLite scopes session and device changes to their household and preserves 
     const deviceA = store.sessionFor(one).device_id, deviceB = store.sessionFor(two).device_id;
     assert.throws(() => store.switchSession(store.sessionFor(one), b.id, 0), /same household/);
     assert.throws(() => sql.prepare("UPDATE sessions SET device_id = ? WHERE device_id = ?").run(deviceB, deviceA), /same household/);
-    assert.throws(() => sql.prepare("INSERT INTO sessions VALUES (?, ?, ?, 0, ?, ?)").run("bad", first, b.id, time, deviceA), /same household/);
+    assert.throws(() => sql.prepare("INSERT INTO sessions (token_hash, household_id, child_id, parent_until, expires_at, device_id) VALUES (?, ?, ?, 0, ?, ?)").run("bad", first, b.id, time, deviceA), /same household/);
     assert.throws(() => sql.prepare("INSERT INTO pilot_device_children VALUES (?, ?, ?)").run(deviceA, b.id, time), /same household/);
     const rotated = store.switchSession(store.sessionFor(one), a.id, 0);
     assert.equal(store.sessionFor(one), null);
@@ -109,7 +110,7 @@ test("Migration stops on existing beta or pilot tenant mismatches before writing
   const sql = new DatabaseSync(database);
   try {
     sql.exec("DROP TRIGGER sessions_scope_insert");
-    sql.prepare("INSERT INTO sessions VALUES (?, ?, ?, 0, ?)").run("bad", first, child.id, time);
+    sql.prepare("INSERT INTO sessions (token_hash, household_id, child_id, parent_until, expires_at) VALUES (?, ?, ?, 0, ?)").run("bad", first, child.id, time);
     assert.throws(() => openStore(database, () => time, pilot), /sessions has 1 child\/household mismatch/);
     assert.equal(sql.prepare("SELECT name FROM sqlite_master WHERE name = 'pilot_deliveries'").get(), undefined);
     sql.exec("DELETE FROM sessions");
@@ -131,6 +132,7 @@ test("Outbox migration reconciles all legacy report IDs and never puts a rewritt
   oldStore.close();
   const sql = new DatabaseSync(database);
   t.after(() => sql.close());
+  const notice = sql.prepare("SELECT id FROM pilot_deliveries WHERE household_id = ? AND subject = 'snapdly caregiver notice'").get(owner).id;
   sql.exec(`DROP INDEX pilot_deliveries_one_report;
     ALTER TABLE pilot_deliveries DROP COLUMN sealed_message;
     ALTER TABLE pilot_deliveries DROP COLUMN account_token_hash;
@@ -157,50 +159,30 @@ test("Outbox migration reconciles all legacy report IDs and never puts a rewritt
   });
   await worker.drain();
   assert(lookups.includes(canonical) && lookups.includes(accepted) && lookups.includes(legacySent) && lookups.includes(legacyUnknown));
-  assert.deepEqual(sends, [privacy]);
+  assert.deepEqual(sends.sort(), [notice, privacy].sort());
   assert.deepEqual(sql.prepare("SELECT id FROM pilot_deliveries WHERE state = 'sent' ORDER BY rowid").all().map(row => row.id),
-    [canonical, legacySent, privacy]);
+    [notice, canonical, legacySent, privacy]);
 });
 
-test("Encrypted account payloads expire, clear after acceptance, and reconcile across process opens", async t => {
+test("Caregiver notices survive a worker restart and contain no sign-in credentials", async t => {
   const { database, pilot } = await fixture(t);
   let now = time;
   let store = openStore(database, () => now, pilot);
-  const owner = household(store);
-  store.pilot.issueAccountLink(owner, "owner@example.test", "verify", origin);
-  const inspection = new DatabaseSync(database);
-  t.after(() => inspection.close());
-  const getDelivery = () => inspection.prepare("SELECT * FROM pilot_deliveries WHERE subject LIKE 'Verify%'").get();
-  const job = getDelivery();
+  household(store);
   const accepted = new Map();
   const provider = { async lookup(id) { return accepted.has(id); }, async send(payload) { accepted.set(payload.id, payload); } };
   await assert.rejects(createDeliveryWorker(store.pilot, provider).sendOne({
     afterProviderAccept() { throw new Error("worker crashed"); }
   }), /worker crashed/);
-  const token = accepted.get(job.id).message.split("#verify=")[1];
-  assert.equal(job.message, "");
-  assert(job.sealed_message.byteLength > 16 && !Buffer.from(job.sealed_message).includes(Buffer.from(token)));
-  assert.equal(inspection.prepare("SELECT hash FROM pilot_account_tokens").get().hash, createHash("sha256").update(token).digest("hex"));
+  const [notice] = accepted.values();
+  assert.match(notice.subject, /caregiver notice/);
+  assert.doesNotMatch(notice.message, /#(?:verify|reset)=/);
   store.close();
   now += 60_001;
   store = openStore(database, () => now, pilot);
   t.after(() => store.close());
   await createDeliveryWorker(store.pilot, { ...provider, async send() { assert.fail("accepted mail was put again"); } }).drain();
-  assert.equal(getDelivery().state, "sent");
-  assert.equal(getDelivery().sealed_message, null);
-  assert(store.pilot.consumeAccountLink(token, "verify"));
-  await createDeliveryWorker(store.pilot, provider).drain();
-
-  store.pilot.issueAccountLink(owner, "owner@example.test", "reset", origin);
-  const reset = inspection.prepare("SELECT id FROM pilot_deliveries WHERE subject LIKE 'Reset%'").get();
-  const crossing = createDeliveryWorker(store.pilot, {
-    async lookup() { now += 30 * 60_000; return false; },
-    async send() { assert.fail("expired token mail was sent"); }
-  });
-  assert.equal(await crossing.sendOne(), true);
-  store.pilot.expire(origin);
-  assert.equal(inspection.prepare("SELECT * FROM pilot_deliveries WHERE id = ?").get(reset.id), undefined);
-  assert.equal(inspection.prepare("SELECT * FROM pilot_account_tokens").all().length, 0);
+  assert.equal(store.pilot.claimDelivery(), null);
 });
 
 test("Operator audit attributes actions and consent decisions without retaining form, token, email or child ID", async t => {

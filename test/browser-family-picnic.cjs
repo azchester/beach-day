@@ -1,4 +1,5 @@
 "use strict";
+const { browserSignIn } = require("./sso-fixture.cjs");
 
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -19,9 +20,7 @@ async function run() {
     for (const page of [parent, child, guest]) page.on("pageerror", error => errors.push(error.message));
     async function login(page, asTablet) {
       await page.goto(fixture.origin + (asTablet ? "/?tablet=1" : "/"));
-      await page.getByLabel("Email address", { exact: true }).fill(fixture.email);
-      await page.getByLabel("Password", { exact: true }).fill(fixture.password);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await browserSignIn(page, fixture, asTablet ? "tablet" : "web");
     }
     await login(parent, false);
     await parent.getByRole("button", { name: "Children", exact: true }).click();

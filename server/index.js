@@ -2,21 +2,20 @@
 
 const { createServer } = require("node:http");
 const { promisify } = require("node:util");
-const { createHmac, randomBytes, scrypt, timingSafeEqual } = require("node:crypto");
-const { setTimeout: delay } = require("node:timers/promises");
+const { randomBytes, scrypt, timingSafeEqual } = require("node:crypto");
 const { readFile } = require("node:fs/promises");
 const { join, resolve } = require("node:path");
 const { settings } = require("./settings");
-const { forwardedClient, socketPeer } = require("./client-address");
+const { forwardedClient } = require("./client-address");
 const { openStore, CHILD_ICONS, SESSION_LIFETIME } = require("./store");
 const { deletionMailer } = require("./mail");
 const { AvatarError, MAX_PHOTO_BYTES, PHOTO_TYPES, normalizePhoto, avatarRenderer, createAvatarDrafts } = require("./avatars");
-const { validZone } = require("./pilot-store");
 const { UUID } = require("./pilot-evidence");
-const { makePilotApi, deviceMetadata } = require("./pilot-http");
+const { makePilotApi } = require("./pilot-http");
 const { previewProvider, localMailProvider, createDeliveryWorker } = require("./pilot-mail");
 const { createResendProvider } = require("../services/resend-mail");
 const { localBriefInterpreter, localGameRecommender } = require("./pilot-inference");
+const { makeSso } = require("./sso");
 
 const root = resolve(__dirname, "..");
 const cookieName = "snapdly_session";
@@ -27,7 +26,6 @@ const previousSessionPattern = sessionCookiePattern(previousCookieName);
 const unlockLifetime = 15 * 60 * 1000;
 const scryptAsync = promisify(scrypt);
 const scryptOptions = { N: 65536, r: 8, p: 2, maxmem: 96 * 1024 * 1024 };
-const dummyPasswordHash = `${"00".repeat(16)}:${"00".repeat(32)}`;
 const gameIds = ["tidy", "puzzle", "path"];
 const levels = ["easy", "medium", "hard"];
 const staticFiles = new Set([
@@ -53,32 +51,15 @@ class HttpError extends Error {
   }
 }
 
-async function passwordHash(password) {
-  const salt = randomBytes(16).toString("hex");
-  const key = await scryptAsync(password, salt, 32, scryptOptions);
-  return `${salt}:${key.toString("hex")}`;
+async function hashPin(pin, salt = randomBytes(16).toString("hex")) {
+  return `${salt}:${(await scryptAsync(pin, salt, 32, scryptOptions)).toString("hex")}`;
 }
 
-async function passwordMatches(password, stored) {
-  const [salt, hex] = (stored || dummyPasswordHash).split(":");
-  const key = await scryptAsync(password, salt, 32, scryptOptions);
-  return timingSafeEqual(key, Buffer.from(hex, "hex")) && Boolean(stored);
-}
-
-function credentialPassword(value, creating = false) {
-  if (typeof value !== "string" || !value || Buffer.byteLength(value) > 256) {
-    throw new HttpError(400, "Enter a valid caregiver password.");
+function caregiverPin(value) {
+  if (typeof value !== "string" || !/^\d{6}$/.test(value)) {
+    throw new HttpError(400, "Enter a six-digit caregiver PIN.");
   }
-  if (creating && [...value].length < 12) throw new HttpError(400, "Use at least 12 characters for your password.");
   return value;
-}
-
-function emailAddress(value) {
-  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (email.length > 254 || !/^[A-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+$/i.test(email)) {
-    throw new HttpError(400, "Enter your caregiver email address.");
-  }
-  return email;
 }
 
 function sessionToken(req) {
@@ -150,7 +131,7 @@ function sendPng(res, image) {
 }
 
 function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar, avatarTimeout,
-  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true }) {
+  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true, ssoProviders, ssoRequest, syntheticSso = false }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
   if (pilot && !pilot.allowSoundFixtures) require("../scripts/check-sound-approvals").checkSoundApprovals();
@@ -163,20 +144,19 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
   }) : null;
   const worker = pilot && pilotProvider && createDeliveryWorker(pilot, pilotProvider);
   const attempts = new Map();
-  const counterSecret = randomBytes(32);
   let nextCleanup = 0;
-  let passwordJobs = 0;
-  let verificationTime = 300;
+  let pinJobs = 0;
 
-  async function checkPasswordCapacity(operation, ...args) {
-    if (passwordJobs >= 4) throw new HttpError(429, "Sign-in is busy. Try again shortly.");
-    passwordJobs++;
-    try { return await operation(...args); } finally { passwordJobs--; }
+  async function checkPinCapacity(operation, ...args) {
+    if (pinJobs >= 4) throw new HttpError(429, "Sign-in is busy. Try again shortly.");
+    pinJobs++;
+    try { return await operation(...args); } finally { pinJobs--; }
   }
 
   function throttleClient(req, operation, limit) {
     const client = forwardedClient(req, trustedProxies);
     if (client) throttle(`client:${operation}:${client}`, limit);
+    else throttle(`shared:${operation}`, limit * 20);
   }
 
   function takeAttempt(key, limit) {
@@ -202,39 +182,9 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
     return session;
   }
 
-  // Limit the number of anonymous counters and prevent clients from choosing colliding addresses.
-  function counterKey(operation, address) {
-    const bucket = createHmac("sha256", counterSecret).update(address).digest().readUInt16BE();
-    return `${operation}:${bucket}`;
-  }
-
-  async function verifyLogin(req, email, password, household) {
-    if (passwordJobs >= 4) throw new HttpError(429, "Sign-in is busy. Try again shortly.");
-    const key = household ? `login:household:${household.id}` : counterKey("login:missing", email);
-    const accountAllowed = takeAttempt(key, 12);
-    const client = forwardedClient(req, trustedProxies);
-    const peer = socketPeer(req) || "unknown";
-    // A shared ingress has no reliable client identity. Budget dummy work on the actual
-    // connection peer, while preserving access for households behind that same ingress.
-    const withinBudget = client || takeAttempt(counterKey("direct-login", peer), 12);
-    const allowDummy = withinBudget && passwordJobs < 2;
-    const start = performance.now();
-    const minimumTime = verificationTime;
-    let matches = false;
-    if (accountAllowed && (household?.password_hash || allowDummy)) {
-      matches = await checkPasswordCapacity(passwordMatches, password, household?.password_hash);
-      verificationTime = Math.min(1000, Math.ceil(performance.now() - start));
-    }
-    if (matches) return key;
-    // Keep rejected credentials on a comparable response schedule when dummy work is shed.
-    const remaining = minimumTime - (performance.now() - start);
-    if (remaining > 0) await delay(remaining);
-    throw new HttpError(401, "Email or password is incorrect.");
-  }
-
   function parentRequired(session) {
     sessionRequired(session);
-    if (session.parent_until <= now()) throw new HttpError(403, "Enter the caregiver password to continue.");
+    if (session.parent_until <= now()) throw new HttpError(403, "Enter your caregiver PIN to continue.");
     return session;
   }
 
@@ -250,9 +200,16 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
   const pilotApi = pilot && makePilotApi({
     familyPicnicOffer: coPlay ? coPlay.offer : undefined,
     store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
-    passwordHash: password => checkPasswordCapacity(passwordHash, password), credentialPassword, emailAddress,
-    throttleClient, allowRecovery: householdId => takeAttempt(`recovery:${householdId}`, 4),
     reconcileRemovals, interpretBrief, recommendGame, chooseLesson
+  });
+
+  const sso = makeSso({
+    store, origin, now, configurations: ssoProviders, request: ssoRequest, synthetic: syntheticSso,
+    HttpError, json, jsonBody, throttleClient, sessionToken, reconcileRemovals,
+    openSession(res, id, previousToken, device) {
+      const setupUntil = store.caregiverPin(id) ? 0 : now() + unlockLifetime;
+      writeSession(res, store.startSession(id, 0, previousToken, device, setupUntil), secure);
+    }
   });
 
   pilot?.onRemovals(rows => {
@@ -361,6 +318,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
   }
 
   async function handleApi(req, res, pathname) {
+    if (pathname.startsWith("/api/auth/")) return sso(req, res, pathname);
     const token = sessionToken(req);
     if (pathname.startsWith("/api/family-picnic/")) {
       if (!coPlay) throw new HttpError(404, "Family picnic is unavailable.");
@@ -384,16 +342,16 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
         return json(res, 200, pilot ? { signedIn: false, pilot: true } : { signedIn: false });
       }
       const parent = session.parent_until > now();
-      const children = pilot && !parent ? pilot.pickerChildren(session.household_id)
-        : store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
+      const pinSetup = session.pin_setup_until > now() && !store.caregiverPin(session.household_id);
+      const children = pilot && !parent ? pilot.pickerChildren(session.household_id) : store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
       if (pilot) return json(res, 200, {
-        signedIn: true, pilot: true, parent, familyPicnic: Boolean(coPlay),
+        signedIn: true, pilot: true, parent, pinSetup, familyPicnic: Boolean(coPlay),
         ...(parent ? { parentUntil: session.parent_until, serverTime: now() } : {}), avatarMode: parent ? avatarMode : "off",
         childId: session.child_id, deviceId: session.device_id, kind: session.device_kind,
         ...pilot.account(session.household_id),
         children: parent ? children.map(pilot.describeChild) : children
       });
-      return json(res, 200, { signedIn: true, parent, avatarMode: parent ? avatarMode : "off", children });
+      return json(res, 200, { signedIn: true, parent, pinSetup, avatarMode: parent ? avatarMode : "off", children });
     }
 
     if (req.method !== "POST") throw new HttpError(404, "Page not found.");
@@ -403,55 +361,36 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
     const session = store.sessionFor(token);
 
     switch (pathname) {
-      case "/api/register": {
-        throttleClient(req, "register", 12);
-        const email = emailAddress(body.email);
-        const password = credentialPassword(body.password, true);
-        if (!store.inviteAvailable(body.invite, pilot ? email : undefined)) throw new HttpError(400, "This invitation is invalid, expired, or already used. Sign in if you have an account, or ask the organizer for a fresh invitation.");
-        throttle(`register:${email}`, 12);
-        if (pilot && body.timeZone && !validZone(body.timeZone)) throw new HttpError(400, "Choose a valid time zone.");
-        const householdId = store.redeemInvite(body.invite, email, await checkPasswordCapacity(passwordHash, password), pilot ? email : undefined);
-        if (!householdId) throw new HttpError(409, "This invite could not be used. If you already have an account, sign in.");
-        if (pilot) {
-          pilot.registerHousehold(householdId, body.timeZone || "UTC");
-          pilot.issueAccountLink(householdId, email, "verify", origin);
-        }
-        writeSession(res, store.startSession(householdId, now() + unlockLifetime, token, deviceMetadata(req, body)), secure);
-        return json(res, 201, { ok: true });
-      }
-      case "/api/login": {
-        throttleClient(req, "login", 30);
-        const email = emailAddress(body.email);
-        const password = credentialPassword(body.password);
-        const household = store.householdByEmail(email);
-        const key = await verifyLogin(req, email, password, household);
-        if (pilot) await reconcileRemovals();
-        const current = store.householdByEmail(email);
-        if (!current || current.id !== household.id || current.password_hash !== household.password_hash
-          || pilot?.recoveryRequired(current.id)) throw new HttpError(401, "Email or password is incorrect.");
-        if (pilot) pilot.registerHousehold(household.id, "UTC");
-        const newToken = store.startSession(household.id, pilot ? now() + unlockLifetime : 0, token, deviceMetadata(req, body), household.password_hash);
-        if (!newToken) throw new HttpError(401, "Email or password is incorrect.");
-        attempts.delete(key);
-        writeSession(res, newToken, secure);
-        return json(res, 200, { ok: true });
-      }
       case "/api/logout": {
         store.endSession(token);
         writeSession(res, null, secure);
         return json(res, 200, { ok: true });
       }
+      case "/api/parent/pin": {
+        sessionRequired(session);
+        if (session.pin_setup_until <= now() || store.caregiverPin(session.household_id)) {
+          throw new HttpError(403, "Sign in again to set up caregiver access.");
+        }
+        const pin = caregiverPin(body.pin);
+        if (pin !== body.confirm) throw new HttpError(400, "The PINs don’t match.");
+        throttle(`pin-setup:${session.household_id}`, 8);
+        const newToken = store.setCaregiverPin(session, await checkPinCapacity(hashPin, pin), now() + unlockLifetime);
+        if (!newToken) throw new HttpError(409, "Caregiver access has changed. Sign in again.");
+        writeSession(res, newToken, secure);
+        return json(res, 200, { ok: true });
+      }
       case "/api/parent/unlock": {
         sessionRequired(session);
-        const key = `unlock:${session.household_id}`;
-        throttle(key, 12);
-        const password = credentialPassword(body.password);
-        const household = store.householdByEmail(session.email);
-        if (!await checkPasswordCapacity(passwordMatches, password, household?.password_hash)) throw new HttpError(403, "The caregiver password is incorrect.");
+        const pin = caregiverPin(body.pin);
+        const stored = store.caregiverPin(session.household_id);
+        if (!stored) throw new HttpError(403, "Sign in again to set up caregiver access.");
+        if (!store.takePinAttempt(session.household_id)) throw new HttpError(429, "Too many PIN attempts. Try again in 15 minutes.");
+        const attempted = await checkPinCapacity(hashPin, pin, stored.split(":")[0]);
+        if (!timingSafeEqual(Buffer.from(attempted), Buffer.from(stored))) throw new HttpError(403, "The caregiver PIN is incorrect.");
         await reconcileRemovals();
         const newToken = store.switchSession(session, null, now() + unlockLifetime);
         if (!newToken) throw new HttpError(401, "Sign in to continue.");
-        attempts.delete(key);
+        store.clearPinAttempts(session.household_id);
         writeSession(res, newToken, secure);
         return json(res, 200, { ok: true });
       }
@@ -621,6 +560,8 @@ async function main() {
     store, familyPicnic: config.familyPicnic,
     origin: config.origin,
     trustedProxies: config.trustedProxies,
+    ssoProviders: config.ssoProviders,
+    syntheticSso: Boolean(config.pilot?.synthetic),
     sendDeletionRequest: deletionMailer(config.mail),
     mailPreview: Boolean(config.mail.previewDir),
     avatarMode: config.avatar.mode,
@@ -634,7 +575,10 @@ async function main() {
         : config.mail.localOrigin && localMailProvider(config.mail.localOrigin, config.mail.localToken)
     ))
   });
-  server.listen(config.port, config.host, () => console.log(`snapdly is ready at ${config.origin}`));
+  server.listen(config.port, config.host, () => {
+    console.log(`snapdly is ready at ${config.origin}`);
+    console.log(`Configured caregiver sign-in providers: ${Object.keys(config.ssoProviders).join(", ") || "none"}`);
+  });
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => {
     store.close();
     resend?.close();

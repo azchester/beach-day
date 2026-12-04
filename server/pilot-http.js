@@ -1,6 +1,5 @@
 "use strict";
 
-const { setTimeout: delay } = require("node:timers/promises");
 const { sendReportPdf } = require("./report-pdf");
 const { isUuid } = require("./pilot-evidence");
 const { validDate, validZone, NOTICE_VERSION, PREVIOUS_NOTICE_VERSION } = require("./pilot-store");
@@ -14,7 +13,7 @@ function deviceMetadata(req, body) {
 }
 
 function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
-  passwordHash, credentialPassword, emailAddress, throttleClient, allowRecovery, reconcileRemovals, interpretBrief, recommendGame, chooseLesson }) {
+  reconcileRemovals, interpretBrief, recommendGame, chooseLesson }) {
   const pilot = store.pilot;
   const uploadingHouseholds = new Set();
   function reply(res, status, data) {
@@ -85,10 +84,9 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
   }
 
   return async function pilotApi(req, res, path, token) {
-    const isParent = path.startsWith("/api/parent/") && !["/api/parent/unlock", "/api/parent/lock"].includes(path);
+    const isParent = path.startsWith("/api/parent/") && !["/api/parent/unlock", "/api/parent/lock", "/api/parent/pin"].includes(path);
     const isPlayer = ["/api/player/state", "/api/player/sync", "/api/player/attempt", "/api/player/recommendation", "/api/player/lesson-decision"].includes(path);
-    const isAccount = path.startsWith("/api/account/");
-    if (!isParent && !isPlayer && !isAccount) return false;
+    if (!isParent && !isPlayer) return false;
 
     if (req.method === "GET") {
       const session = isParent ? verifiedParent(store.sessionFor(token)) : sessionRequired(store.sessionFor(token));
@@ -230,39 +228,6 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
       if (active.child_id !== session.child_id || !playable(active.child_id)) throw new HttpError(403, "Choose an approved child to continue.");
       return reply(res, 200, { recommendation });
     }
-    if (path === "/api/account/verification") {
-      parentRequired(session);
-      throttle(`verify:${session.household_id}`, 4);
-      pilot.issueAccountLink(session.household_id, session.email, "verify", origin);
-      return reply(res, 200, { ok: true });
-    }
-    if (path === "/api/account/verify") {
-      throttleClient(req, "verify", 20);
-      if (!pilot.consumeAccountLink(body.token, "verify", undefined, origin)) throw new HttpError(400, "This verification link has expired or already been used.");
-      return reply(res, 200, { ok: true });
-    }
-    if (path === "/api/account/recovery") {
-      throttleClient(req, "recovery", 10);
-      const address = emailAddress(body.email);
-      const started = performance.now();
-      const household = store.householdByEmail(address);
-      if (household && allowRecovery(household.id) && pilot.account(household.id).emailVerified) {
-        pilot.issueAccountLink(household.id, address, "reset", origin);
-      }
-      // Give a mailbox lookup and a durable reset-mail enqueue the same minimum response time.
-      const remaining = 100 - (performance.now() - started);
-      if (remaining > 0) await delay(remaining);
-      return reply(res, 200, { ok: true });
-    }
-    if (path === "/api/account/reset") {
-      throttleClient(req, "reset", 10);
-      if (!pilot.accountLink(body.token, "reset")) throw new HttpError(400, "This reset link has expired or already been used.");
-      const hash = await passwordHash(credentialPassword(body.password, true));
-      await reconcileRemovals?.();
-      if (!pilot.consumeAccountLink(body.token, "reset", hash)) throw new HttpError(400, "This reset link has expired or already been used.");
-      return reply(res, 200, { ok: true });
-    }
-
     verifiedParent(session);
     if (path === "/api/parent/drawing-key") {
       const child = scopedChild(session, body.childId);

@@ -511,3 +511,18 @@
 .family-theme img { width: 2.35rem; height: 2.35rem; border-radius: 50%; object-fit: cover; }
 .family .portal-footer a { background: transparent; color: #514262; }
 .family:has(#picker-panel:not([hidden])) .discover-link { display:none; }
+.sign-in-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin-top: 0.5rem;
+}
+
+.pair-code {
+  font-size: clamp(1.4rem, 5vw, 2rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
+
+#pair-link { overflow-wrap: anywhere; }

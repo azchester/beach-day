@@ -9,6 +9,7 @@ async function main() {
   process.umask(0o077);
   const config = settings();
   const email = process.argv[2]?.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email || "")) throw new Error("Provide a caregiver email address.");
   if (config.pilot) {
     if (!config.pilot.synthetic) throw new Error("Issue pilot invitations through the restricted operator invite command.");
     const operator = openOperator(config);
@@ -21,7 +22,7 @@ async function main() {
   }
   const store = openStore(config.database);
   try {
-    console.log(`${config.origin}/#invite=${store.issueInvite()}`);
+    console.log(`${config.origin}/#invite=${store.issueInvite(email)}`);
   } finally {
     store.close();
   }

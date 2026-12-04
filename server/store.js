@@ -29,8 +29,24 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS households (
       id TEXT PRIMARY KEY,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL
+      email TEXT NOT NULL UNIQUE
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS invite_emails (
+      token_hash TEXT PRIMARY KEY REFERENCES invites(token_hash) ON DELETE CASCADE,
+      email_hash TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS caregiver_identities (
+      provider TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      PRIMARY KEY (provider, subject)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS caregiver_identities_household ON caregiver_identities(household_id);
+    CREATE TABLE IF NOT EXISTS caregiver_pins (
+      household_id TEXT PRIMARY KEY REFERENCES households(id) ON DELETE CASCADE,
+      hash TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      retry_after INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE TABLE IF NOT EXISTS children (
       id TEXT PRIMARY KEY,
@@ -44,6 +60,7 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
       household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
       child_id TEXT REFERENCES children(id) ON DELETE SET NULL,
       parent_until INTEGER NOT NULL,
+      pin_setup_until INTEGER NOT NULL DEFAULT 0,
       expires_at INTEGER NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS difficulty (
@@ -85,6 +102,13 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
       if (!pilotOptions && db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'pilot_accounts'").get()) {
         throw new Error("This is a pilot database. Enable SNAPDLY_PILOT and configure its removal authority before opening it.");
       }
+      if (!db.prepare("PRAGMA table_info(sessions)").all().some(column => column.name === "pin_setup_until")) {
+        db.exec("ALTER TABLE sessions ADD COLUMN pin_setup_until INTEGER NOT NULL DEFAULT 0");
+      }
+      if (db.prepare("PRAGMA table_info(households)").all().some(column => column.name === "password_hash")) {
+        // Keep the households and all their foreign keys intact on existing installations.
+        db.exec("UPDATE sessions SET parent_until = 0; UPDATE households SET password_hash = ''; ALTER TABLE households DROP COLUMN password_hash");
+      }
       migrateSessionScope(db);
       return pilotOptions && require("./pilot-store").openPilot({
         ...pilotOptions, db, transaction, now,
@@ -101,42 +125,76 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
     transaction(() => {
       db.prepare("INSERT INTO invites VALUES (?, ?, NULL)").run(hashToken(token), now() + INVITE_LIFETIME);
       if (pilot) pilot.bindInvite(hashToken(token), email);
+      else if (email) db.prepare("INSERT INTO invite_emails VALUES (?, ?)").run(hashToken(token), hashToken(email));
     });
     return token;
   }
 
-  function inviteAvailable(token, email) {
-    return validToken(token) && (!pilot || pilot.inviteMatches(hashToken(token), email)) && Boolean(db.prepare(
-      "SELECT 1 FROM invites WHERE token_hash = ? AND redeemed_at IS NULL AND expires_at > ?"
-    ).get(hashToken(token), now()));
-  }
-
   function householdByEmail(email) {
-    return db.prepare("SELECT * FROM households WHERE email = ?").get(email);
+    return db.prepare("SELECT id, email FROM households WHERE email = ?").get(email);
   }
 
-  function redeemInvite(token, email, passwordHash, invitedEmail) {
+  function identityHousehold(provider, subject) {
+    return db.prepare("SELECT household_id FROM caregiver_identities WHERE provider = ? AND subject = ?")
+      .get(provider, subject)?.household_id;
+  }
+
+  function federatedHousehold({ provider, subject, email }, { invite, timeZone, origin }) {
     return transaction(() => {
-      if (!inviteAvailable(token, invitedEmail)) return null;
-      if (householdByEmail(email)) return null;
-      const id = randomUUID();
-      db.prepare("INSERT INTO households VALUES (?, ?, ?)").run(id, email, passwordHash);
-      db.prepare("UPDATE invites SET redeemed_at = ? WHERE token_hash = ?").run(now(), hashToken(token));
-      return id;
+      const linked = identityHousehold(provider, subject);
+      if (linked) return { id: linked };
+      if (!email) return { error: "email" };
+      const household = householdByEmail(email);
+      const inviteHash = validToken(invite) ? hashToken(invite) : null;
+      const inviteRecord = inviteHash && db.prepare(`SELECT invite_emails.email_hash FROM invites
+        LEFT JOIN invite_emails USING (token_hash) WHERE token_hash = ? AND redeemed_at IS NULL AND expires_at > ?`)
+        .get(inviteHash, now());
+      const bound = inviteRecord && (inviteRecord.email_hash === hashToken(email) || (!inviteRecord.email_hash && pilot?.inviteMatches(inviteHash, email)));
+      if (!bound) return { error: "invite" };
+      const id = household?.id || randomUUID();
+      if (!household) db.prepare("INSERT INTO households (id, email) VALUES (?, ?)").run(id, email);
+      db.prepare("UPDATE invites SET redeemed_at = ? WHERE token_hash = ?").run(now(), inviteHash);
+      db.prepare("INSERT INTO caregiver_identities VALUES (?, ?, ?)").run(provider, subject, id);
+      pilot?.registerHouseholdInTransaction(id, timeZone);
+      pilot?.verifyCaregiverInTransaction(id, email, origin);
+      return { id };
     });
   }
 
-  function startSession(householdId, parentUntil, oldToken, metadata = null, verifiedPasswordHash = null) {
+  function caregiverPin(id) {
+    return db.prepare("SELECT hash FROM caregiver_pins WHERE household_id = ?").get(id)?.hash;
+  }
+
+  function setCaregiverPin(session, hash, parentUntil) {
+    return transaction(() => {
+      const existing = db.prepare("SELECT pin_setup_until FROM sessions WHERE token_hash = ? AND expires_at > ?")
+        .get(session.token_hash, now());
+      if (!(existing?.pin_setup_until > now()) || caregiverPin(session.household_id)) return null;
+      db.prepare("INSERT INTO caregiver_pins (household_id, hash) VALUES (?, ?)").run(session.household_id, hash);
+      return rotateSession(session, null, parentUntil);
+    });
+  }
+
+  function takePinAttempt(id) {
+    const time = now();
+    return db.prepare(`UPDATE caregiver_pins SET
+      attempts = CASE WHEN retry_after <= ? THEN 1 ELSE attempts + 1 END,
+      retry_after = CASE WHEN retry_after <= ? THEN ? ELSE retry_after END
+      WHERE household_id = ? AND (retry_after <= ? OR attempts < 8)
+    `).run(time, time, time + 15 * 60 * 1000, id, time).changes > 0;
+  }
+
+  function clearPinAttempts(id) {
+    db.prepare("UPDATE caregiver_pins SET attempts = 0, retry_after = 0 WHERE household_id = ?").run(id);
+  }
+
+  function startSession(householdId, parentUntil, oldToken, metadata = null, pinSetupUntil = 0) {
     const token = newToken();
     return transaction(() => {
-      if (verifiedPasswordHash !== null) {
-        const current = db.prepare("SELECT password_hash FROM households WHERE id = ?").get(householdId);
-        if (current?.password_hash !== verifiedPasswordHash || pilot?.recoveryRequired(householdId)) return null;
-      }
       endSession(oldToken);
       db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now());
-      db.prepare("INSERT INTO sessions (token_hash, household_id, child_id, parent_until, expires_at) VALUES (?, ?, NULL, ?, ?)").run(
-        hashToken(token), householdId, parentUntil, now() + SESSION_LIFETIME
+      db.prepare("INSERT INTO sessions (token_hash, household_id, child_id, parent_until, pin_setup_until, expires_at) VALUES (?, ?, NULL, ?, ?, ?)").run(
+        hashToken(token), householdId, parentUntil, pinSetupUntil, now() + SESSION_LIFETIME
       );
       if (pilot && metadata) {
         const id = pilot.device(householdId, metadata.kind, metadata.platform);
@@ -159,16 +217,18 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
   }
 
   function switchSession(session, childId, parentUntil) {
+    return transaction(() => rotateSession(session, childId, parentUntil));
+  }
+
+  function rotateSession(session, childId, parentUntil) {
     const token = newToken();
-    return transaction(() => {
-      const result = db.prepare(`
-        UPDATE sessions SET token_hash = ?, child_id = ?, parent_until = ?, expires_at = ?
-        WHERE token_hash = ? AND expires_at > ?
-      `).run(hashToken(token), childId, parentUntil, now() + SESSION_LIFETIME, session.token_hash, now());
-      if (!result.changes) return null;
-      if (pilot && childId) pilot.selectChild(session.device_id, childId);
-      return token;
-    });
+    const result = db.prepare(`
+      UPDATE sessions SET token_hash = ?, child_id = ?, parent_until = ?, pin_setup_until = 0, expires_at = ?
+      WHERE token_hash = ? AND expires_at > ?
+    `).run(hashToken(token), childId, parentUntil, now() + SESSION_LIFETIME, session.token_hash, now());
+    if (!result.changes) return null;
+    if (pilot && childId) pilot.selectChild(session.device_id, childId);
+    return token;
   }
 
   function endSession(token) {
@@ -270,7 +330,7 @@ function openStore(filename, now = Date.now, pilotOptions = null) {
       const row = db.prepare("SELECT child_id FROM sessions WHERE household_id = ? AND device_id = ? AND expires_at > ?").get(householdId, deviceId, now());
       return Boolean(row && (childId === undefined || row.child_id === childId));
     },
-    pilot, issueInvite, inviteAvailable, redeemInvite, householdByEmail,
+    pilot, issueInvite, federatedHousehold, identityHousehold, householdByEmail, caregiverPin, setCaregiverPin, takePinAttempt, clearPinAttempts,
     startSession, sessionFor, switchSession, endSession, children, child, childExists, addChild,
     renameChild, preferences, saveDifficulty, avatarVersion, avatarImage, saveAvatar, deleteAvatar,
     beginDeletionRequest, finishDeletionRequest

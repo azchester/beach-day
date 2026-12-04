@@ -20,7 +20,7 @@
     }));
     const headers = Object.fromEntries(new Headers(options.headers));
     headers.Origin = backend.origin;
-    if (url.pathname === "/api/register" || url.pathname === "/api/login") {
+    if (url.pathname === "/api/auth/pair" || url.pathname === "/api/auth/synthetic") {
       // The native HTTP client's default agent can omit the tablet platform.
       headers["User-Agent"] = navigator.userAgent;
     }

@@ -4,14 +4,14 @@ The [family pilot Blueprint](render.yaml) uses one Starter web service and a 1 G
 
 ## Deploy the existing service
 
-1. Merge the reviewed revision to `main`. The Render service already builds from `main`. The original Blueprint approval created the web service and disk. Set the two secrets in the service's **Environment** panel and deploy the latest commit.
+1. Merge the reviewed revision to `main`. The Render service already builds from `main`. The original Blueprint approval created the web service and disk. Set the mail secrets and the client ID and secret for each enabled SSO provider in the service's **Environment** panel. Register the provider callback URLs under `https://beta.snapdly.com`, then deploy the latest commit. [SSO settings and callback paths](../../README.md#sso-configuration)
 
    | Secret | Purpose |
    | --- | --- |
    | `SNAPDLY_ACCOUNT_MAIL_KEY` | Existing account-mail encryption key. Use 32 random bytes encoded as 64 hexadecimal characters for a fresh install. Preserve this key across deploys. |
    | `RESEND_API_KEY` | Resend key with sending access scoped to `notify.snapdly.com`. |
 
-2. Confirm the deployment is live. Verify the custom domain's DNS and certificate in Render. From the configured public origin, check that the caregiver portal and privacy page load and that `GET /api/session` returns a signed-out pilot session. Check one actor-authorized test mail from the verified sender before enrollment. [Render custom domains](https://render.com/docs/custom-domains)
+2. Confirm the deployment is live. Verify the custom domain's DNS and certificate in Render. From the configured public origin, check that the caregiver portal and privacy page load and that `GET /api/session` returns a signed-out pilot session. Check that `GET /api/auth/providers` lists the expected providers as enabled. Check one actor-authorized test mail from the verified sender before enrollment. [Render custom domains](https://render.com/docs/custom-domains)
 3. Use the private, role-checked staff workflow to manage invitations, signed forms and verified deletion requests. Establish and test operator access on the deployed service before inviting families. Review bounced mail in Resend. If a send times out after submission, reconcile it using the `snapdly_delivery` tag before attempting another send. [Staff access](../../docs/pilot-operations.md#authenticate-and-audit-staff-operations)
 
 ## Data and recovery

@@ -10,7 +10,7 @@ const model = require("../sand-letters-model");
 
 async function main() {
   const [, , fixture, out, engineName = "Chromium"] = process.argv;
-  const {origin,email,password,children} = JSON.parse(await readFile(fixture,"utf8"));
+  const {origin,email,token,pin,children} = JSON.parse(await readFile(fixture,"utf8"));
   assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   assert.match(email,/\.test$/);
   await mkdir(out,{recursive:true});
@@ -25,7 +25,8 @@ async function main() {
       return res.json();
     }
     for (const ctx of [tablet,second,caregiver]) {
-      await req(ctx,"login",{email,password,kind:ctx===caregiver ? "web" : "tablet"});
+      await req(ctx,"auth/synthetic",{token,kind:ctx===caregiver ? "web" : "tablet"});
+      if (ctx===caregiver) await req(ctx,"parent/unlock",{pin});
       if (ctx!==caregiver) await req(ctx,"player/select",{childId:child.id});
     }
     const page = await tablet.newPage();

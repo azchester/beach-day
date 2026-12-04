@@ -27,13 +27,13 @@ npm run pilot:migrate
 npm start
 ```
 
-In a second terminal with the same variables, run the fixture command. It redeems an email-bound invitation, verifies the caregiver through the preview inbox, submits synthetic signed-form fixtures, confirms core consent, and leaves photo consent unset. It writes two test child profiles and generated credentials to a private file.
+In a second terminal with the same variables, run the fixture command. It creates an invited synthetic household, sets a caregiver PIN, submits synthetic signed-form fixtures, confirms core consent, and leaves photo consent unset. It writes two test child profiles, a synthetic sign-in token, and the PIN to a private file.
 
 ```sh
 npm run pilot:synthetic -- "$SNAPDLY_DEMO_DIR/household.json"
 ```
 
-Open the [caregiver portal](http://127.0.0.1:8767/) and [tablet browser entry](http://127.0.0.1:8767/?tablet=1) in separate browser profiles. Use the credentials in the private JSON. Use `npm run invite -- caregiver@example.test` to exercise manual setup. Redeem the printed link, open the verification link from the corresponding `.eml`, add a child, submit a synthetic PDF for core consent, and approve the pending form through the operator CLI.
+The browser and Android harnesses use the private fixture token on the synthetic server. To exercise manual setup with a configured provider, run `npm run invite -- caregiver@example.test`, open the printed link, and sign in with the matching provider account. Set a caregiver PIN, add a child, submit a synthetic PDF for core consent, and approve the pending form through the operator CLI.
 
 ```sh
 node --env-file-if-exists=.env server/operator.js consent-queue

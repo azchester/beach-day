@@ -13,11 +13,27 @@ const { settings } = require("../server/settings");
 const sharp = require("sharp");
 
 const origin = "http://127.0.0.1:8766";
-const password = "Seashell Story 2026";
+const { pin } = require("./sso-fixture.cjs");
+const ssoProviders = Object.fromEntries(["google", "microsoft", "facebook"].map(provider => [
+  provider, { clientId: `synthetic-${provider}`, secret: "synthetic-secret" }
+]));
+
+async function ssoRequest(url, request) {
+  if (!request.headers?.Authorization) {
+    const fields = request.body || new URL(url).searchParams;
+    assert.equal(fields.get("grant_type"), "authorization_code");
+    assert.equal(fields.get("client_secret"), "synthetic-secret");
+    if (!url.includes("facebook.com")) assert.match(fields.get("code_verifier"), /^[\w-]{43}$/);
+    return Response.json({ access_token: fields.get("code") });
+  }
+  const [email, subject = email] = request.headers.Authorization.slice(7).split("|");
+  return Response.json({ sub: subject, id: subject, email });
+}
+
 
 async function fixture(t, options = {}) {
   const store = openStore(":memory:", options.now);
-  const server = makeServer({ store, origin, ...options });
+  const server = makeServer({ store, origin, ssoProviders, ssoRequest, ...options });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -50,37 +66,94 @@ async function fixture(t, options = {}) {
     };
   }
 
+  async function signIn(caregiver, email, { invite, provider = "google", pairing, returnTo, subject } = {}) {
+    const start = await caregiver.request("/api/auth/start", { provider, invite, pairing, returnTo });
+    assert.equal(start.status, 200);
+    const username = subject ? email + "|" + subject : email;
+    const url = new URL(start.result.url);
+    const state = url.searchParams.get("state");
+    return caregiver.request(`/api/auth/${provider}/callback?state=${state}&code=${encodeURIComponent(username)}`);
+  }
+
   async function register(email) {
     const caregiver = client();
-    const invite = store.issueInvite();
-    assert.equal((await caregiver.request("/api/register", { invite, email, password })).status, 201);
+    const invite = store.issueInvite(email);
+    const reply = await signIn(caregiver, email, { invite });
+    assert.equal(reply.headers.get("location"), "/");
+    assert.equal((await caregiver.request("/api/session")).result.parent, false);
+    assert.equal((await caregiver.request("/api/session")).result.pinSetup, true);
+    assert.equal((await caregiver.request("/api/parent/pin", { pin, confirm: pin })).status, 200);
     return { caregiver, invite };
   }
 
-  return { client, register, store };
+  return { client, register, signIn, store };
 }
 
 function playerSettings(html) {
   return JSON.parse(html.match(/id="player-settings">([^<]+)<\/script>/)[1]);
 }
 
+test("SSO callbacks require the initiating browser and link each provider by its account ID", async t => {
+  const { client, signIn, store } = await fixture(t);
+  const names = (await client().request("/api/auth/providers")).result.providers.map(provider => provider.label);
+  assert.deepEqual(names, ["Google", "Microsoft", "Facebook"]);
+  const caregiver = client();
+  const invite = store.issueInvite("caregiver@example.test");
+  const start = await caregiver.request("/api/auth/start", { provider: "google", invite, returnTo: "/?view=account" });
+  const authUrl = new URL(start.result.url);
+  assert.equal(authUrl.origin, "https://accounts.google.com");
+  assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
+  const callback = `/api/auth/google/callback?state=${authUrl.searchParams.get("state")}&code=caregiver@example.test`;
+  assert.equal((await client().request(callback)).headers.get("location"), "/?auth=expired");
+  assert.equal((await caregiver.request(callback)).headers.get("location"), "/?view=account");
+  assert.equal((await caregiver.request(callback)).headers.get("location"), "/?auth=expired");
+  assert.match((await signIn(client(), "caregiver@example.test", { invite, provider: "microsoft" })).headers.get("location"), /auth=invite/);
+  assert.match((await signIn(client(), "caregiver@example.test", { provider: "google", subject: "another-account" })).headers.get("location"), /auth=invite/);
+
+  for (const provider of ["microsoft", "facebook"]) {
+    const address = `${provider}@example.test`;
+    const account = client();
+    const onboarding = await signIn(account, address, { provider, invite: store.issueInvite(address), subject: "account-id" });
+    assert.equal(onboarding.headers.get("location"), "/");
+    assert.equal((await account.request("/api/session")).result.pinSetup, true);
+    assert.equal((await signIn(client(), "new-address@example.test", { provider, subject: "account-id" })).headers.get("location"), "/");
+  }
+  assert.equal((await client().request("/api/login", { email: "caregiver@example.test", password: "legacy" })).status, 404);
+});
+
+test("A tablet claims its SSO connection once and uses the same caregiver PIN", async t => {
+  const { client, register, signIn } = await fixture(t);
+  await register("tablet@example.test");
+  const tablet = client();
+  const { result: pairing } = await tablet.request("/api/auth/pair", { timeZone: "UTC" });
+  assert.match(pairing.code, /^[A-F\d]{4}(?:-[A-F\d]{4}){2}$/);
+  assert.equal((await tablet.request("/api/auth/claim", pairing)).result.pending, true);
+  const browser = client();
+  assert.equal((await signIn(browser, "tablet@example.test", { pairing: pairing.code })).headers.get("location"), "/?connect=1&auth=connected");
+  assert.equal((await browser.request("/api/session")).result.signedIn, false);
+  assert.equal((await client().request("/api/auth/claim", { ...pairing, secret: "x".repeat(43) })).status, 400);
+  assert.equal((await tablet.request("/api/auth/claim", pairing)).status, 200);
+  assert.equal((await tablet.request("/api/auth/claim", pairing)).status, 400);
+  assert.equal((await tablet.request("/api/session")).result.parent, false);
+  assert.equal((await tablet.request("/api/parent/pin", { pin: "111111", confirm: "111111" })).status, 403);
+  assert.equal((await tablet.request("/api/parent/unlock", { pin })).status, 200);
+});
+
 test("invite-only household access, caregiver lock, and separate saved difficulties", async t => {
   let time = Date.now();
-  const { client, register, store } = await fixture(t, { now: () => time });
+  const { client, register, signIn, store } = await fixture(t, { now: () => time });
   const guest = client();
   assert.equal((await guest.request("/games")).status, 302);
   assert.equal((await guest.request("/server/store.js")).status, 404);
-  const expired = store.issueInvite();
+  const expired = store.issueInvite("guest@example.test");
   time += 8 * 24 * 60 * 60 * 1000;
-  assert.equal((await guest.request("/api/register", { invite: expired, email: "guest@example.test", password })).status, 400);
+  assert.match((await signIn(guest, "guest@example.test", { invite: expired })).headers.get("location"), /auth=invite/);
 
   const { caregiver: registeredCaregiver, invite } = await register("grownup@example.test");
   const elevated = registeredCaregiver.cookie();
   assert.match(elevated, /^snapdly_session=/);
   const caregiver = client(elevated.replace(/^snapdly_session=/, "beach_day_session="));
-  const passwordRecord = store.householdByEmail("grownup@example.test").password_hash;
-  assert.match(passwordRecord, /^[a-f0-9]{32}:[a-f0-9]{64}$/);
-  assert.equal((await guest.request("/api/register", { invite, email: "other@example.test", password })).status, 400);
+  assert.match((await signIn(guest, "other@example.test", { invite })).headers.get("location"), /auth=invite/);
   assert.equal((await caregiver.request("/api/session")).result.parent, true);
   const originDenied = await caregiver.request("/api/children", { nickname: "Kai", icon: "crab" }, "https://other.example.test");
   assert.equal(originDenied.status, 403);
@@ -107,13 +180,14 @@ test("invite-only household access, caregiver lock, and separate saved difficult
   assert.equal((await caregiver.request("/api/player/select", { childId: june })).status, 200);
   assert.deepEqual(playerSettings((await caregiver.request("/games")).result), { childId: june, difficulty: {} });
   assert.equal((await caregiver.request("/api/player/difficulty", { childId: june, game: "puzzle", level: "easy" })).status, 200);
-  assert.equal((await caregiver.request("/api/parent/unlock", { password: "incorrect" })).status, 403);
-  assert.equal((await caregiver.request("/api/parent/unlock", { password })).status, 200);
+  assert.equal((await caregiver.request("/api/parent/unlock", { pin: "111111" })).status, 403);
+  assert.equal((await caregiver.request("/api/parent/unlock", { pin })).status, 200);
   time += 16 * 60 * 1000;
   assert.equal((await caregiver.request("/api/children", { nickname: "Another", icon: "hut" })).status, 403);
 
   assert.equal((await caregiver.request("/api/logout", {})).status, 200);
-  assert.equal((await caregiver.request("/api/login", { email: "grownup@example.test", password })).status, 200);
+  assert.equal((await signIn(caregiver, "grownup@example.test")).headers.get("location"), "/");
+  assert.equal((await caregiver.request("/api/session")).result.parent, false);
   assert.equal((await caregiver.request("/api/session")).result.children.length, 2);
   await caregiver.request("/api/player/select", { childId: kai });
   assert.deepEqual(playerSettings((await caregiver.request("/games")).result).difficulty, { puzzle: "hard" });
@@ -165,7 +239,7 @@ test("avatar previews, originals, and saved versions follow the caregiver approv
   const photos = [];
   let finishPending;
   let time = Date.now();
-  const { client, register, store } = await fixture(t, {
+  const { client, register, signIn, store } = await fixture(t, {
     now: () => time,
     avatarMode: "sample",
     async renderAvatar(source) {
@@ -201,7 +275,7 @@ test("avatar previews, originals, and saved versions follow the caregiver approv
   const { caregiver: other } = await register("other-avatars@example.test");
   assert.equal((await other.request(first.previewUrl)).status, 404);
   const player = client();
-  await player.request("/api/login", { email: "avatars@example.test", password });
+  await signIn(player, "avatars@example.test");
   await player.request("/api/player/select", { childId: kai.id });
   assert.equal((await player.request(first.previewUrl)).status, 403);
   assert.equal(playerSettings((await player.request("/games")).result).avatar, undefined);
@@ -236,7 +310,7 @@ test("avatar previews, originals, and saved versions follow the caregiver approv
   await caregiver.request(`${path}/photo`, image);
   await ready();
   time += 21 * 60 * 1000;
-  await caregiver.request("/api/parent/unlock", { password });
+  await caregiver.request("/api/parent/unlock", { pin });
   assert.equal((await caregiver.request(path)).result.status, "empty");
   assert(photos[3].every(byte => byte === 0), "abandoned source is cleared on expiry");
 

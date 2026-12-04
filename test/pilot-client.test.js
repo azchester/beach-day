@@ -89,7 +89,7 @@ test("A signed-out profile check removes the saved iOS session", async () => {
   assert.equal(restores, 1);
 });
 
-test("Native registration and sign-in identify each tablet in the caregiver device list", async () => {
+test("Native pairing and synthetic sign-in identify each tablet in the caregiver device list", async () => {
   const { deviceMetadata } = require("../server/pilot-http");
   const tablets = [
     { name: "iPad", platform: "ios", agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15" },
@@ -112,7 +112,7 @@ test("Native registration and sign-in identify each tablet in the caregiver devi
       location: new URL("https://localhost/"),
       document: { querySelector: () => ({ content: "https://backend.example.test" }) }
     });
-    for (const path of ["/api/register", "/api/login"]) {
+    for (const path of ["/api/auth/pair", "/api/auth/synthetic"]) {
       await window.fetch(path, { method: "POST", body: JSON.stringify({ kind: "tablet" }) });
     }
   }

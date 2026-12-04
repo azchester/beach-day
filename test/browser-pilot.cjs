@@ -3,6 +3,7 @@
 const { enterTabletTheme } = require("./tablet-theme.cjs");
 
 const assert = require("node:assert/strict");
+const { browserSignIn } = require("./sso-fixture.cjs");
 const { mkdir, readFile, readdir, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { chromium } = require("playwright");
@@ -12,7 +13,7 @@ async function main() {
   const fixturePath = process.argv[2];
   const evidenceDir = process.argv[3];
   if (!fixturePath || !evidenceDir) throw new Error("Usage: npm run test:browser -- HOUSEHOLD_JSON EVIDENCE_DIR");
-  const { origin, email, password, children: [sunny, shelly] } = JSON.parse(await readFile(fixturePath, "utf8"));
+  const { origin, email, token, pin, children: [sunny, shelly] } = JSON.parse(await readFile(fixturePath, "utf8"));
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !email.endsWith(".test")) throw new Error("Use a loopback synthetic fixture.");
   await mkdir(evidenceDir, { recursive: true });
   const browser = await chromium.launch();
@@ -31,12 +32,12 @@ async function main() {
   linkPage.on("request", request => sentURLs.push(request.url()));
   const marker = "synthetic-account-link";
   await linkPage.goto(origin + "/#reset=" + marker);
-  await linkPage.getByRole("heading", { name: "Choose a new password" }).waitFor();
+  await linkPage.getByRole("heading", { name: "Caregiver sign-in" }).waitFor();
   assert.ok(!linkPage.url().includes(marker), "remove the link secret from the current history entry");
   assert.ok(sentURLs.every(url => !url.includes(marker)), "the fragment secret stays out of HTTP requests");
   await linkPage.goto(origin + "/?reset=" + marker);
-  await linkPage.getByRole("heading", { name: "Recover access", exact: true }).waitFor();
-  assert.ok(!linkPage.url().includes(marker), "retire historical query links and offer fresh recovery");
+  await linkPage.getByRole("heading", { name: "Caregiver sign-in", exact: true }).waitFor();
+  assert.ok(!linkPage.url().includes(marker), "remove retired account links from browser history");
   await linkPage.close();
 
   // Start with an existing queue encryption key, as on a returning browser tablet.
@@ -47,15 +48,15 @@ async function main() {
   await tablet.getByRole("button", { name: "Try again", exact: true }).click();
   const invitation = tablet.locator("#tablet-invitation");
   await invitation.locator("summary").click();
-  const token = "t".repeat(43);
+  const invitationToken = "t".repeat(43);
   const linkField = tablet.getByLabel("Paste the invitation link from your email");
-  await linkField.fill("https://unrelated.example.test/#invite=" + token);
+  await linkField.fill("https://unrelated.example.test/#invite=" + invitationToken);
   await tablet.getByRole("button", { name: "Continue with invitation" }).click();
   await tablet.getByText("Paste the complete snapdly invitation link from your email.").waitFor();
-  await linkField.fill(origin + "/#invite=" + token);
+  await linkField.fill(origin + "/#invite=" + invitationToken);
   await tablet.getByRole("button", { name: "Continue with invitation" }).click();
   await tablet.getByRole("heading", { name: "Set up your household" }).waitFor();
-  assert.ok(!tablet.url().includes(token), "Pasting an invitation does not put the token in browser history");
+  assert.ok(!tablet.url().includes(invitationToken), "Pasting an invitation does not put the invitationToken in browser history");
   await tablet.getByRole("button", { name: "Already have an account? Sign in" }).click();
   await tablet.getByRole("heading", { name: "Caregiver sign-in" }).waitFor();
   await tablet.evaluate(async () => {
@@ -85,11 +86,7 @@ async function main() {
   async function signIn(page, path) {
     await page.goto(origin + path);
     await checkPortalBrand(page);
-    await page.getByLabel("Email address", { exact: true }).fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("heading", { name: "Parent portal", exact: true }).waitFor();
-    await checkPortalBrand(page);
+    await browserSignIn(page, { token, pin }, path.includes("tablet=1") ? "tablet" : "web");
   }
   async function playAs(child, labeled = "Play with default as ") {
     await tablet.getByRole("button", { name: labeled + child.nickname, exact: true }).click();

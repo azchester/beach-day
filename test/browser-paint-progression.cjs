@@ -3,6 +3,7 @@
 const { enterTabletTheme } = require("./tablet-theme.cjs");
 
 const assert = require("node:assert/strict");
+const { browserSignIn } = require("./sso-fixture.cjs");
 const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { chromium, webkit } = require("playwright");
@@ -15,7 +16,7 @@ const sceneName = id => id[0].toUpperCase() + id.slice(1);
 async function main() {
   const [fixturePath, evidenceDir] = process.argv.slice(2);
   if (!fixturePath || !evidenceDir) throw new Error("Usage: npm run test:browser:paint -- HOUSEHOLD_JSON EVIDENCE_DIR");
-  const { origin, email, password, children: [child] } = JSON.parse(await readFile(fixturePath, "utf8"));
+  const { origin, email, token, pin, children: [child] } = JSON.parse(await readFile(fixturePath, "utf8"));
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !email.endsWith(".test")) {
     throw new Error("Use a new loopback synthetic fixture.");
   }
@@ -86,9 +87,7 @@ async function main() {
 
   try {
     await page.goto(origin + "/?tablet=1");
-    await page.getByLabel("Email address", { exact: true }).fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await browserSignIn(page, { token, pin });
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
     await enterTabletTheme(page);
     await page.getByRole("option", { name: /Paint by Number/ }).tap();

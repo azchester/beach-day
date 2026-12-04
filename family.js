@@ -2,12 +2,22 @@
   "use strict";
 
   const byId = id => document.getElementById(id);
-  const panels = ["account", "recovery", "verify", "picker", "unlock", "caregiver", "policy", "public-remove"];
-  const query = new URLSearchParams(location.search);
-  const fragment = new URLSearchParams(location.hash.slice(1));
-  let verificationToken = fragment.get("verify");
-  let resetToken = fragment.get("reset");
-  let recovering = Boolean(resetToken || query.has("reset") || query.get("recover") === "1");
+  const panels = ["account", "connect", "pair", "picker", "unlock", "caregiver", "policy", "public-remove"];
+  const entryUrl = new URL(location.href);
+  const fragment = new URLSearchParams(entryUrl.hash.slice(1));
+  const query = entryUrl.searchParams;
+  if (["verify", "reset"].some(key => query.has(key) || fragment.has(key))) {
+    for (const key of ["verify", "reset"]) {
+      query.delete(key);
+      fragment.delete(key);
+    }
+    entryUrl.hash = fragment.toString();
+    history.replaceState(null, "", entryUrl);
+  }
+  const connect = query.get("connect") === "1";
+  const authResult = query.get("auth");
+  let authOptions;
+  let activePairing;
   const pictures = {
     crab: ["Crab", "crab.png"],
     shell: ["Shell", "shell-scallop-peach.png"],
@@ -16,8 +26,7 @@
     sun: ["Sun", "sun.png"],
     hut: ["Beach hut", "icon-beach-hut.png"]
   };
-  let invite = fragment.get("invite");
-  if (verificationToken || resetToken || query.has("verify") || query.has("reset")) clearAccountLink();
+  let invite = new URLSearchParams(location.hash.slice(1)).get("invite");
   let state = { signedIn: false };
   let busy = false;
   let removal = null;
@@ -99,8 +108,8 @@
       .then(next => {
         if (epoch !== sessionEpoch || busy) return;
         const changed = JSON.stringify(next.children) !== JSON.stringify(state.children);
-        if (!next.signedIn || next.deviceId !== state.deviceId || next.parent !== state.parent ||
-            next.emailVerified !== state.emailVerified || changed) return refresh(next);
+        if (!next.signedIn || next.parent !== state.parent || next.deviceId !== state.deviceId ||
+            next.pinSetup !== state.pinSetup || changed) return refresh(next);
       })
       .catch(() => { if (epoch === sessionEpoch) lockLocalCaregiver(); })
       .finally(() => { sessionCheck = null; });
@@ -145,15 +154,6 @@
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   }
 
-  function clearAccountLink() {
-    const url = new URL(location.href);
-    for (const parameter of ["verify", "reset", "recover"]) url.searchParams.delete(parameter);
-    const hash = new URLSearchParams(url.hash.slice(1));
-    for (const parameter of ["verify", "reset"]) hash.delete(parameter);
-    url.hash = hash.toString();
-    history.replaceState(null, "", url);
-  }
-
   function action(label, className, onClick) {
     const button = document.createElement("button");
     button.type = "button";
@@ -185,7 +185,7 @@
       if ([401, 403].includes(error.status) && !byId("caregiver-panel").hidden) {
         try {
           await refresh();
-          if (state.signedIn && !state.parent) showPanel("unlock");
+          if (state.signedIn && !state.parent) showUnlock();
         } catch { /* Keep the current view if the server is unavailable. */ }
       }
       message(error.message);
@@ -423,7 +423,6 @@
     byId("caregiver-title").textContent = pilot ? "Parent portal" : "Caregiver profile";
     byId("children-title").hidden = !pilot;
     byId("setup-notice").hidden = !pilot;
-    byId("verify-resend").hidden = verified;
     byId("child-form").hidden = !verified;
     byId("child-nickname-label").hidden = Boolean(pilot);
     byId("child-nickname").hidden = Boolean(pilot);
@@ -432,7 +431,7 @@
     byId("add-child").textContent = pilot ? "Start child setup" : "Add child";
     if (pilot) {
       byId("setup-next").textContent = !verified
-        ? "Open the verification link sent to your caregiver email to continue."
+        ? "Sign out and open your caregiver invitation again to finish setup."
         : state.children.some(child => child.eligible)
           ? tablet ? "Choose an approved child to begin playing." : "On the tablet, sign in to snapdly with this caregiver account and choose an approved child."
           : "Start setup for a child, then submit core consent. Play becomes available after consent is confirmed.";
@@ -555,54 +554,115 @@
     }
     if (epoch !== sessionEpoch) return;
     portal?.update(state, isTablet());
-    if (verificationToken) {
-      showPanel("verify");
-      return;
-    }
-    if (recovering) {
-      showRecover();
+    if (connect) {
+      await renderSignIn();
       return;
     }
     if (invite || !state.signedIn) {
-      const joining = !invite && location.pathname === "/join";
-      byId("account-title").textContent = invite ? "Set up your household" : joining ? "Use your invitation" : "Caregiver sign-in";
-      byId("account-intro").textContent = invite ? "Use the email address your pilot organizer invited to create your caregiver account."
-        : joining ? "Paste the invitation link your pilot organizer sent to your email."
-        : "Sign in to manage your household and help your child get ready to play.";
-      byId("account-form").hidden = joining;
-      byId("join-sign-in").hidden = !joining;
-      byId("account-submit").textContent = invite ? "Create caregiver account" : "Sign in";
-      byId("invite-note").hidden = !invite;
-      byId("existing-account").hidden = !invite;
-      byId("tablet-invitation").hidden = Boolean(invite);
-      if (joining) byId("tablet-invitation").open = true;
-      byId("report-sign-in-note").hidden = !window.SnapdlyPortal?.reportPath();
-      byId("open-recovery").hidden = joining || !state.pilot || Boolean(invite);
-      byId("account-password").autocomplete = invite ? "new-password" : "current-password";
-      byId("account-password").minLength = invite ? 12 : 0;
-      showPanel("account");
+      if (!activePairing) await renderSignIn();
     } else if (state.parent) {
       renderCaregiver();
-    } else if (window.SnapdlyPortal?.reportPath() || (state.pilot && !isTablet())) {
+    } else if (state.pinSetup || window.SnapdlyPortal?.reportPath() || (state.pilot && !isTablet())) {
       showUnlock();
     } else {
       renderPicker();
     }
   }
 
-  function showUnlock() {
-    byId("close-unlock").hidden = Boolean(window.SnapdlyPortal?.reportPath() || (state.pilot && !isTablet()));
-    byId("unlock-sign-out").hidden = !byId("close-unlock").hidden;
-    showPanel("unlock");
-    byId("unlock-password").focus();
+  async function renderSignIn() {
+    const options = await (authOptions ||= api("auth/providers").catch(error => {
+      authOptions = null;
+      throw error;
+    }));
+    const { providers } = options;
+    const available = providers.some(provider => provider.enabled);
+    if (connect) {
+      const connected = authResult === "connected";
+      byId("connect-form").hidden = connected || !available;
+      byId("connect-done").hidden = !connected;
+      byId("connect-unavailable").hidden = connected || available;
+      byId("back-to-sign-in").href = "/" + (invite ? location.hash : "");
+      byId("connect-providers").replaceChildren(...providers.map(({ id, label }) => {
+        const button = document.createElement("button");
+        button.className = "btn";
+        button.type = "submit";
+        button.value = id;
+        button.textContent = "Continue with " + label;
+        return button;
+      }));
+      showPanel("connect");
+      return;
+    }
+    const joining = !invite && location.pathname === "/join";
+    byId("account-title").textContent = invite ? "Set up your household" : joining ? "Use your invitation" : "Caregiver sign-in";
+    byId("account-intro").textContent = joining ? "Open the invitation from your pilot organizer, or paste its link below." : "Sign in to manage your household and help your child get ready to play.";
+    byId("join-sign-in").hidden = !joining;
+    byId("tablet-invitation").hidden = Boolean(invite);
+    byId("account-providers").hidden = joining;
+    byId("invite-note").hidden = !invite;
+    byId("existing-account").hidden = !invite;
+    byId("report-sign-in-note").hidden = !window.SnapdlyPortal?.reportPath();
+    byId("sso-unavailable").hidden = available;
+    byId("start-pairing").hidden = !nativeBackend || !available;
+    const connectLink = byId("connect-tablet");
+    connectLink.href = "/?connect=1" + (invite ? location.hash : "");
+    connectLink.hidden = Boolean(nativeBackend) || !available;
+    byId("account-providers").replaceChildren(...(nativeBackend ? [] : providers.map(({ id, label, enabled }) => {
+      const button = action("Continue with " + label, "btn", event => run(event.currentTarget, () => startSso(id)));
+      button.disabled = !enabled;
+      return button;
+    })));
+    showPanel("account");
   }
 
-  function showRecover() {
-    recovering = true;
-    byId("recovery-title").textContent = resetToken ? "Choose a new password" : "Recover access";
-    byId("recovery-form").hidden = Boolean(resetToken);
-    byId("reset-form").hidden = !resetToken;
-    showPanel("recovery");
+  async function startSso(provider, pairing) {
+    const returnTo = window.SnapdlyPortal?.reportPath() ? location.pathname
+      : query.has("view") ? "/?view=" + query.get("view") : "/";
+    const { url } = await api("auth/start", {
+      provider, pairing, invite, returnTo, kind: isTablet() ? "tablet" : "web",
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+    });
+    location.assign(url);
+  }
+
+  async function pollPairing(pairing) {
+    if (activePairing !== pairing) return;
+    try {
+      const { pending } = await api("auth/claim", pairing);
+      if (activePairing !== pairing) return;
+      if (pending) {
+        setTimeout(() => pollPairing(pairing), 2000);
+      } else {
+        activePairing = null;
+        clearInvite();
+        await refresh();
+      }
+    } catch (error) {
+      if (activePairing !== pairing) return;
+      if (!error.status) {
+        setTimeout(() => pollPairing(pairing), 3000);
+        return;
+      }
+      activePairing = null;
+      await renderSignIn();
+      message(error.message);
+    }
+  }
+
+  function showUnlock() {
+    const setup = state.pinSetup;
+    const confirm = byId("confirm-pin");
+    byId("unlock-title").textContent = setup ? "Set up your caregiver PIN" : "Unlock caregiver controls";
+    byId("pin-setup-note").hidden = !setup;
+    byId("confirm-pin-label").hidden = !setup;
+    confirm.hidden = !setup;
+    confirm.disabled = !setup;
+    confirm.required = setup;
+    byId("unlock-submit").textContent = setup ? "Save caregiver PIN" : "Unlock caregiver controls";
+    byId("close-unlock").hidden = Boolean(setup || window.SnapdlyPortal?.reportPath() || (state.pilot && !isTablet()));
+    byId("unlock-sign-out").hidden = !byId("close-unlock").hidden;
+    showPanel("unlock");
+    byId("caregiver-pin").focus();
   }
 
   let nicknameChild = null;
@@ -627,19 +687,31 @@
     byId("icon-picker").append(label);
   }
 
-  byId("account-form").addEventListener("submit", event => {
+  byId("connect-form").addEventListener("submit", event => {
     event.preventDefault();
-    const form = event.currentTarget;
-    const fields = Object.fromEntries(new FormData(form));
+    const pairing = byId("connect-code").value.replace(/[\s-]/g, "").toUpperCase();
     run(event.submitter, async () => {
-      const kind = isTablet() ? "tablet" : "web";
-      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-      await api(invite ? "register" : "login", invite ? { ...fields, invite, kind, timeZone } : { ...fields, kind });
-      clearInvite();
-      form.reset();
-      await refresh();
+      if (!/^[0-9A-F]{12}$/.test(pairing)) throw new Error("Enter the full code shown on the tablet.");
+      await startSso(event.submitter.value, pairing);
     });
   });
+
+  byId("start-pairing").addEventListener("click", event => run(event.currentTarget, async () => {
+    const pairing = await api("auth/pair", { invite, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" });
+    const { origin } = await authOptions;
+    const link = byId("pair-link");
+    link.href = new URL("/?connect=1", origin);
+    link.textContent = new URL(origin).host;
+    byId("pair-code").textContent = pairing.code;
+    activePairing = pairing;
+    showPanel("pair");
+    pollPairing(pairing);
+  }));
+
+  byId("cancel-pairing").addEventListener("click", event => run(event.currentTarget, async () => {
+    activePairing = null;
+    await renderSignIn();
+  }));
 
   byId("existing-account").addEventListener("click", event => run(event.currentTarget, async () => {
     clearInvite();
@@ -661,7 +733,7 @@
       input.value = "";
       byId("tablet-invitation").open = false;
       await refresh(state);
-      byId("account-email").focus();
+      byId("account-providers").querySelector("button:enabled")?.focus();
     });
   });
 
@@ -677,9 +749,9 @@
   byId("unlock-form").addEventListener("submit", event => {
     event.preventDefault();
     const form = event.currentTarget;
-    const password = new FormData(form).get("password");
+    const fields = Object.fromEntries(new FormData(form));
     run(event.submitter, async () => {
-      await api("parent/unlock", { password });
+      await api(state.pinSetup ? "parent/pin" : "parent/unlock", fields);
       form.reset();
       await refresh();
     });
@@ -712,53 +784,6 @@
     await refresh();
   }));
   byId("setup-refresh").addEventListener("click", event => run(event.currentTarget, refresh));
-  byId("verify-resend").addEventListener("click", event => run(event.currentTarget, async () => {
-    await api("account/verification", {});
-    message("Verification email requested. Check your inbox.");
-  }));
-  byId("verify-email").addEventListener("click", event => run(event.currentTarget, async () => {
-    await api("account/verify", { token: verificationToken });
-    verificationToken = null;
-    clearAccountLink();
-    await refresh();
-    message("Caregiver email verified.");
-  }));
-  byId("open-recovery").addEventListener("click", () => {
-    message("");
-    byId("recovery-email").value = byId("account-email").value;
-    showRecover();
-    byId("recovery-email").focus();
-  });
-  byId("close-recovery").addEventListener("click", event => run(event.currentTarget, async () => {
-    recovering = false;
-    resetToken = null;
-    clearAccountLink();
-    await refresh();
-  }));
-  byId("recovery-form").addEventListener("submit", event => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const { email } = Object.fromEntries(new FormData(form));
-    run(event.submitter, async () => {
-      await api("account/recovery", { email });
-      form.reset();
-      message("If this email belongs to a verified caregiver, a password reset link will be sent.");
-    });
-  });
-  byId("reset-form").addEventListener("submit", event => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const { password } = Object.fromEntries(new FormData(form));
-    run(event.submitter, async () => {
-      await api("account/reset", { token: resetToken, password });
-      recovering = false;
-      resetToken = null;
-      clearAccountLink();
-      form.reset();
-      await refresh();
-      message("Password changed. Sign in with your new password.");
-    });
-  });
   byId("nickname-cancel").addEventListener("click", () => nicknameDialog.close());
   byId("nickname-form").addEventListener("submit", event => {
     event.preventDefault();
@@ -872,5 +897,17 @@
     else void checkSession();
   });
   window.setInterval(checkSession, 15_000);
+  if (authResult) {
+    const url = new URL(location.href);
+    url.searchParams.delete("auth");
+    history.replaceState(null, "", url);
+    const errors = {
+      expired: "This sign-in expired. Try again.",
+      failed: "Sign-in didn’t complete. Try again.",
+      email: "Choose a sign-in account that shares its email address.",
+      invite: "Open your invitation and use the account that received it."
+    };
+    if (Object.hasOwn(errors, authResult)) message(errors[authResult]);
+  }
   load();
 })();

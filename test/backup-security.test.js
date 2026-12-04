@@ -1,5 +1,7 @@
 "use strict";
 
+const { inviteHousehold } = require("./sso-fixture.cjs");
+
 const assert = require("node:assert/strict");
 const { createCipheriv, createHash, randomBytes } = require("node:crypto");
 const { readdirSync } = require("node:fs");
@@ -92,8 +94,7 @@ test("recovery requires the snapshot's own ledger binding before it can publish 
   await live.pilot.reconcile();
   const email = "family@example.test";
   const invite = live.issueInvite(email);
-  const household = live.redeemInvite(invite, email, "fixture-hash", email);
-  live.pilot.registerHousehold(household, "UTC");
+  const household = inviteHousehold(live, email, invite);
   const cookie = live.startSession(household, time + 10000, null, { kind: "tablet", platform: "Browser" });
   const archive = await createBackup({ database, directory: archives, key });
   live.pilot.revokeDevice(household, live.sessionFor(cookie).device_id, false);
@@ -102,7 +103,8 @@ test("recovery requires the snapshot's own ledger binding before it can publish 
   const recovered = openStore(output, Date.now, pilot);
   try {
     assert.equal(recovered.sessionFor(cookie), null);
-    assert.equal(recovered.householdByEmail(email).password_hash, "");
+    assert.equal(recovered.identityHousehold("google", email), undefined);
+    assert.equal(recovered.caregiverPin(household), undefined);
     assert.equal(recovered.pilot.recoveryRequired(household), true);
   } finally { recovered.close(); }
 });
@@ -112,8 +114,7 @@ test("restoring a bound prior-schema backup migrates pending enrollment without 
   const live = openStore(database, Date.now, pilot);
   await live.pilot.reconcile();
   const email = "siblings@example.test";
-  const household = live.redeemInvite(live.issueInvite(email), email, "fixture-hash", email);
-  live.pilot.registerHousehold(household, "UTC");
+  const household = inviteHousehold(live, email, live.issueInvite(email));
   const pending = live.addChild(household, "", "crab");
   const confirmed = live.addChild(household, "", "shell");
   live.close();
@@ -158,8 +159,7 @@ test("restore retires pending signed reviews and email confirmations before reco
   const live = openStore(database, Date.now, pilot);
   await live.pilot.reconcile();
   const email = "pending@example.test";
-  const household = live.redeemInvite(live.issueInvite(email), email, "fixture-hash", email);
-  live.pilot.registerHousehold(household, "UTC");
+  const household = inviteHousehold(live, email, live.issueInvite(email));
   const source = new DatabaseSync(database);
   source.prepare("UPDATE pilot_accounts SET verified_at = ? WHERE household_id = ?").run(Date.now(), household);
   const child = live.addChild(household, "", "shell");
@@ -184,12 +184,11 @@ test("restore retires pending signed reviews and email confirmations before reco
   } finally { recovered.close(); }
 });
 
-test("upgrading invalidates outstanding account links once and preserves new fragment links on restart", async t => {
+test("upgrading retires old email credentials while preserving the linked provider on restart", async t => {
   const { database, pilot } = await fixture(t);
   let store = openStore(database, Date.now, pilot);
   const email = "upgrade@example.test";
-  const id = store.redeemInvite(store.issueInvite(email), email, "fixture-hash", email);
-  store.pilot.registerHousehold(id, "UTC");
+  const id = inviteHousehold(store, email, store.issueInvite(email));
   store.close();
   const db = new DatabaseSync(database);
   const putToken = db.prepare("INSERT INTO pilot_account_tokens VALUES (?, ?, ?, ?)");
@@ -200,17 +199,11 @@ test("upgrading invalidates outstanding account links once and preserves new fra
   }
   try {
     db.exec("DROP TABLE pilot_pending_profiles; ALTER TABLE pilot_consents DROP COLUMN submission_id");
-    const verify = seed("verify"), reset = seed("reset");
+    seed("verify");
+    seed("reset");
     store = openStore(database, Date.now, pilot);
-    assert.ok(!store.pilot.accountLink(verify, "verify"));
-    assert.ok(!store.pilot.accountLink(reset, "reset"));
-    store.pilot.issueAccountLink(id, email, "verify", "https://snapdly.example.test");
-    const delivery = store.pilot.claimDelivery();
-    const message = store.pilot.deliveryForSend(delivery.id).message;
-    const fresh = message.match(/#verify=([A-Za-z0-9_-]{43})/)[1];
-    store.close();
-    store = openStore(database, Date.now, pilot);
-    assert.equal(store.pilot.accountLink(fresh, "verify").household_id, id);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM pilot_account_tokens").get().n, 0);
+    assert.equal(store.identityHousehold("google", email), id);
     store.close();
   } finally { db.close(); }
 });

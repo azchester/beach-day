@@ -4,6 +4,7 @@ const { enterTabletTheme } = require("./tablet-theme.cjs");
 const { mkdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const assert = require("node:assert/strict");
+const { browserSignIn } = require("./sso-fixture.cjs");
 const { chromium } = require("playwright");
 const Content = require("../sound-hunt-content");
 const Tidy = require("../tidy-pilot");
@@ -11,7 +12,7 @@ const Tidy = require("../tidy-pilot");
 async function main() {
   const [fixturePath, evidenceDir] = process.argv.slice(2);
   if (!fixturePath || !evidenceDir) throw new Error("Usage: node test/browser-games.cjs HOUSEHOLD_JSON EVIDENCE_DIR");
-  const { origin, email, password, children } = JSON.parse(readFileSync(fixturePath, "utf8"));
+  const { origin, email, token, pin, children } = JSON.parse(readFileSync(fixturePath, "utf8"));
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !email.endsWith(".test")) throw new Error("Use a loopback synthetic fixture.");
   mkdirSync(evidenceDir, { recursive: true });
   const browser = await chromium.launch();
@@ -21,9 +22,7 @@ async function main() {
     const errors = [];
     tablet.on("pageerror", error => errors.push(error.message));
     await tablet.goto(origin + "/?tablet=1");
-    await tablet.getByLabel("Email address", { exact: true }).fill(email);
-    await tablet.getByLabel("Password", { exact: true }).fill(password);
-    await tablet.getByRole("button", { name: "Sign in", exact: true }).click();
+    await browserSignIn(tablet, { token, pin });
     await tablet.getByRole("button", { name: "Play with default as " + children[0].nickname, exact: true }).click();
     await enterTabletTheme(tablet);
     await tablet.waitForURL("**/games");

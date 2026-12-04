@@ -5,7 +5,7 @@ const { openRemovalLedger, remoteRemovalLedger, validateSnapshot } = require("./
 const { openLessonStore } = require("./lesson-store");
 const { drawingKeys } = require("./drawing-keys");
 const { migratePilot } = require("./pilot-migration");
-const { seal, unseal } = require("./account-mail");
+const { unseal } = require("./account-mail");
 const { curriculumMap } = require("./curriculum-map");
 const { ACTIVITY, DAY, isUuid, integer, validatedAttempt } = require("./pilot-evidence");
 const { openSyncProgress } = require("./pilot-sync-progress");
@@ -14,7 +14,6 @@ const { boardSummary } = require("./pilot-board-brief");
 const { boardRuns } = require("./pilot-progress");
 
 const digest = input => createHash("sha256").update(input).digest("hex");
-const token = () => randomBytes(32).toString("base64url");
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const NOTICE_VERSION = "snapdly-pilot-2";
 const PREVIOUS_NOTICE_VERSION = "snapdly-pilot-1";
@@ -209,6 +208,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   `);
   migratePilot(db, now());
   const scoring = openSyncProgress(db, now);
+  db.exec("DELETE FROM pilot_account_tokens");
   const lessons = openLessonStore(db, now, synthetic === true);
   // Existing accounts admitted by pilot invite receive the pilot entitlement.
   db.exec(`CREATE TABLE IF NOT EXISTS pilot_access (
@@ -304,8 +304,9 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
 
   function prepareRestore() {
     transaction(() => {
-      // Only a fresh account recovery may install a usable password after restore.
-      sql("UPDATE households SET password_hash = ''").run();
+      // Restored identities require a fresh organizer invitation and caregiver PIN.
+      sql("DELETE FROM caregiver_identities").run();
+      sql("DELETE FROM caregiver_pins").run();
       sql("DELETE FROM sessions").run();
       sql("DELETE FROM pilot_devices").run();
       sql("DELETE FROM invites").run();
@@ -368,11 +369,9 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     return totals;
   }
 
-  function registerHousehold(householdId, zone) {
-    transaction(() => {
-      sql("INSERT OR IGNORE INTO pilot_accounts VALUES (?, NULL, ?)").run(householdId, now());
-      if (!sql("SELECT 1 FROM pilot_zones WHERE household_id = ?").get(householdId)) setZone(householdId, zone);
-    });
+  function registerHouseholdInTransaction(householdId, zone) {
+    sql("INSERT OR IGNORE INTO pilot_accounts VALUES (?, NULL, ?)").run(householdId, now());
+    if (!sql("SELECT 1 FROM pilot_zones WHERE household_id = ?").get(householdId)) setZone(householdId, zone);
   }
 
   function bindInvite(inviteHash, email) {
@@ -386,47 +385,11 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
       .get(inviteHash, digest(email)));
   }
 
-  function issueAccountLink(householdId, email, kind, origin) {
-    if (kind === "verify" && account(householdId).emailVerified) return;
-    const key = token();
-    const path = kind === "verify" ? "verify" : "reset";
-    const subject = kind === "verify" ? "Verify your snapdly email address" : "Reset your snapdly password";
-    const lifetime = kind === "verify" ? DAY : 30 * 60_000;
-    transaction(() => {
-      const hash = digest(key);
-      const id = randomUUID();
-      const encrypted = seal(`${subject} at ${origin}/#${path}=${key}`, encryptionKey, id, hash);
-      sql("INSERT INTO pilot_account_tokens VALUES (?, ?, ?, ?)").run(hash, householdId, kind, now() + lifetime);
-      sql(`INSERT INTO pilot_deliveries (id, household_id, recipient, subject, message, state, next_try, sealed_message, account_token_hash)
-        VALUES (?, ?, ?, ?, '', 'queued', ?, ?, ?)`).run(id, householdId, email, subject, now(), encrypted, hash);
-    });
-  }
-
-  function accountLink(key, kind) {
-    if (typeof key !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(key)) return null;
-    return sql("SELECT household_id FROM pilot_account_tokens WHERE hash = ? AND kind = ? AND expires_at > ?")
-      .get(digest(key), kind, now());
-  }
-
-  function consumeAccountLink(key, kind, passwordHash, origin = "") {
-    return transaction(() => {
-      const record = accountLink(key, kind);
-      if (!record || (kind === "reset" && !account(record.household_id).emailVerified)) return false;
-      sql("DELETE FROM pilot_account_tokens WHERE household_id = ? AND kind = ?").run(record.household_id, kind);
-      if (kind === "verify") {
-        sql("UPDATE pilot_accounts SET verified_at = ? WHERE household_id = ?").run(now(), record.household_id);
-        const email = sql("SELECT email FROM households WHERE id = ?").get(record.household_id).email;
-        addDelivery(record.household_id, email, null, "snapdly caregiver notice",
-          caregiverNotice(origin));
-      } else {
-        sql("UPDATE households SET password_hash = ? WHERE id = ?").run(passwordHash, record.household_id);
-        sql("DELETE FROM pilot_recovery_accounts WHERE household_id = ?").run(record.household_id);
-        sql("DELETE FROM pilot_devices WHERE household_id = ?").run(record.household_id);
-        sql("DELETE FROM sessions WHERE household_id = ?").run(record.household_id);
-      }
-      disposeAccountMail();
-      return true;
-    });
+  function verifyCaregiverInTransaction(householdId, email, origin) {
+    const verified = sql("UPDATE pilot_accounts SET verified_at = ? WHERE household_id = ? AND verified_at IS NULL")
+      .run(now(), householdId);
+    sql("DELETE FROM pilot_recovery_accounts WHERE household_id = ?").run(householdId);
+    if (verified.changes) addDelivery(householdId, email, null, "snapdly caregiver notice", caregiverNotice(origin));
   }
 
   function device(householdId, kind, platform) {
@@ -1135,8 +1098,6 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     transaction(() => {
       lessons.expire(time - 90 * DAY);
       sql("DELETE FROM pilot_events WHERE recorded_at <= ?").run(time - 90 * DAY);
-      sql("DELETE FROM pilot_account_tokens WHERE expires_at <= ?").run(time);
-      disposeAccountMail();
       sql("DELETE FROM pilot_consents WHERE state IN ('pending', 'needs-correction') AND submitted_at <= ?").run(time - 30 * DAY);
       sql(`DELETE FROM children WHERE id IN (SELECT child_id FROM pilot_pending_profiles WHERE last_setup <= ?)
         AND NOT EXISTS (SELECT 1 FROM pilot_privacy WHERE household_id = children.household_id
@@ -1173,9 +1134,9 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         typeof tutor !== "boolean" || plan === "free" && tutor || !sql("SELECT 1 FROM children WHERE household_id=? AND id=?").get(household,child)) return false;
       sql(`INSERT INTO pilot_access VALUES (?,?,?) ON CONFLICT(child) DO UPDATE SET plan=excluded.plan,tutor=excluded.tutor`).run(child,plan,Number(tutor));
       return true;
-    }, account, registerHousehold, bindInvite, inviteMatches, setZone, issueAccountLink, consumeAccountLink,
+    }, account, registerHouseholdInTransaction, verifyCaregiverInTransaction, bindInvite, inviteMatches, setZone,
     device, touch, selectChild, devices, revokeDevice,
-    accountLink, enrollChild, pickerChildren, consent, describeChild, submitConsent, approveConsent, pendingConsents, pendingConsentForm,
+    enrollChild, pickerChildren, consent, describeChild, submitConsent, approveConsent, pendingConsents, pendingConsentForm,
     progress, sync, advanceProgress, live, reports, savedReport, closeWeeks,
     claimDelivery, deliveryIds, deliveryForSend, finishDelivery, discardLegacyDelivery, unreconciledDeliveries,
     createPrivacy, privacyRequests, pendingPrivacy, privacyExport, privacyScope, fulfillPrivacy, reconcile, prepareRestore, recoveryRequired, expire,
