@@ -55,7 +55,7 @@ For a routing or validation incident, set `SNAPDLY_TUTOR_REMOTE=off` on the app 
 
 | Owner | Evidence still required |
 | --- | --- |
-| Curriculum and content | The project owner [approved all 153 Sound Hunt clips for family play](../assets/sound-hunt/ATTRIBUTION.md#family-play-approval). Review handwriting accuracy and abstentions on representative child-produced capitals. |
+| Curriculum and content | The project owner [approved all 153 Sound Hunt clips for family play](../assets/sound-hunt/ATTRIBUTION.md#family-play-approval). Sand Letters is also approved for beta play. Handwriting accuracy and abstentions on representative child-produced capitals still need measurement. [Release decision](open-items.md#family-play-approval) |
 | Mobile QA | Exercise touch, stylus, accessibility, audio, process death and sync on physical iPad and Android hardware. Measure the 50 ms p95 local-selection target on the oldest supported device. |
 | Inference and privacy | Review current disclosures, consent and processor settings before family use. Test production removal and restore under the existing operations plan. |
 | Release and operations | Assign named release owners. Verify production mail and operator coverage, signing, store review, the reviewer household, public deletion path and an invited family's install through the distribution channels. |

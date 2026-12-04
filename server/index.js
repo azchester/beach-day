@@ -577,6 +577,7 @@ async function main() {
   });
   server.listen(config.port, config.host, () => {
     console.log(`snapdly is ready at ${config.origin}`);
+    if (config.pilot) console.log(`Family play settings: avatars=${config.avatar.mode}, co-play=${config.familyPicnic ? "on" : "off"}`);
     console.log(`Configured caregiver sign-in providers: ${Object.keys(config.ssoProviders).join(", ") || "none"}`);
   });
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => {

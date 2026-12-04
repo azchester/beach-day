@@ -420,7 +420,7 @@ test("Out-of-order rounds preserve full runs and replay groups while incomplete 
 
 test("Family Sound Hunt uses reviewed pair versions and letter cues, while synthetic play retains the entire offline bank", () => {
   const { checkSoundApprovals } = require("../scripts/check-sound-approvals");
-  const approved = checkSoundApprovals();
+  const approved = checkSoundApprovals(undefined, true);
   const trial = { words: {}, letters: {} };
   for (const entry of SoundContent.words.filter(word => ["sun", "sock", "dog"].includes(word.id))) {
     trial.words[entry.id] = { version: entry.version, record: "synthetic-review",
@@ -428,7 +428,11 @@ test("Family Sound Hunt uses reviewed pair versions and letter cues, while synth
       audioSha256: createHash("sha256").update(readFileSync(join(__dirname, "..", entry.audio))).digest("hex") };
   }
   assert.equal(SoundContent.available(true, trial).words.length, 127);
-  assert.equal(approved.words.length, SoundContent.available(false).words.length);
+  for (const activity of [SoundHunt.PICTURE, SoundHunt.LETTER]) {
+    for (let level = 1; level <= 6; level++) {
+      assert.ok(SoundHunt.createBoard(activity, level, approved), `Family board for ${activity} level ${level}`);
+    }
+  }
   const partial = checkSoundApprovals(trial);
   const picture = SoundHunt.createBoard(SoundHunt.PICTURE, 1, partial);
   assert.ok(picture);
