@@ -371,7 +371,10 @@ async function main() {
       }
       return option ? { strategyId: option.id, reason: option.reason } : { strategyId: "continue", reason: "ordinary_practice" };
     }
-    server = makeServer({ store, now, origin: config.origin, mailPreview: true, pilotProvider: previewProvider(config.mail.previewDir), chooseLesson });
+    server = makeServer({
+      store, now, origin: config.origin, syntheticSso: true,
+      mailPreview: true, pilotProvider: previewProvider(config.mail.previewDir), chooseLesson
+    });
     await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
     browser = await chromium.launch();
     const households = await Promise.all([0, 1].map(async index => {
