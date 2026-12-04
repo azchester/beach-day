@@ -512,7 +512,7 @@ function openLessonStore(db, now, synthetic = false) {
             policyVersion: row.versions.policy,
             eligible: 0,
             modelDecisions: 0,
-            offered: 0,
+            offered: 0, accepted: 0,
             delivered: 0, deliveredCues: 0, returned: 0, skippedChecks: 0, interruptedChecks: 0,
             mixedChecks: 0, checksAfterPractice: 0,
             declined: 0,
@@ -527,7 +527,7 @@ function openLessonStore(db, now, synthetic = false) {
         if (row.source === "model") group.modelDecisions++;
         if (row.fallback) group.fallbacks[row.fallback] = (group.fallbacks[row.fallback] || 0) + 1;
         if (Number.isFinite(row.latencyMs)) group.latency.push(row.latencyMs);
-        for (const status of ["offered", "delivered", "declined", "interrupted"]) {
+        for (const status of ["offered", "accepted", "delivered", "declined", "interrupted"]) {
           if (row.events.some(event => event.status === status)) group[status]++;
         }
         if (!row.events.some(event => event.status === "delivered")) continue;

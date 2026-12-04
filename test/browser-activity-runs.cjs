@@ -615,12 +615,14 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
     };
     const placeAll = async () => {
       const poolIds = await pools.evaluateAll(list => list.map(pool => pool.dataset.pool));
-      while (await tray.count()) {
-        const id = await tray.first().getAttribute("data-id");
+      // Completing the final placement can render the next board before the
+      // browser returns control. Play only the pieces dealt on this board.
+      const ids = await tray.evaluateAll(nodes => nodes.map(node => node.dataset.id));
+      for (const id of ids) {
         const piece = pieces.get(id);
         assert.ok(piece, id);
         const pool = nextPool(piece, poolIds);
-        await tray.first().tap();
+        await tidy.locator(`#sand [data-id="${id}"]`).tap();
         await tidy.locator(`[data-pool="${pool}"]`).tap();
       }
     };

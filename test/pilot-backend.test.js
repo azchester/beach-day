@@ -1714,13 +1714,13 @@ test("Sound Hunt teaching follows two households' distinct histories and handles
   assert.equal((await pending).status, 403);
 });
 
-function soundLessonBoard(child, activity, at, choice, other, success) {
+function soundLessonBoard(child, activity, at, choice, other, success, correctWord = "soap") {
   const versions = require("../lesson-engine").VERSIONS;
   const id = uid(),
     letter = activity === "sound-letter",
     target = letter ? "S" : "sock";
   const options = [
-    { id: success ? choice : "soap", target: 0 },
+    { id: success ? choice : correctWord, target: 0 },
     { id: success ? "mat" : choice, target: -1 },
     { id: other, target: -1 }
   ];
@@ -1759,7 +1759,7 @@ function soundLessonBoard(child, activity, at, choice, other, success) {
         response: 1,
         occurredAt: at
       },
-      ...(!success ? [{ id: uid(), action: "answer", itemId: "soap", targetId: target, outcome: "correct", response: 2, occurredAt: at }] : [])
+      ...(!success ? [{ id: uid(), action: "answer", itemId: correctWord, targetId: target, outcome: "correct", response: 2, occurredAt: at }] : [])
     ]
   };
 }
@@ -1769,7 +1769,7 @@ async function prepareEarlierBridge(player, child, time) {
     soundLessonBoard(child, "sound-picture", time - 2 * DAY, "sun", "bed", true),
     soundLessonBoard(child, "sound-picture", time - DAY, "seal", "cat", true),
     soundLessonBoard(child, "sound-letter", time - 3000, "mat", "bed", false),
-    soundLessonBoard(child, "sound-letter", time - 1000, "dog", "cat", false)
+    soundLessonBoard(child, "sound-letter", time - 1000, "dog", "cat", false, "sock")
   ];
   const sync = (await player.request("/api/player/sync", { attempts })).result;
   assert.deepEqual(
