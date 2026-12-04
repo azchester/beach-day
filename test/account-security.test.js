@@ -17,7 +17,7 @@ async function fixture(t, trustedProxies = new Set()) {
   let time = Date.now();
   const now = () => time;
   const store = openStore(":memory:", now, { synthetic: true });
-  const app = makeServer({ store, origin, now, trustedProxies, ssoProviders: { google: { clientId: "test", secret: "test" } }, syntheticSso: true, runPilotJobs: false });
+  const app = makeServer({ store, origin, now, trustedProxies, syntheticSso: true, runPilotJobs: false });
   app.listen(0, "127.0.0.1");
   await once(app, "listening");
   t.after(async () => {
@@ -69,9 +69,9 @@ test("Password sign-in, registration, and recovery endpoints are retired", async
 test("SSO start limits apply independently to trusted clients", async t => {
   const { post } = await fixture(t, trustedProxyAddresses("127.0.0.1"));
   const start = address => post("/api/auth/start", { provider: "google" }, address);
-  for (let i = 0; i < 45; i++) assert.equal((await start("203.0.113.1")).status, 200);
+  for (let i = 0; i < 45; i++) assert.equal((await start("203.0.113.1")).status, 401);
   assert.equal((await start("203.0.113.1")).status, 429);
-  assert.equal((await start("203.0.113.2")).status, 200);
+  assert.equal((await start("203.0.113.2")).status, 401);
 });
 
 test("Caregiver PIN attempts are capped across sign-ins to the same household", async t => {

@@ -569,6 +569,38 @@
     }
   }
 
+  let googleSignIn;
+  let firebaseLoading;
+
+  function prepareGoogleSignIn(config, container) {
+    const button = container.querySelector("button");
+    if (!button || googleSignIn) return;
+    button.disabled = true;
+    firebaseLoading ||= Promise.all([
+      import("https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js"),
+      import("https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js")
+    ]).then(([{ initializeApp }, sdk]) => {
+      const auth = sdk.initializeAuth(initializeApp(config), { persistence: sdk.inMemoryPersistence });
+      const provider = new sdk.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      googleSignIn = async () => {
+        try {
+          const credential = await sdk.signInWithPopup(auth, provider, sdk.browserPopupRedirectResolver);
+          return await credential.user.getIdToken();
+        } catch (error) {
+          if (error.code === "auth/popup-blocked") throw new Error("Allow pop-ups for Snapdly and try again.");
+          if (error.code === "auth/popup-closed-by-user") throw new Error("Google sign-in was closed. Try again when you’re ready.");
+          throw new Error("Google sign-in could not finish. Try again.");
+        } finally {
+          await sdk.signOut(auth);
+        }
+      };
+    });
+    firebaseLoading.then(() => { button.disabled = false; }).catch(() => {
+      message("Google sign-in couldn’t load. Check your connection and reload this page.");
+    });
+  }
+
   async function renderSignIn() {
     const options = await (authOptions ||= api("auth/providers").catch(error => {
       authOptions = null;
@@ -590,6 +622,7 @@
         button.textContent = "Continue with " + label;
         return button;
       }));
+      if (!connected && available) prepareGoogleSignIn(options.firebase, byId("connect-providers"));
       showPanel("connect");
       return;
     }
@@ -612,14 +645,16 @@
       button.disabled = !enabled;
       return button;
     })));
+    if (!nativeBackend && !joining) prepareGoogleSignIn(options.firebase, byId("account-providers"));
     showPanel("account");
   }
 
   async function startSso(provider, pairing) {
     const returnTo = window.SnapdlyPortal?.reportPath() ? location.pathname
       : query.has("view") ? "/?view=" + query.get("view") : "/";
+    const idToken = await googleSignIn();
     const { url } = await api("auth/start", {
-      provider, pairing, invite, returnTo, kind: isTablet() ? "tablet" : "web",
+      provider, idToken, pairing, invite, returnTo, kind: isTablet() ? "tablet" : "web",
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
     });
     location.assign(url);

@@ -28,6 +28,7 @@
     "@capacitor/core": "9.0.0",
     "@capacitor/ios": "9.0.0",
     "fontkit": "3.0.0",
+    "jose": "^6.2.19",
     "nodemailer": "^10.6.1",
     "pdfkit": "0.21.0",
     "sharp": "^0.35.5",

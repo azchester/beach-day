@@ -6,7 +6,6 @@ const { localDataPath } = require("./local-data");
 const { isUuid } = require("./pilot-evidence");
 const { accountMailKey } = require("./account-mail");
 const { token } = require("../services/local-http");
-const { ssoSettings } = require("./sso");
 
 function localOrigin(value, variable) {
   if (!value) return undefined;
@@ -122,7 +121,6 @@ function settings(env = process.env) {
     origin: origin.origin,
     database,
     familyPicnic: enabled && env.SNAPDLY_FAMILY_PICNIC === "1",
-    ssoProviders: ssoSettings(env),
     pilot: enabled ? {
       synthetic,
       ledgerPath, remoteLedger, localRemovals, mailKey, inferenceOrigin, inferenceToken, emailPlusDelayMs

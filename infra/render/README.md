@@ -4,7 +4,7 @@ The [family pilot Blueprint](render.yaml) uses one Starter web service and a 1 G
 
 ## Deploy the existing service
 
-1. Merge the reviewed revision to `main`. The Render service already builds from `main`. The original Blueprint approval created the web service and disk. Set the mail secrets and the client ID and secret for each enabled SSO provider in the service's **Environment** panel. Register the provider callback URLs under `https://beta.snapdly.com`, then deploy the latest commit. [SSO settings and callback paths](../../README.md#sso-configuration)
+1. Merge the reviewed revision to `main`. The Render service already builds from `main`. The original Blueprint approval created the web service and disk. Set the mail secrets in the service's **Environment** panel. Confirm that Firebase Authentication authorizes `beta.snapdly.com` for Google sign-in, then deploy the reviewed commit. [Caregiver sign-in settings](../../README.md#sso-configuration)
 
    | Secret | Purpose |
    | --- | --- |

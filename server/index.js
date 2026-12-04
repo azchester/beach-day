@@ -15,7 +15,7 @@ const { makePilotApi } = require("./pilot-http");
 const { previewProvider, localMailProvider, createDeliveryWorker } = require("./pilot-mail");
 const { createResendProvider } = require("../services/resend-mail");
 const { localBriefInterpreter, localGameRecommender } = require("./pilot-inference");
-const { makeSso } = require("./sso");
+const { makeSso, firebase } = require("./sso");
 
 const root = resolve(__dirname, "..");
 const cookieName = "snapdly_session";
@@ -131,7 +131,7 @@ function sendPng(res, image) {
 }
 
 function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar, avatarTimeout,
-  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true, ssoProviders, ssoRequest, syntheticSso = false }) {
+  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true, ssoRequest, syntheticSso = false }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
   if (pilot && !pilot.allowSoundFixtures) require("../scripts/check-sound-approvals").checkSoundApprovals();
@@ -204,7 +204,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
   });
 
   const sso = makeSso({
-    store, origin, now, configurations: ssoProviders, request: ssoRequest, synthetic: syntheticSso,
+    store, origin, now, request: ssoRequest, synthetic: syntheticSso,
     HttpError, json, jsonBody, throttleClient, sessionToken, reconcileRemovals,
     openSession(res, id, previousToken, device) {
       const setupUntil = store.caregiverPin(id) ? 0 : now() + unlockLifetime;
@@ -482,10 +482,16 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
       if (pathname === "/discover.css" || pathname === "/discover.js") {
         return await sendFile(res, "public" + pathname, req.method);
       }
-      if (pathname === "/join") return await sendFile(res, "family.html", req.method);
       if (coPlay && pathname === "/family-picnic") return await sendFile(res, "family-picnic.html", req.method);
-      if (pathname === "/" || (pilot && ["/privacy", "/account-deletion"].includes(pathname))
+      if (pathname === "/" || pathname === "/join" || (pilot && ["/privacy", "/account-deletion"].includes(pathname))
         || (pilot && pathname.startsWith("/reports/") && UUID.test(pathname.slice(9)))) {
+        res.setHeader("Content-Security-Policy", [
+          res.getHeader("Content-Security-Policy"),
+          "script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com",
+          `frame-src 'self' https://${firebase.authDomain}`,
+          `connect-src 'self' https://www.gstatic.com/firebasejs/ https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://${firebase.authDomain}`
+        ].join("; "));
+        res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
         return await sendFile(res, "family.html", req.method);
       }
       if (pathname === "/games" || pathname === "/index.html") {
@@ -560,7 +566,6 @@ async function main() {
     store, familyPicnic: config.familyPicnic,
     origin: config.origin,
     trustedProxies: config.trustedProxies,
-    ssoProviders: config.ssoProviders,
     syntheticSso: Boolean(config.pilot?.synthetic),
     sendDeletionRequest: deletionMailer(config.mail),
     mailPreview: Boolean(config.mail.previewDir),
@@ -578,7 +583,7 @@ async function main() {
   server.listen(config.port, config.host, () => {
     console.log(`snapdly is ready at ${config.origin}`);
     if (config.pilot) console.log(`Family play settings: avatars=${config.avatar.mode}, co-play=${config.familyPicnic ? "on" : "off"}`);
-    console.log(`Configured caregiver sign-in providers: ${Object.keys(config.ssoProviders).join(", ") || "none"}`);
+    console.log("Caregiver sign-in uses Google through Firebase.");
   });
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => {
     store.close();
