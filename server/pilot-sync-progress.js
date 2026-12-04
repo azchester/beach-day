@@ -233,6 +233,10 @@ function openSyncProgress(db, now) {
     const selected = Object.fromEntries(preferences.map(pref => [pref.activity, pref]));
     const result = {};
     for (const activity of Object.keys(ACTIVITY)) {
+      if (activity === "crayon") {
+        result[activity] = {};
+        continue;
+      }
       const { value, revision } = published(childId, activity);
       const preference = selected[activity];
       const state = playerProgress(childId, activity, value, preference && JSON.parse(preference.value));
@@ -241,7 +245,7 @@ function openSyncProgress(db, now) {
         state[preference.field + "Preference"] = { changedAt, deviceId, sequence };
         if (preference.field === "round") state.preferredRound = JSON.parse(preference.value);
       }
-      if (deviceId && activity !== "crayon" && activity !== "path") state.evidenceRevision = revision;
+      if (deviceId && activity !== "path") state.evidenceRevision = revision;
       if (deviceId && ["paint", "puzzle"].includes(activity)) {
         state.acceptedAttemptIds = sql(`SELECT id FROM pilot_attempts INDEXED BY pilot_attempts_receipts WHERE child_id = ? AND device_id = ? AND activity = ?
           AND outcome = 'completed' AND accepted_at >= ? ORDER BY accepted_at DESC, rowid DESC LIMIT ?`)
@@ -263,7 +267,7 @@ function openSyncProgress(db, now) {
   // One-time backfill in acceptance order, before the server admits traffic. This does
   // not alter saved reports or send historical mail. Later startups reuse the summaries.
   if (!initialized) {
-    const records = sql(`SELECT ${columns} FROM pilot_attempts ORDER BY rowid`);
+    const records = sql(`SELECT ${columns} FROM pilot_attempts WHERE activity != 'crayon' ORDER BY rowid`);
     for (const row of records.iterate()) {
       const attempt = unpack(row);
       const earned = credit(attempt);

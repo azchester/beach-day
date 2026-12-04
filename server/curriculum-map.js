@@ -24,7 +24,7 @@ const areas = [
     ["sound-letter", "Connect sounds to letters", "Choose pictures whose names begin with the target letter’s sound."]
   ] },
   { id: "cultural", title: "Cultural Studies and the arts", activities: [
-    ["crayon", "Observe and draw", "Explore a shell reference or choose a picture for free drawing."]
+    ["crayon", "Free drawing", "Choose a beach picture and draw freely."]
   ] }
 ];
 
@@ -45,9 +45,16 @@ function curriculumMap(childId, history, savedReports, planned = plannedCatalog)
     id: area.id,
     title: area.title,
     activities: area.activities.map(([id, skill, objective]) => {
-      const crayon = id === "crayon";
-      const attempts = history.filter(row => row.activity === id && (!crayon || row.contentId === "visit"));
-      const completions = crayon ? 0 : savedReports.filter(report => report.activity === id).length;
+      const attempts = history.filter(row => row.activity === id);
+      if (id === "crayon") {
+        const visits = attempts.filter(row => row.contentId === "visit");
+        return {
+          id, title: ACTIVITY[id][0], skill, objective, status: visits.length ? "played" : "available",
+          attempts: visits.length, completions: 0, lastPlayed: visits.at(-1)?.playDate || null, challenge: null,
+          foregroundMs: visits.reduce((total, row) => total + (row.evidence.activeMs || 0), 0)
+        };
+      }
+      const completions = savedReports.filter(report => report.activity === id).length;
       const last = attempts.at(-1);
       const state = gameProgress(childId, id, attempts);
       return {
@@ -60,18 +67,19 @@ function curriculumMap(childId, history, savedReports, planned = plannedCatalog)
         ...(id === "sand-letters" && { letters: Object.entries(state.letters).sort(([a], [b]) => a.localeCompare(b)).flatMap(([letter, info]) => {
           const observation = require("../sand-letters").describe(info);
           return observation ? [{ letter, observation: observation[0], date: observation[1], next: observation[2] }] : [];
-        }) }),
-        ...(crayon && { foregroundMs: attempts.reduce((total, row) => total + (row.evidence.activeMs || 0), 0) })
+        }) })
       };
     })
   }));
   const activities = courses.flatMap(area => area.activities);
-  const recentPractice = activities.filter(node => node.status === "practiced" && node.id !== "crayon")
+  const lessons = activities.filter(node => node.id !== "crayon");
+  const recentPractice = lessons.filter(node => node.status === "practiced")
     .sort((a, b) => b.lastPlayed.localeCompare(a.lastPlayed));
-  const latest = activities.filter(node => node.lastPlayed).sort((a, b) => b.lastPlayed.localeCompare(a.lastPlayed))[0];
+  const latest = lessons.filter(node => node.lastPlayed).sort((a, b) => b.lastPlayed.localeCompare(a.lastPlayed))[0];
   const recentArea = latest && courses.find(area => area.activities.includes(latest));
-  const suggested = recentPractice[0] || recentArea?.activities.find(node => node.status === "available")
-    || activities.find(node => node.status === "available") || latest || activities[0];
+  const available = lessons.filter(node => node.status === "available");
+  const suggested = recentPractice[0] || available.find(node => recentArea?.activities.includes(node))
+    || available[0] || latest || lessons[0];
   const ids = new Set(activities.map(node => node.id));
   let plannedCount = 0;
   for (const entry of planned) {

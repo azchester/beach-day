@@ -67,7 +67,7 @@
       (base.revision === accepted.revision && base.entitledUntil >= accepted.entitledUntil)) accepted = base;
   }
   function select(context) {
-    if (!enabled()) return null;
+    if (!enabled() || !lessons().CATALOG[context.activity]?.scored) return null;
     const input = {
       ...context,
       stage: String(context.stage),

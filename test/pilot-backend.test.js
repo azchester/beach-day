@@ -317,6 +317,21 @@ test("Only explicitly approved future lessons appear on the map and cannot becom
   assert.equal(nodes.find(node => node.id === map.suggested).status, "available");
 });
 
+test("Crayon visits remain visible when all lessons are completed without changing the suggested lesson", () => {
+  const childId = uid();
+  const activities = curriculumMap(childId, [], []).areas.flatMap(area => area.activities);
+  const reports = activities.filter(node => node.id !== "crayon").map(node => ({ activity: node.id }));
+  const history = [{ ...paint(childId, terminal), playDate: "2026-11-29" }];
+  const before = curriculumMap(childId, history, reports);
+  const visit = { activity: "crayon", contentId: "visit", playDate: "2026-11-30", evidence: { activeMs: 12_000 } };
+  const after = curriculumMap(childId, [...history, visit], reports);
+  const freePlay = after.areas.flatMap(area => area.activities).find(node => node.id === "crayon");
+  assert.equal(freePlay.status, "played");
+  assert.deepEqual([freePlay.attempts, freePlay.foregroundMs, freePlay.lastPlayed], [1, 12_000, visit.playDate]);
+  assert.notEqual(before.suggested, "crayon");
+  assert.equal(after.suggested, before.suggested);
+});
+
 test("Paint awards each threshold once, including with concurrent finishes and date-filtered reports", async t => {
   const { family, store, worker, inbox } = await fixture(t);
   const { caregiver, profiles, tablet } = await family("paint-thresholds@example.test");
@@ -525,7 +540,7 @@ test("Readiness credit uses varied sound classes, basket orders or guest setting
 
 test("Crayon attributes foreground time across midnight without repeating the visit or receipt", async t => {
   const midnight = Date.parse("2026-11-30T00:00:00-05:00");
-  const { family } = await fixture(t, { now: () => midnight + 180_000 });
+  const { family, file } = await fixture(t, { now: () => midnight + 180_000 });
   const { caregiver, profiles: [child], tablet } = await family("crayon-midnight@example.test", ["June"]);
   const player = await tablet(child);
   const id = uid(), pageId = uid();
@@ -545,7 +560,15 @@ test("Crayon attributes foreground time across midnight without repeating the vi
   assert.deepEqual([duringPlay.visits, duringPlay.activeMs, duringPlay.completed], [0, 15_000, 0]);
   assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
   assert.deepEqual((await player.request("/api/player/sync", { attempts: [checkpoint] })).result.accepted, [id]);
-  assert.deepEqual((await player.request("/api/player/sync", payload)).result.accepted, [id, pageId]);
+  const { result: retry } = await player.request("/api/player/sync", payload);
+  assert.deepEqual(retry.accepted, [id, pageId]);
+  assert.deepEqual(retry.progress.crayon, {});
+  assert.deepEqual(retry.acknowledgedOpportunities, []);
+  assert.equal(retry.lesson.revision, 0);
+  assert.deepEqual(retry.lesson.skills, {});
+  const db = new DatabaseSync(file, { readOnly: true });
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT 1 FROM pilot_game_progress WHERE activity = 'crayon' AND child = ?").get(child.id), undefined);
   const day = async date => (await caregiver.request(
     `/api/parent/live/${child.id}?from=${date}&to=${date}`
   )).result.activities[0];
@@ -554,7 +577,11 @@ test("Crayon attributes foreground time across midnight without repeating the vi
   assert.deepEqual([monday.visits, monday.activeMs, monday.completed], [0, 45_000, 1]);
   assert.equal("foregroundRanges" in sunday.observations[0].evidence, false);
   assert.equal(sunday.observations[0].outcome, "left");
-  assert.equal((await caregiver.request("/api/parent/reports")).result.reports.length, 1);
+  const { reports } = (await caregiver.request("/api/parent/reports")).result;
+  assert.equal(reports.length, 1);
+  const { snapshot } = (await caregiver.request("/api/parent/reports/" + reports[0].id)).result;
+  assert.equal(snapshot.activities[0].finishedPage, true);
+  assert.ok(!snapshot.activities[0].nextStep);
   const invalid = { ...visit, id: uid(), evidence: { foregroundRanges: [
     [midnight - 30_000, midnight + 30_000], [midnight + 15_000, midnight + 60_000]
   ] } };

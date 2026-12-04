@@ -49,7 +49,7 @@ Image processing runs in snapdly’s locally hosted environment. Child sessions 
 
 ### Curriculum map
 
-The map lets the caregiver choose an approved child and explore the five age-four curriculum areas. Each activity shows its objective, verified play, available challenge and an optional home activity. The suggested next activity uses accepted progress and available activities. Crayon shows visits and foreground time. Map updates use the original play date after offline sync.
+The map lets the caregiver choose an approved child and explore the five age-four curriculum areas. Each skill-based activity shows its objective, verified play, available challenge and an optional home activity. The suggested next activity uses accepted progress and available activities. Crayon shows visits and foreground time. Map updates use the original play date after offline sync.
 
 Review future topics and age groups after pilot feedback. To publish approved future content, add a reviewed entry to `server/curriculum-planned.json` with a unique `id`, an existing `area` ID, a `title`, a `skill`, an `objective` and `approved: true`. The map shows it as Planned. It becomes available for child play and progress only after its game and evidence rules ship.
 

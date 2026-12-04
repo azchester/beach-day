@@ -53,6 +53,10 @@ async function main() {
     await login(page, "/?tablet=1");
     await page.getByRole("button", { name: "Play with default as " + child.nickname, exact: true }).click();
     await enterTabletTheme(page);
+    const lessonRequests = [];
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === "/api/player/lesson-decision") lessonRequests.push(request.url());
+    });
     await page.getByRole("option", { name: /Crayon/ }).tap();
     // A gallery-only checkpoint can reach the caregiver while the visit is still open.
     await eventually(async () => {
@@ -61,6 +65,8 @@ async function main() {
       return entry?.visits === 1 && entry.activeMs > 0;
     }, 60_000);
     await page.getByRole("button", { name: "Shell", exact: true }).tap();
+    await page.locator("#crayon-screen .kid-button").tap();
+    assert.equal(await page.locator("#crayon-screen .kid-hint-target, #crayon-screen .kid-hint:visible, .lesson-offer:visible").count(), 0);
     await page.getByRole("button", { name: "Look at a shell" }).tap();
     await page.getByRole("button", { name: "Close shell detail" }).tap();
     const canvas = page.locator("#crayon-canvas");
@@ -150,15 +156,17 @@ async function main() {
     await page.getByRole("button", { name: "Retry finish", exact: true }).tap();
     await eventually(async () => (await drawings()).length === 2);
     await page.getByRole("button", { name: "More games", exact: true }).tap();
+    assert.deepEqual(lessonRequests, []);
     await eventually(() => seen.some(attempt => attempt.contentId === "visit"));
     assert.equal((await reports()).length, 2);
     const { receipts, pngAttempts } = await page.evaluate(() => window.crayonFixture);
     assert.deepEqual(receipts, [receipts[0], receipts[0], receipts[2]]);
     assert.notEqual(receipts[0].id, receipts[2].id);
     assert.deepEqual(pngAttempts, [first.id, first.id, "drawing:" + receipts[2].id]);
-    for (const receipt of seen.filter(attempt => attempt.activity === "crayon" && attempt.contentId === "page")) {
-      assert.deepEqual(receipt.events, []);
-      assert.deepEqual(Object.keys(receipt.evidence).sort(), ["activeMs", "receipt", "visitId"]);
+    for (const record of seen.filter(attempt => attempt.activity === "crayon")) {
+      assert.deepEqual(record.events, []);
+      assert.ok(!Object.hasOwn(record, "versions") && !Object.hasOwn(record, "predictions"));
+      if (record.contentId === "page") assert.deepEqual(Object.keys(record.evidence).sort(), ["activeMs", "receipt", "visitId"]);
     }
     // The same tablet can export its original local PNG only after caregiver unlock.
     await page.evaluate(async () => {

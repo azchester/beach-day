@@ -350,6 +350,7 @@
   }
 
   function predict(snapshot, fields) {
+    if (!CATALOG[fields.activity]?.scored) return null;
     const params = parametersFor(fields);
     if (!params) return null;
     const key = skillKey({ ...fields, skillTarget: skillTargetFor(fields) });

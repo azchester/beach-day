@@ -28,6 +28,7 @@ test("all shipped curriculum identities have a versioned lesson contract, and dr
   }
   assert.deepEqual(deriveOpportunities({...paintAttempt,activity:"crayon"}), []);
   assert.deepEqual(eligibleStrategies({activity:"crayon",boundary:"board-end"}), []);
+  assert.equal(engine.predict(null, { activity: "crayon", stage: "drawing", format: "tap-2" }), null);
 });
 
 test("versioned starting parameters pass discrimination and denominator checks, and reproduce the PRD numbers", () => {

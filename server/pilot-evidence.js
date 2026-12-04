@@ -16,7 +16,7 @@ const ACTIVITY = Object.freeze({
   path: ["Crab Path", "Find another way around a chair or pillow that blocks a familiar path."],
   puzzle: ["Beach Puzzle", "Try a physical puzzle and look for two pieces with a matching picture edge."],
   "sand-letters": ["Sand Letters", "Name a practiced capital and invite your child to try it with a crayon."],
-  crayon: ["Crayon", "Give your child a chance to tell you about something they drew."]
+  crayon: ["Crayon"]
 });
 const OUTCOMES = ["completed", "left", "interrupted", "restarted"];
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;

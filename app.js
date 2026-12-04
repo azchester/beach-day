@@ -434,10 +434,6 @@
         targets: paintTargets(pot, region.id)
       };
     }
-    if (activeGame === "crayon" && crayonSession && !crayonSession.complete) {
-      var potButton = crayonPots.querySelector('[aria-pressed="true"]') || crayonPots.firstElementChild;
-      return { text: "Draw here!", targets: [potButton, crayonCanvas].filter(Boolean) };
-    }
     if (activeGame === "puzzle" && puzzleSession && !puzzleSession.complete) {
       var size = puzzleSession.rows * puzzleSession.cols;
       for (var a = 0; a < size; a++) {

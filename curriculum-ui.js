@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const byId = id => document.getElementById(id);
-  const labels = { available: "Available", practiced: "Practiced", completed: "Completed", planned: "Planned" };
+  const labels = { available: "Available", played: "Played", practiced: "Practiced", completed: "Completed", planned: "Planned" };
   function element(tag, text) {
     const node = document.createElement(tag);
     node.textContent = text;

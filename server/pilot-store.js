@@ -650,7 +650,8 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         if (!attempt) { rejected.push(raw.id); continue; }
         const { childId, activity, id, runId, outcome, contentId, contentVersion, startedAt, endedAt, evidence, events } = attempt;
         const signature = attemptSignature(attempt);
-        const visit = activity === "crayon" && contentId === "visit";
+        const freePlay = activity === "crayon";
+        const visit = freePlay && contentId === "visit";
         if (existing) {
           const samePlay = existing.signature === signature || (
             activity === "paint" && existing.signature === attemptSignature(attempt, true)
@@ -658,7 +659,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
           if (existing.device_id !== session.device_id) rejected.push(id);
           else if (samePlay) {
             accepted.push(id);
-            if (access(session,childId).tutor) acknowledgedOpportunities.push(...lessons.ids(childId,id));
+            if (!freePlay && access(session,childId).tutor) acknowledgedOpportunities.push(...lessons.ids(childId,id));
           }
           else if (visit && current && mergeVisit(session, attempt, signature)) accepted.push(id);
           else rejected.push(id);
@@ -671,14 +672,16 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
             delete evidence.previousAttemptId;
           }
         }
-        const earned = scoring.credit(attempt);
-        if (earned) evidence.credit = earned;
+        if (!freePlay) {
+          const earned = scoring.credit(attempt);
+          if (earned) evidence.credit = earned;
+        }
         if (evidence.boardType === "readiness") evidence.readinessRuleVersion = 2;
         if (activity === "path" && evidence.checkAttempts) {
           evidence.checkAttempts = evidence.checkAttempts.filter(priorId => sql(`SELECT 1 FROM pilot_attempts
             WHERE id = ? AND child_id = ? AND activity = 'path' AND outcome = 'completed'`).get(priorId, childId));
         }
-        const originalPlayTime = activity === "crayon" && contentId === "visit" ? startedAt : endedAt;
+        const originalPlayTime = visit ? startedAt : endedAt;
         if (evidence.foregroundRanges) {
           evidence.foregroundByDate = foregroundByDate(session.household_id, evidence.foregroundRanges);
           delete evidence.foregroundRanges;
@@ -690,10 +693,12 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         if (endedAt > now() - 90 * DAY) {
           for (const [sequence, event] of events.entries()) saveEvent.run(event.id, id, endedAt, sequence, JSON.stringify(event));
         }
-        if (access(session,childId).tutor) acknowledgedOpportunities.push(...lessons.record(attempt,dayAt(session.household_id)));
         noteAccess(childId, Math.min(now(), endedAt));
         accepted.push(id);
-        scoring.accepted(attempt, saved.lastInsertRowid);
+        if (!freePlay) {
+          if (access(session,childId).tutor) acknowledgedOpportunities.push(...lessons.record(attempt,dayAt(session.household_id)));
+          scoring.accepted(attempt, saved.lastInsertRowid);
+        }
         if (outcome === "completed" && (activity === "paint" || activity === "crayon" ||
           (activity === "puzzle" && evidence.pieces === 25))) {
           finishes.push({ ...attempt, playDate, acceptedAt: now(), deviceId: session.device_id });
@@ -795,17 +800,19 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         return { id, playDate, contentId, evidence, outcome,
           ...(summary ? { summary } : {}), ...(progression ? { progression } : {}) };
       });
-      const crayon = activity === "crayon";
-      const visits = crayon ? matches.filter(row => row.contentId === "visit" && inPeriod(row.playDate)).length : matches.length;
-      const activeMs = crayon ? matches.reduce((total, row) => {
-        const { foregroundByDate: daily, activeMs: elapsed } = row.evidence;
-        if (daily) return total + Object.entries(daily).reduce((sum, [day, ms]) => sum + (inPeriod(day) ? ms : 0), 0);
-        return total + (row.contentId === "visit" && inPeriod(row.playDate) ? elapsed : 0);
-      }, 0) : 0;
+      const completed = matches.filter(row => row.outcome === "completed").length;
+      if (activity === "crayon") {
+        const visits = matches.filter(row => row.contentId === "visit" && inPeriod(row.playDate)).length;
+        const activeMs = matches.reduce((total, row) => {
+          const { foregroundByDate: daily, activeMs: elapsed } = row.evidence;
+          if (daily) return total + Object.entries(daily).reduce((sum, [day, ms]) => sum + (inPeriod(day) ? ms : 0), 0);
+          return total + (row.contentId === "visit" && inPeriod(row.playDate) ? elapsed : 0);
+        }, 0);
+        return [{ activity, title, visits, activeMs, completed, observations }];
+      }
       return [{
         activity, title, skill: skill[activity], nextStep: nextPractice(activity, matches.at(-1)?.evidence || {}, nextStep),
-        trend: comparableTrend(matches), visits, completed: matches.filter(row => row.outcome === "completed").length, observations,
-        ...(crayon ? { activeMs } : {})
+        trend: comparableTrend(matches), visits: matches.length, completed, observations
       }];
     });
   }
@@ -816,7 +823,8 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     const selected = rows.filter(row => inPeriod(row.playDate) || (row.activity === "crayon" &&
       Object.keys(row.evidence.foregroundByDate || {}).some(inPeriod)));
     const daily = periodReport ? lessons.dayCounts(childId,from,to) : [];
-    const decisions = lessons.checks(childId);
+    const includeTeaching = periodReport || selected.some(row => row.activity !== "crayon");
+    const decisions = includeTeaching ? lessons.checks(childId) : [];
     const teachingInPeriod = d => inPeriod(d.playDate) && d.events.length ||
       [d.immediate, d.later].some(check => check && inPeriod(check.playDate));
     const observedActivities = new Set(daily.map(row => row.activity));
@@ -824,7 +832,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
       for (const d of decisions) if (teachingInPeriod(d)) observedActivities.add(d.activity);
     }
     const groups = observationGroups(selected, history, from, to, observedActivities);
-    const facts = periodReport ? [] : lessons.history(childId);
+    const facts = !periodReport && includeTeaching ? lessons.history(childId) : [];
     for (const group of groups) {
       if (group.activity === "crayon") continue;
       const ids = new Set(group.observations.map(o => o.id));
@@ -846,7 +854,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     return {
       childId, childName: child?.nickname || "Child", from, to, timeZone: currentZone(householdId),
       updatedAt: selected.length ? selected.reduce((latest, row) => Math.max(latest, row.acceptedAt), 0) : null,
-      interpretation: "unavailable", activities: groups
+      interpretation: groups.some(group => group.activity !== "crayon") ? "unavailable" : null, activities: groups
     };
   }
 
@@ -874,7 +882,6 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     const id = randomUUID();
     if (kind === "activity" && activity === "crayon" && snapshot.activities[0]) {
       snapshot.activities[0].finishedPage = true;
-      snapshot.activities[0].nextStep = "Look at a shell or a leaf together and see which details catch your eye.";
     }
     const result = sql("INSERT OR IGNORE INTO pilot_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, householdId, snapshot.childId, kind, activity, key, snapshot.from, snapshot.to, qualifiedAt, JSON.stringify(snapshot));

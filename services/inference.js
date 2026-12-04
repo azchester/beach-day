@@ -4,7 +4,8 @@ const { createServer } = require("node:http");
 const { execFile, spawn } = require("node:child_process");
 const { isAbsolute, join } = require("node:path");
 const sharp = require("sharp");
-const { ACTIVITY, integer } = require("../server/pilot-evidence");
+const { integer } = require("../server/pilot-evidence");
+const { CATALOG } = require("../lesson-engine");
 const { ServiceError, token, authorize, address, origin, expectType, readBytes, readJson, reply, fail } = require("./local-http");
 
 const briefOptions = ["attempts", "first-response", "assistance"];
@@ -32,12 +33,12 @@ function counts(source, bounds) {
 }
 
 function briefInput({ observations }) {
-  if (!Array.isArray(observations) || !observations.length || observations.length > Object.keys(ACTIVITY).length) {
+  if (!Array.isArray(observations) || !observations.length || observations.length > Object.keys(CATALOG).length) {
     throw new ServiceError(400, "Invalid observations.");
   }
   return {
     observations: observations.map(item => {
-      if (!Object.hasOwn(ACTIVITY, item?.activity)) throw new ServiceError(400, "Invalid activity.");
+      if (!Object.hasOwn(CATALOG, item?.activity) || !CATALOG[item.activity].scored) throw new ServiceError(400, "Invalid activity.");
       return {
         activity: item.activity,
         ...counts(item, { visits: 10_000_000, completed: 10_000_000, firstResponses: 1_000_000_000,

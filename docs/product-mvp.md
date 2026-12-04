@@ -8,7 +8,7 @@ snapdly is a Montessori-inspired collection of preschool touch games. The privat
 
 Every pilot game supports the child’s approved illustrated avatar as the main child character. The caregiver can create the avatar from a photo or choose the default main character and use every activity.
 
-Skill-based activities use their lesson rules to set the challenge. Where a lesson permits an AI recommendation, it must use observed play and follow the lesson’s evidence thresholds. Crayon stays open-ended. A parent brief shows the caregiver what the child did independently, what they are still practicing, and one concrete thing to try together.
+Skill-based activities use their lesson rules to set the challenge. Where a lesson permits an AI recommendation, it must use observed play and follow the lesson’s evidence thresholds. Crayon is free play. Its visits, foreground time and page-finished receipts are retained as usage telemetry and excluded from scoring, Bayesian knowledge tracing (BKT) and tutoring. For skill-based activities, a parent brief shows the caregiver what the child did independently, what they are still practicing, and one concrete thing to try together.
 
 ### Commercial direction
 
@@ -118,7 +118,7 @@ Publish each static report in the parent portal and email the caregiver a link t
 
 - Design the mobile app for touch in landscape and verify the installed apps on an iPad and an Android tablet. Menus, activity controls, and difficulty choices must be usable by touch and understandable without reading.
 - After setup, the child can choose an activity, start exploring as soon as it opens, try again, and return to the games menu without caregiver help. Let visible cues and feedback within the activity teach the interactions. Keep feedback calm and leave the child in control of when to repeat or stop.
-- Show the selected child's character beside the activity during play. The character reacts to the child's actions or the outcome. In Crab Path, the child moves the crab and sees their avatar celebrate when it reaches the bucket. Use the default character when the profile has no approved avatar. Tapping the approved or default character during play offers one visual hint for the current activity. The child still makes the move or drawing choice. Record a hinted answer or placement as assisted play.
+- Show the selected child's character beside the activity during play. The character reacts to the child's actions or the outcome. In Crab Path, the child moves the crab and sees their avatar celebrate when it reaches the bucket. Use the default character when the profile has no approved avatar. In activities with hints, tapping the approved or default character offers one visual hint. The child still makes the move. Record a hinted answer or placement as assisted play.
 
 ### Offline play and sync
 
