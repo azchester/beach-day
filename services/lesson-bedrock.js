@@ -32,7 +32,7 @@ function lessonBedrock(env, clients) {
   }
   const control = clients?.control || new BedrockClient(config);
   const runtime = clients?.runtime || new BedrockRuntimeClient(config);
-  const choose = async (input, signal) => {
+  const choose = async (input, signal, onUsage) => {
     const [info, logging, profile] = await Promise.all([
       control.send(new GetProjectCommand({ projectIdentifier: project }), { abortSignal: signal }),
       control.send(new GetModelInvocationLoggingConfigurationCommand({}), { abortSignal: signal }),
@@ -78,6 +78,7 @@ function lessonBedrock(env, clients) {
       }),
       { abortSignal: signal }
     );
+    if (reply.usage) onUsage?.(reply.usage);
     const parts = reply.output?.message?.content?.filter(part => typeof part.text === "string");
     if (
       reply.stopReason !== "end_turn" ||

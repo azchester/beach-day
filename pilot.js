@@ -701,7 +701,8 @@
     committedReceipts: new WeakSet(),
     resume(record) {
       if (record?.outcome === "open" && !api.clocks.has(record) && !document.hidden) {
-        api.clocks.set(record, { startedAt: Date.now(), monotonicStart: performance.now() });
+        api.clocks.set(record, { startedAt: Date.now(), monotonicStart: performance.now(),
+          remoteEligible: Boolean(record.versions && api.access?.remoteTeaching && root.SnapdlyLessonClient?.enabled()) });
       }
     },
     pause(record, checkpoint = true) {
@@ -722,6 +723,10 @@
       } else {
         const foreground = record.activity === "puzzle" || record.activity === "crayon";
         record.evidence.activeMs += foreground ? elapsed : Math.min(elapsed, idleLimit);
+      }
+      if (clock.remoteEligible) {
+        const authorized = Math.max(0, Math.min(now, record.lessonUntil) - clock.startedAt);
+        record.tutorForegroundMs = (record.tutorForegroundMs || 0) + Math.floor(Math.min(elapsed, authorized));
       }
       api.clocks.delete(record);
       record.lastAt = now;

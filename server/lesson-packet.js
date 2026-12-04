@@ -52,16 +52,17 @@ function boardRecord(attempt) {
   if (attempt.activity === "puzzle" && !pictures.has(board.picture)) board.picture = "unknown";
   if (attempt.activity.startsWith("sound-")) {
     const legal = id => words.has(id) || /^[A-Z]$/.test(id);
-    board.prompts = board.prompts.map(id => legal(id) ? id : "unknown");
+    board.prompts = (board.prompts || []).map(id => legal(id) ? id : "unknown");
     board.audio = board.audio.map(([id, status]) => [legal(id) ? id : "unknown", status]);
     board.choices = board.choices?.map(([id, match], position) => ({ id, position, match, sound: words.get(id)?.phoneme }));
   }
   if (attempt.activity.startsWith("picnic-")) {
-    board.open = board.open.filter(id => /^seat-[0-3]:(cup|plate|napkin|fork)$/.test(id));
+    board.open = (board.open || []).filter(id => /^seat-[0-3]:(cup|plate|napkin|fork)$/.test(id));
     if (!["none","dimmed","outline","example","prefilled"].includes(board.guidance)) board.guidance = "unknown";
   }
   if (attempt.activity === "tidy") {
     const items = tidy.collections.flat();
+    if (board.visibleCue && !(board.objects?.includes(board.visibleCue[0]) && board.pools?.includes(board.visibleCue[1]))) delete board.visibleCue;
     board.objects = board.objects?.map(id => {
       const item = items.find(i => i.id === id);
       return item && { id, kind: item.kind, size: item.size, color: item.color };
@@ -75,7 +76,7 @@ function observation(f, board, day, ref) {
   if (f.activity === "puzzle") example = f.example?.match(/-(\d+-\d+)$/)?.[1] || "unknown";
   if (f.activity === "path") example = f.layout;
   return { ref, board, day, stage: f.stage, target: f.target, format: f.format, example,
-    slot: f.slot, position: f.position, choices: f.choices, outcome: f.outcome, wrong: f.contrast,
+    slot: f.slot, selection:f.selection, confidence:f.confidence, placedItem: f.placedItem, destination: f.destination, position: f.position, choices: f.choices, outcome: f.outcome, wrong: f.contrast,
     corrected: !!f.corrected, correctionAssisted: f.correctionAssisted, cue: f.cueEventId ? "delivered" :
       f.outcome === "assisted" ? "supported" : "none", audio: f.audio, role: f.role, readiness: f.board,
     completed: f.boardOutcome === "completed" };
@@ -110,12 +111,13 @@ function buildPacket({ anchor, evidence, projection, board, options, prior, now,
       ...skillEstimate(projection.skills[lessons.skillKey(f)], f) }])).values()],
     recent: recent.map(f => refs.get(f.id)),
     prior: prior.filter(p => p.activity === activity && p.target === target && p.strategyId && p.strategyId !== "continue").slice(-4).map(p => ({
-      strategyId: p.strategyId, status: p.events.at(-1)?.status || "unknown",
+      strategyId: p.strategyId, support: cards[p.strategyId]?.[2], status: p.events.at(-1)?.status || "unknown",
       delivered: p.events.some(e => e.status === "delivered"), cues: p.steps?.map(step => step.cue_id) || [],
       daysSinceDelivery: p.events.some(e => e.status === "delivered") ?
         Math.floor((now - p.events.find(e => e.status === "delivered").at) / 86400000) : null,
       immediate: p.immediate?.outcome || "missing", later: p.later?.outcome || "missing",
       interveningPractice: p.immediate?.interveningPractice, interveningHelp: p.immediate?.interveningHelp,
+      laterInterveningPractice:p.later?.interveningPractice, laterInterveningHelp:p.later?.interveningHelp,
       mixed: p.immediate?.mixed || p.later?.mixed || false
     })),
     options: options.map(({ id, reason, facts }) => {

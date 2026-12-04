@@ -39,6 +39,12 @@ for (const [activity, stage, format, target, boundary, strategy, overrides] of e
       const prior = [{ activity, target, strategyId: strategy, attemptId: two.attemptId, outcome, occurredAt: 21 }];
       assert.ok(!options([one, two], prior).includes(strategy));
       assert.ok(!options([one, two, fact(3)], prior).includes(strategy));
+      const a = fact(3), b = fact(4);
+      if (activity === "tidy") Object.assign(b, {transition:"practice",previousAttemptId:a.attemptId});
+      // Puzzle and route need two new independent attempts before their two assisted units qualify again.
+      const resumed = activity === "puzzle" || activity === "path" ?
+        [{...a,outcome:"success"},{...b,outcome:"success"},fact(5),fact(6)] : [a,b];
+      assert.ok(options([one,two,...resumed], prior).includes(strategy));
     }
     if (activity === "puzzle" || activity === "path")
       assert.deepEqual(options([one, { ...two, attemptId: one.attemptId }]), []);

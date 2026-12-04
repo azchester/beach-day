@@ -20,7 +20,7 @@
   }
   const CATALOG = {
     paint: lesson(["one", "two", "random"], ["match-mark"], "first response per region", "revealed region",
-      ["hint-request", "board-end"], ["match-mark", "compare-marks"], "new uncued region with the same mark", "last region of the picture"),
+      ["hint-request", "board-end"], ["match-mark", "compare-marks"], "different uncued region from the same label group", "last region of the picture"),
     "sound-picture": lesson(soundStages, soundFormats, "earliest qualifying choice per target and board", "revealed picture",
       ["board-end"], ["model-example", "compare-sounds", "readiness-check"], "new word and position for the same sound", "level six of the picture run"),
     "sound-letter": lesson(soundStages, soundFormats, "earliest qualifying choice per target and board", "revealed picture",
@@ -116,6 +116,7 @@
     if (fact.corrected) return;
     fact.corrected = true;
     fact.correctionEventId = event.id;
+    fact.correctionAt = event.occurredAt;
     fact.correctionAssisted = Boolean(cueId);
     if (cueId) fact.correctionCueEventId = cueId;
   }
@@ -138,7 +139,7 @@
         continue;
       }
       const fact = emit(event, { slot: "region-" + region.id, stage: e.stage, target: label.id, skillTarget: label.type, choiceCount: e.labels.length, matchCount: 1,
-        format: "match-mark", example: a.contentId + "-" + region.id, choices: e.labels.map(l => l.id), firstCorrect: correct,
+        format: "match-mark", selection: e.labels[event.potId-1].id, position:event.potId-1, example: a.contentId + "-" + region.id, choices: e.labels.map(l => l.id), firstCorrect: correct,
         contrast: correct ? undefined : e.labels[event.potId - 1].id,
         cueEventId: hinted.get(region.id), outcome: hinted.has(region.id) ? "assisted" : correct ? "success" : "error" });
       seen.set(region.id, fact);
@@ -151,8 +152,13 @@
     const words = new Map(soundContent().words.map(w => [w.id, w]));
     const choices = new Map(e.choices.map(c => [c.id, c]));
     const letter = a.activity === "sound-letter", seen = new Map(), hinted = new Map(), handled = new Set();
+    const playback = new Map();
     const targetClass = id => letter ? (capitals.includes(id) ? id : null) : words.has(id) ? soundClass(words.get(id).phoneme) : null;
     for (const event of a.events) {
+      if (event.action === "listen") {
+        playback.set(event.itemId || event.targetId, ["requested","played","failed"].includes(event.outcome) ? event.outcome : "unknown");
+        continue;
+      }
       if (event.action === "hint" && event.outcome === "shown") { hinted.set(event.itemId,event.id); continue; }
       const choice = choices.get(event.itemId), word = words.get(event.itemId);
       if (event.action !== "answer" || !choice || !word || event.outcome === "canceled" || !e.targets.includes(event.targetId)) continue;
@@ -168,12 +174,14 @@
       handled.add(word.id);
       const guided = event.assisted === true || hinted.has(word.id) || e.boardType === "practice";
       if (previous && (independent(previous.outcome) || guided)) continue;
-      const contrast = level >= 4 ? targetClass(event.targetId) : letter ? word.letter : soundClass(word.phoneme);
+      const contrast = level >= 4 ? targetClass(event.targetId) : soundClass(word.phoneme);
       // A cued choice is descriptive only. A different, uncued choice can be the board's first independent vote.
       const fact = emit(event, { slot: guided ? "guided-" + word.id : "target-" + target,
         stage: String(level), format: soundFormat(level), target, skillTarget: letter && target === "X" ? "X-letter-name" : target,
         choiceCount: level >= 4 ? e.targets.length : e.choices.length, matchCount: level >= 4 ? 1 : e.choices.filter(c => c.target === 0).length,
+        targetExamples:e.choices.filter(c => c.target === e.targets.indexOf(prompt)).map(c => c.id),
         targetPositions: e.choices.flatMap((c,i) => c.target === e.targets.indexOf(prompt) ? [i] : []).join(","),
+        selection: word.id, audio: playback.get(word.id) || playback.get(prompt) || "unknown",
         position: e.choices.findIndex(c => c.id === word.id), prompt, example: word.id, choices: [...choices.keys()], contrast: correct ? undefined : contrast, firstCorrect: correct,
         cueEventId: hinted.get(word.id), outcome: guided ? "assisted" : correct ? "success" : "error" });
       seen.set(target, fact);
@@ -186,10 +194,11 @@
     const openSlots = new Set(e.requiredZones.map(id => id.replace(":", "-")));
     const offeredSlots = new Set(openSlots), hints = new Map(), seen = new Map();
     let decidedSeat = false;
+    const ambiguousSlots = new Set();
     for (const event of a.events) {
       const { slotId, seatId, itemId, outcome } = event;
       if (event.action === "hint" && outcome === "shown") { hints.set(slotId,event.id); continue; }
-      if (event.action !== "placement" || !picnicItems.includes(itemId) || !e.seats.some(s => s.id === seatId) || !slotId || event.ambiguous) continue;
+      if (event.action !== "placement" || !picnicItems.includes(itemId) || !e.seats.some(s => s.id === seatId) || !slotId) continue;
       if (["off-zone", "canceled", "insufficient-overlap"].includes(outcome)) continue;
       const item = slotId.slice(seatId.length + 1);
       if (!picnicItems.includes(item) || slotId !== seatId + "-" + item) continue;
@@ -197,11 +206,23 @@
       const correct = openSlots.has(slotId) && itemId === item && outcome === "accepted";
       const variant = a.activity === "picnic-set" ? e.basketOrder?.join("-") : e.seats.map(s => s.character).join("-");
       const common = { variant, stage: String(e.round), builtInSupport: e.guidance || "none" };
+      if (event.ambiguous) {
+        const serve = a.activity === "picnic-serve";
+        const slot = serve ? "unclear-seat" : "unclear-" + itemId;
+        if (!ambiguousSlots.has(slot) && !(serve && decidedSeat)) {
+          emit(event, {...common, slot, format:serve ? "select-seat" : "place-item", target:serve ? "incomplete-seat" : itemId,
+            example:itemId, outcome:"uncertain"});
+          ambiguousSlots.add(slot);
+        }
+        if (correct) openSlots.delete(slotId);
+        continue;
+      }
       if (a.activity === "picnic-serve") {
         if (!decidedSeat && openSlots.size) {
           const guided = event.assisted === true || hints.size > 0 || e.boardType === "practice";
           emit(event, { ...common, slot: "seat-choice", format: "select-seat", target: "incomplete-seat",
             choiceCount: e.seats.length, matchCount: e.seats.filter(s => [...openSlots].some(id => id.startsWith(s.id + "-"))).length,
+            selection: seatId, position:e.seats.findIndex(s => s.id === seatId),
             example: e.seats.find(s => s.id === seatId).character, firstCorrect: seatOpen,
             contrast: seatOpen ? undefined : "complete-seat", outcome: guided ? "assisted" : seatOpen ? "success" : "error" });
           decidedSeat = true;
@@ -216,7 +237,7 @@
           if (!seen.has(slot)) {
             const guided = event.assisted === true || hints.has(slot) || e.boardType === "practice";
             const fact = emit(event, { ...common, slot, format: "place-item", choiceCount: picnicItems.length, matchCount:1, target: expected, example: expected,
-              firstCorrect: correct, contrast: wrongOccupied ? item : correct ? undefined : itemId, occupied: wrongOccupied, cueEventId: hints.get(slot),
+              selection:itemId, position:e.basketOrder?.indexOf(itemId), placedItem: itemId, destination: item, firstCorrect: correct, contrast: wrongOccupied ? item : correct ? undefined : itemId, occupied: wrongOccupied, cueEventId: hints.get(slot),
               outcome: guided ? "assisted" : correct ? "success" : "error" });
             seen.set(slot, fact);
           } else if (correct && !seen.get(slot).firstCorrect) correction(seen.get(slot),event,hints.get(slot));
@@ -246,7 +267,8 @@
         target, ...(Array.isArray(e.pools) && {choiceCount:e.pools.length,matchCount:1}),
         ...(e.previousAttemptId && {previousAttemptId:e.previousAttemptId}),
         ...(["practice","retry","advance","return-from-practice","circuit-complete"].includes(e.transition) && {transition:e.transition}),
-        example: event.itemId, firstCorrect: correct, contrast: correct ? undefined : event.matching?.length === 1 ? "partial-match" : "wrong-pool",
+        selection:(e.pools || []).some(p => (typeof p === "string" ? p : p.id) === event.targetId) ? event.targetId : undefined,
+        position:items.indexOf(event.itemId), example: event.itemId, firstCorrect: correct, contrast: correct ? undefined : event.matching?.length === 1 ? "partial-match" : "wrong-pool",
         firstPlacement: seen.size === 0, cueEventId: hints.get(event.itemId), outcome: hints.has(event.itemId) || e.practice ? "assisted" : correct ? "success" : "error" });
       seen.set(event.itemId, fact);
     }
@@ -279,7 +301,7 @@
         !["guided", "avatar", "independent"].includes(e.support)) return;
     const changed = Array.isArray(e.routeBlocks) && e.routeBlocks.length > 0;
     emit({}, { slot: "route", stage: String(e.round), format: changed ? "changed-route" : "regular-route", target: changed ? "detour" : "route",
-      example: a.contentId + "-layout-" + e.layout, layout: e.layout, firstCorrect: true, outcome: e.support === "independent" ? "success" : "assisted" });
+      example: a.contentId + "-layout-" + e.layout, layout: e.layout, detour: [...(e.routeBlocks || [])].sort((a,b) => a-b).join(","), firstCorrect: true, outcome: e.support === "independent" ? "success" : "assisted" });
   }
   function sandFacts(a, emit) {
     const e = a.evidence, index = a.events.findIndex(row => row.action === "submit"), event = a.events[index];
@@ -289,7 +311,7 @@
     const assisted = event.assisted || e.role === "focused" || a.events.slice(0, index).some(row => row.action === "prompt" &&
       ["stroke", "example"].includes(row.kind) && ["played", "shown"].includes(row.delivery));
     emit(event, { slot: "submission", stage: e.stage, format: "submit-letter", target: e.letter, example: e.letter,
-      scorerVersion: e.scorerVersion, firstCorrect: uncertain ? undefined : event.outcome === "match",
+      confidence: event.confidence, scorerVersion: e.scorerVersion, firstCorrect: uncertain ? undefined : event.outcome === "match",
       contrast: !uncertain && event.outcome === "mismatch" &&
         ["missing_diagonal", "missing_middle_bar", "missing_bottom_bar", "missing_crossbar", "missing_tail", "reversed"].includes(event.feature) ? event.feature : undefined,
       corrected: event.outcome === "mismatch" && a.events.slice(index + 1).some(row => row.action === "submit" && row.outcome === "match"),
@@ -315,7 +337,7 @@
         row.targetId === e.targets[c.target] && row.outcome === "correct")) && answers.every(row => row.outcome === "correct" && !row.assisted);
     } else {
       const placements = a.events.filter(row => row.action === "placement" && row.outcome !== "canceled");
-      board.clean = placements.every(row => row.outcome === "accepted" && row.response === 1 && !row.assisted) &&
+      board.clean = placements.every(row => row.outcome === "accepted" && row.response === 1 && !row.assisted && !row.ambiguous) &&
         picnicItems.every(item => placements.some(row => row.itemId === item));
       if (a.activity === "picnic-set") board.variant = Array.isArray(e.basketOrder) && new Set(e.basketOrder).size === 4 &&
         e.basketOrder.every(item => picnicItems.includes(item)) ? e.basketOrder.join("-") : null;
@@ -367,9 +389,10 @@
       case "picnic-set":
       case "picnic-serve": return { seats: e.seats?.map(s => [s.id, s.character, !!s.startsComplete]),
         open: e.requiredZones, basket: e.basketOrder, guidance: e.guidance };
-      case "tidy": return { rule: e.attributes, objects: e.trayOrder || e.items?.map(i => i.id),
+      case "tidy": return { rule: e.attributes, previousRule: e.round > 1 ? [["kind"],["color"],["size"]][e.round-2] : undefined,
+        visibleCue: e.practiceCue?.itemId ? [e.practiceCue.itemId,e.practiceCue.poolId] : undefined, objects: e.trayOrder || e.items?.map(i => i.id),
         pools: e.pools?.map(p => typeof p === "string" ? p : p.id) };
-      case "puzzle": return { picture: a.contentId, pieces: e.pieces, preview: a.events.some(ev => ev.action === "preview") };
+      case "puzzle": return { picture: a.contentId, pieces: e.pieces, arrangement:e.dealOrder, preview: a.events.some(ev => ev.action === "preview") };
       case "path": return { layout: e.layout, start: e.startCell, goal: e.goalCell, detour: e.routeBlocks,
         obstacles: e.obstacles?.map(o => [o.cell, o.type]) };
       case "sand-letters": return { letter: e.letter, stage: e.stage, role: e.role, scorer: e.scorerVersion };
@@ -476,7 +499,7 @@
     if (boards.length !== 2 || boards[1].attemptId !== anchor.attemptId || boards[1].board.advanced ||
         boards[1].board.ordinal !== boards[0].board.ordinal + 1 || !boards.every(f => f.board.clean)) return false;
     const resolved = prior.some(p => p.activity === activity && p.strategyId === "readiness-check" &&
-      p.stage === stage && p.runId === runId && p.visitId === visitId && p.occurredAt >= boards[0].occurredAt);
+      p.stage === stage && p.runId === runId && p.visitId === visitId && (p.resolvedAt ?? p.occurredAt) >= boards[0].occurredAt);
     if (resolved) return false;
     const diverse = activity.startsWith("sound-") ? new Set(boards.flatMap(f => f.board.targets)).size >= 2 :
       boards.every(f => f.board.variant) && boards[0].board.variant !== boards[1].board.variant;
@@ -492,7 +515,7 @@
     const errors = boards.map(board => run.filter(f => f.attemptId === board.attemptId && f.outcome === "error" &&
       f.target === anchor.target && f.contrast));
     for (const current of errors[1]) {
-      const previous = errors[0].find(f => f.contrast === current.contrast);
+      const previous = errors[0].find(f => f.contrast === current.contrast && f.placedItem === current.placedItem && f.destination === current.destination);
       if (previous) return [previous, current];
     }
     return [];
@@ -508,7 +531,7 @@
     const anchor = comparable.findLast(f => f.stage === String(stage) && (!attemptId || f.attemptId === attemptId));
     if (!anchor || ["practice", "readiness", "focused", "check"].includes(anchor.role) ||
         (boundary !== "hint-request" && anchor.boardOutcome !== "completed")) return [];
-    const same = comparable.filter(f => (activity === "path" ? f.layout === anchor.layout : f.stage === anchor.stage) &&
+    const same = comparable.filter(f => !(f.choiceCount && f.choiceCount === f.matchCount) && (activity === "path" ? f.layout === anchor.layout : f.stage === anchor.stage) &&
       !["practice", "readiness", "focused", "check"].includes(f.role));
     const options = [];
     const add = (id, reason, evidence) => options.push({ id, reason, facts: evidence.map(f => f.id) });
@@ -603,7 +626,7 @@
       }
     }
     return options.filter(option => {
-      const previous = priorExposures.filter(p => p.activity === activity && p.target === target &&
+      const previous = priorExposures.filter(p => p.activity === activity && p.target === target && (!p.stage || p.stage === stage) &&
         p.strategyId === option.id && ["error", "declined", "interrupted"].includes(p.outcome)).at(-1);
       return !previous || new Set(same.filter(f => independent(f.outcome) && f.occurredAt > (previous.resolvedAt ?? previous.occurredAt) &&
         f.attemptId !== previous.attemptId).map(f => f.attemptId)).size >= 2;

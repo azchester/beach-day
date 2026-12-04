@@ -41,8 +41,10 @@ function openLessonStore(db, now, synthetic = false) {
     CREATE TABLE IF NOT EXISTS lesson_decisions (
       id TEXT PRIMARY KEY, child TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE, device TEXT NOT NULL,
       attempt TEXT NOT NULL, boundary TEXT NOT NULL, created INTEGER NOT NULL, revision INTEGER NOT NULL,
-      context TEXT NOT NULL, result TEXT, UNIQUE(child,device,attempt,boundary)
+      context TEXT NOT NULL, result TEXT
     ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS lesson_opportunity ON lesson_decisions
+      (child,device,attempt,json_extract(context,'$.opportunity'));
     CREATE TABLE IF NOT EXISTS lesson_teaching_history (
       id TEXT PRIMARY KEY, child TEXT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
       at INTEGER NOT NULL, payload TEXT NOT NULL
@@ -91,7 +93,7 @@ function openLessonStore(db, now, synthetic = false) {
     }
     return result;
   }
-  function record(attempt, dateAt) {
+  function record(attempt, dateAt, remoteEligible = false) {
     if (!compatible(attempt.versions) || !Number.isSafeInteger(attempt.deviceSequence) || attempt.deviceSequence < 1)
       return [];
     const pick = attempt.lessonSelection;
@@ -151,12 +153,27 @@ function openLessonStore(db, now, synthetic = false) {
       }
     }
     const facts = lessons.deriveOpportunities(attempt);
-    if (!facts.length) return [];
+    if (!lessons.CATALOG[attempt.activity]?.scored) return [];
     const child = attempt.childId,
       prior = model(child);
     const cutoff = Math.max(prior?.cutoff || 0, now() - 90 * DAY);
-    sql("INSERT OR IGNORE INTO lesson_boards VALUES (?,?,?,?)").run(attempt.id, child, attempt.endedAt,
-      JSON.stringify(boardRecord(attempt)));
+    if (attempt.endedAt > cutoff && (!attempt.lessonUntil || attempt.endedAt <= attempt.lessonUntil)) {
+      const details = boardRecord(attempt);
+      details.activity = attempt.activity;
+      if (remoteEligible && Number.isSafeInteger(attempt.tutorForegroundMs) && attempt.tutorForegroundMs >= 0) {
+        details.eligibleForegroundMs = Math.min(attempt.tutorForegroundMs, attempt.endedAt - attempt.startedAt);
+      }
+      const source = attempt.evidence.decisionId;
+      if (isUuid(source) && sql(`SELECT 1 FROM lesson_decisions d JOIN pilot_attempts a ON a.id=? AND a.device_id=d.device
+          WHERE d.id=? AND d.child=?`).get(attempt.id, source, child)) {
+        const role = attempt.evidence.boardType || attempt.evidence.role;
+        if (["readiness","later","return"].includes(role)) {
+          details.check = { source, at: attempt.endedAt, activity: attempt.activity, day: dateAt(attempt.endedAt),
+            status: attempt.outcome === "completed" ? "completed" : attempt.outcome === "interrupted" || attempt.events.length ? "interrupted" : "skipped" };
+        }
+      }
+      sql("INSERT OR IGNORE INTO lesson_boards VALUES (?,?,?,?)").run(attempt.id, child, attempt.endedAt, JSON.stringify(details));
+    }
     const ids = [];
     const insert = sql("INSERT OR IGNORE INTO lesson_facts VALUES (?,?,?,?,?,?)");
     for (const fact of facts) {
@@ -239,6 +256,7 @@ function openLessonStore(db, now, synthetic = false) {
   }
   function checks(child, facts = history(child)) {
     const entries = decisions(child);
+    const checkBoards = rows(sql("SELECT payload FROM lesson_boards WHERE child=? AND json_type(payload,'$.check')='object' ORDER BY at").all(child));
     const delivered = entries.filter(row => row.events.some(e => e.status === "delivered"));
     return entries.map(row => {
       const when = row.events.find(e => e.status === "delivered")?.at;
@@ -248,21 +266,21 @@ function openLessonStore(db, now, synthetic = false) {
       const practice = facts.filter(
         f =>
           f.activity === row.activity &&
-          (f.target === row.target || linked(f)) &&
+          (f.target === row.target || (row.activity === "paint" && f.skillTarget === row.skillTarget) || linked(f)) &&
           f.occurredAt > Math.max(when, row.through || 0)
       );
       const fresh = practice.filter(f => {
-        if (!["success", "error"].includes(f.outcome) || f.choiceCount === 1) return false;
+        if (!["success", "error"].includes(f.outcome) || (f.choiceCount && f.choiceCount === f.matchCount)) return false;
         if (linked(f)) return true;
         if (["practice", "focused"].includes(f.role)) return false;
         if (row.activity === "sand-letters")
           return ["recall", "later-recall"].includes(f.stage) && f.attemptId !== row.attemptId;
         if (row.activity === "puzzle" && (f.attemptId === row.attemptId || f.slot !== "first-join" ||
             f.example.split("-").slice(-2).join("-") === row.pair)) return false;
-        if (row.activity === "tidy") return f.attemptId !== row.attemptId && f.stage === row.stage && f.firstPlacement;
-        if (row.activity === "path") return f.role === "detour" && f.layout === row.layout && f.attemptId !== row.attemptId;
+        if (row.activity === "tidy") return f.attemptId !== row.attemptId && f.stage === row.stage;
+        if (row.activity === "path") return f.role === "detour" && f.layout === row.layout && f.attemptId !== row.attemptId && f.detour !== row.detour;
         if (row.activity.startsWith("sound-") && (f.attemptId === row.attemptId || f.targetPositions === row.targetPositions ||
-            f.choiceCount !== row.choiceCount)) return false;
+            f.choiceCount !== row.choiceCount || f.targetExamples?.some(id => row.targetExamples?.includes(id)))) return false;
         if (row.activity.startsWith("picnic-") && (!f.variant || f.variant === row.variant)) return false;
         return (
           f.role !== "readiness" &&
@@ -297,6 +315,9 @@ function openLessonStore(db, now, synthetic = false) {
       }
       return {
         ...row,
+        checkHistory: [...(row.checkHistory || []), ...checkBoards.filter(b => b.check.source === row.id &&
+          b.check.activity === row.activity && b.check.status !== "completed" && b.check.at > (row.through || 0))
+          .map(({check}) => ({at: check.at, day: check.day, status: check.status}))],
         immediate: row.immediate || check(fresh.find(f => f.playDate === row.playDate)),
         later: row.later || check(fresh.find(f => f.playDate > row.playDate))
       };
@@ -348,11 +369,25 @@ function openLessonStore(db, now, synthetic = false) {
     if (input.visitId !== board.visitId || input.boardDigest !== board.boardDigest ||
         input.cutoff?.last !== board.cutoff.last || input.cutoff?.count !== board.cutoff.count ||
         input.cutoff?.at !== board.cutoff.at) return null;
+    let practice;
+    if (boundary === "mandatory-practice") {
+      const active = validatedAttempt(input.practice, now());
+      if (!active || active.activity !== "tidy" || active.childId !== child || !compatible(active.versions) ||
+          active.id === input.attemptId || active.runId !== board.visitId || active.evidence.previousAttemptId !== input.attemptId ||
+          active.evidence.role !== "practice" || !active.evidence.practice || String(active.evidence.round) !== stage ||
+          active.evidence.attributes?.join("-") !== target || active.events.some(e => e.action === "placement")) return null;
+      practice = boardRecord(active);
+      if (practice.boardDigest !== input.practiceDigest) return null;
+    }
     const base = model(child);
     const cutoff = Math.max(base?.cutoff || 0, now() - 90 * DAY);
     if (board.cutoff.at <= cutoff) return null;
-    const evidence = history(child, cutoff + 1).concat(current).filter(f => f.occurredAt <= board.cutoff.at).sort(lessons.order);
-    const anchor = evidence.findLast(
+    const evidence = history(child, cutoff + 1).concat(current).filter(f => f.occurredAt <= board.cutoff.at).map(f => {
+      if (!f.correctionAt || f.correctionAt <= board.cutoff.at) return f;
+      const {corrected, correctionAssisted, correctionAt, correctionCueEventId, correctionEventId, ...firstResponse} = f;
+      return firstResponse;
+    }).sort(lessons.order);
+    const matching = evidence.filter(
       f =>
         f.attemptId === input.attemptId &&
         f.activity === activity &&
@@ -360,19 +395,19 @@ function openLessonStore(db, now, synthetic = false) {
         f.format === format &&
         f.target === target
     );
+    const anchor = (activity === "puzzle" && matching.findLast(f => f.outcome === "assisted")) || matching.at(-1);
     if (!anchor) return null;
-    const existing = sql("SELECT * FROM lesson_decisions WHERE child=? AND device=? AND attempt=? AND boundary=?").get(
-      child,
-      device,
-      input.attemptId,
-      boundary
-    );
+    const existing = sql(`SELECT * FROM lesson_decisions WHERE child=? AND device=? AND attempt=? AND boundary=?
+      AND json_extract(context,'$.target')=? AND json_extract(context,'$.boardDigest')=?
+      AND json_extract(context,'$.cutoff.at')=? AND json_extract(context,'$.cutoff.count')=?`
+    ).get(child, device, input.attemptId, boundary, target, board.boardDigest, board.cutoff.at, board.cutoff.count);
     if (existing) {
       const context = JSON.parse(existing.context);
       const cached = JSON.parse(existing.result || "null");
       if (
         context.boardDigest !== board.boardDigest || context.cutoff.last !== board.cutoff.last ||
         context.cutoff.count !== board.cutoff.count || context.cutoff.at !== board.cutoff.at || context.activity !== activity ||
+        context.practiceId !== input.practice?.id || context.practiceDigest !== input.practiceDigest ||
         context.target !== target ||
         context.stage !== stage ||
         context.format !== format ||
@@ -400,19 +435,25 @@ function openLessonStore(db, now, synthetic = false) {
           const failure = [p.later, p.immediate].find(c => c?.outcome === "error");
           return { ...p, resolvedAt: failure?.at || p.events.at(-1)?.at, outcome: failure?.outcome || p.events.at(-1)?.status };
         })
-      })
-      .filter(option => input.available.includes(option.id));
-    if (!options.length) return null;
+      });
+    const opportunity = JSON.stringify([activity, stage, format, target, [...new Set(options.flatMap(option => option.facts))].sort()]);
+    // Repeated Help and an upload at board end can describe the very same opportunity.
+    // A new qualifying set of scoring slots on this board can request its own decision.
+    if (sql(`SELECT 1 FROM lesson_decisions WHERE child=? AND device=? AND attempt=?
+      AND json_extract(context,'$.opportunity')=?`).get(child, device, input.attemptId, opportunity)) return null;
+    const availableOptions = options.filter(option => input.available.includes(option.id));
+    if (!availableOptions.length) return null;
     const id = randomUUID(),
       playDate = dateAt(now());
     const projection = lessons.replay(evidence, base ? JSON.parse(base.checkpoint) : blank(child));
-    const { packet, fits, references } = buildPacket({ anchor, evidence, projection, board: board.board, options, prior,
+    const { packet, fits, references } = buildPacket({ anchor, evidence, projection, board: practice?.board || board.board, options: availableOptions, prior,
       now: now(), playDate });
     const context = {
-      activity, stage, format, target, boundary, playDate, example: anchor.example, slot: anchor.slot,
+      activity, stage, format, target, boundary, playDate, opportunity, skillTarget: anchor.skillTarget, example: anchor.example, slot: anchor.slot,
       pair: activity === "puzzle" ? anchor.example.split("-").slice(-2).join("-") : undefined,
-      layout: anchor.layout, position: anchor.position, targetPositions: anchor.targetPositions, choiceCount: anchor.choiceCount, variant: anchor.variant,
+      layout: anchor.layout, detour: anchor.detour, position: anchor.position, targetPositions: anchor.targetPositions, choiceCount: anchor.choiceCount, targetExamples:anchor.targetExamples, variant: anchor.variant,
       runId: anchor.runId, visitId: board.visitId, boardDigest: board.boardDigest, cutoff: board.cutoff,
+      practiceId: input.practice?.id, practiceDigest: practice?.boardDigest, practiceCutoff: practice?.cutoff,
       references, packet, options: packet.options, versions: lessons.VERSIONS
     };
     sql("INSERT INTO lesson_decisions VALUES (?,?,?,?,?,?,?,?,NULL)").run(
@@ -472,7 +513,8 @@ function openLessonStore(db, now, synthetic = false) {
             eligible: 0,
             modelDecisions: 0,
             offered: 0,
-            delivered: 0,
+            delivered: 0, deliveredCues: 0, returned: 0, skippedChecks: 0, interruptedChecks: 0,
+            mixedChecks: 0, checksAfterPractice: 0,
             declined: 0,
             interrupted: 0,
             fallbacks: {},
@@ -489,12 +531,20 @@ function openLessonStore(db, now, synthetic = false) {
           if (row.events.some(event => event.status === status)) group[status]++;
         }
         if (!row.events.some(event => event.status === "delivered")) continue;
+        group.deliveredCues += row.steps.length;
+        if (row.later) group.returned++;
+        for (const result of row.checkHistory || []) {
+          if (result.status === "skipped") group.skippedChecks++;
+          else if (result.status === "interrupted") group.interruptedChecks++;
+        }
         for (const kind of ["immediate", "later"]) {
           const check = row[kind];
           if (!check) group[kind].missing++;
           else if (check.outcome === "assisted") group[kind].assisted++;
           else if (["success", "error"].includes(check.outcome)) {
             group[kind].attempted++;
+            if (check.mixed) group.mixedChecks++;
+            if (check.interveningPractice) group.checksAfterPractice++;
             if (check.outcome === "success") group[kind].success++;
           }
         }
@@ -502,7 +552,7 @@ function openLessonStore(db, now, synthetic = false) {
     }
     return [...groups.values()].map(({ latency, ...group }) => {
       latency.sort((a, b) => a - b);
-      return { ...group, p95LatencyMs: latency[Math.ceil(latency.length * 0.95) - 1] ?? null };
+      return { ...group, medianLatencyMs: latency[Math.ceil(latency.length * 0.5) - 1] ?? null, p95LatencyMs: latency[Math.ceil(latency.length * 0.95) - 1] ?? null };
     });
   }
   function expire(cutoff) {
@@ -530,15 +580,17 @@ function openLessonStore(db, now, synthetic = false) {
           stage: row.stage,
           format: row.format,
           target: row.target,
-          example: row.example, pair: row.pair, position: row.position, targetPositions: row.targetPositions, choiceCount: row.choiceCount,
-          layout: row.layout, variant: row.variant,
+          example: row.example, pair: row.pair, position: row.position, targetPositions: row.targetPositions, choiceCount: row.choiceCount, targetExamples:row.targetExamples,
+          layout: row.layout, detour: row.detour, skillTarget: row.skillTarget, variant: row.variant,
           versions: row.versions,
           playDate: row.playDate,
           occurredAt: row.occurredAt,
           strategyId: row.strategyId,
           reason: row.reason,
           statuses: row.events.map(e => e.status),
+          deliveredCues: row.steps?.length ?? row.deliveredCues,
           deliveredAt,
+          checkHistory: row.checkHistory?.filter(c => c.at <= cutoff),
           immediate: row.immediate?.at <= cutoff ? row.immediate : null,
           later: row.later?.at <= cutoff ? row.later : null,
           through: cutoff,
@@ -573,6 +625,19 @@ function openLessonStore(db, now, synthetic = false) {
         .map(row => row.id);
     },
     metrics,
+    usage(from, to) {
+      return Object.keys(lessons.CATALOG).filter(a => lessons.CATALOG[a].scored).map(activity => {
+        const { ms } = sql(`SELECT sum(json_extract(payload,'$.eligibleForegroundMs')) AS ms FROM lesson_boards
+          WHERE at BETWEEN ? AND ? AND json_extract(payload,'$.activity')=?`).get(from,to,activity);
+        const {calls,inputTokens,outputTokens} = sql(`SELECT count(*) AS calls,
+          sum(json_extract(result,'$.usage.inputTokens')) AS inputTokens, sum(json_extract(result,'$.usage.outputTokens')) AS outputTokens
+          FROM lesson_decisions WHERE created BETWEEN ? AND ? AND json_extract(context,'$.activity')=?
+          AND json_extract(result,'$.invoked')=1`).get(from,to,activity);
+        const hours = ms ? ms / 3600000 : null;
+        return {activity,calls,eligibleChildHours:hours,callsPerEligibleChildHour:hours ? calls / hours : null,
+          inputTokens,outputTokens};
+      });
+    },
     dayCounts,
     record,
     snapshot,
@@ -588,6 +653,7 @@ function openLessonStore(db, now, synthetic = false) {
         daily: dayCounts(child, "", "9999-12-31"),
         selections: rows(sql("SELECT payload FROM lesson_selections WHERE child=? ORDER BY at,attempt").all(child)),
         observations: history(child),
+        boards: rows(sql("SELECT payload FROM lesson_boards WHERE child=? ORDER BY at,attempt").all(child)),
         decisions: checks(child)
       };
     }

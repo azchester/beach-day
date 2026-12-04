@@ -101,7 +101,7 @@
     }
   }
   function noteResponse(record) {
-    if (active?.record === record) cancel();
+    if (active?.record === record || active?.practice === record) cancel();
     let board = boards.get(record);
     if (!board || !enabled()) return;
     const predictions = (record.predictions ||= {});
@@ -140,7 +140,7 @@
     accepted = null;
     selection = null;
   }
-  function boundary({ record, stage, format, target, boundary, available, deliver, isCurrent, onOffer, actionLabel }) {
+  function boundary({ record, stage, format, target, boundary, available, deliver, isCurrent, onOffer, actionLabel, practice }) {
     cancel();
     if (
       !enabled() ||
@@ -157,12 +157,15 @@
       childId = record.childId;
     const state = lessons().boundaryState(record);
     const signature = JSON.stringify(state);
-    const request = { controller, record, started: performance.now() };
+    const practiceState = practice && lessons().boundaryState(practice);
+    const practiceSignature = practiceState && JSON.stringify(practiceState);
+    const request = { controller, record, practice, started: performance.now() };
     active = request;
     const current = () =>
       active === request && enabled() && pilot().access?.remoteTeaching === true &&
       accepted.childId === childId && isCurrent() && navigator.onLine !== false && !document.hidden &&
-      JSON.stringify(lessons().boundaryState(record)) === signature;
+      JSON.stringify(lessons().boundaryState(record)) === signature &&
+      (!practice || JSON.stringify(lessons().boundaryState(practice)) === practiceSignature);
     void (async () => {
       const timer = setTimeout(() => controller.abort(), 2000);
       try {
@@ -176,10 +179,18 @@
         const revision = accepted.revision;
         // Only the first-party API receives the validated in-progress attempt. The Bedrock adapter receives a derived enum/count payload.
         const { localRun, deviceId, ...partial } = record;
-        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(state.layout));
-        const boardDigest = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+        async function digestLayout(layout) {
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(layout));
+          return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+        }
+        const boardDigest = await digestLayout(state.layout);
+        const practiceDigest = practice && await digestLayout(practiceState.layout);
         if (!current() || controller.signal.aborted) return;
         const body = {
+          ...(practice && {practiceDigest, practice: {id:practice.id,childId,activity:practice.activity,
+            versions:practice.versions,runId:practice.runId,startedAt:practice.startedAt,endedAt:Date.now(),outcome:"left",
+            contentId:practice.contentId,contentVersion:practice.contentVersion,deviceSequence:practice.deviceSequence,
+            evidence:practice.evidence,events:practice.events}}),
           visitId: state.visitId, cutoff: state.cutoff, boardDigest,
           childId,
           attemptId: record.id,
@@ -211,6 +222,7 @@
           controller.signal.aborted ||
           performance.now() - request.started >= 2000 ||
           !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.id) ||
+          (practice && (d.practiceId !== practice.id || d.practiceDigest !== practiceDigest)) ||
           d.boardDigest !== boardDigest || d.visitId !== state.visitId || d.cutoff?.last !== state.cutoff.last ||
           d.cutoff?.count !== state.cutoff.count || d.cutoff?.at !== state.cutoff.at ||
           d.revision !== accepted.revision ||

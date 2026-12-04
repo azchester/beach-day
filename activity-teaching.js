@@ -67,10 +67,10 @@
     return root.SnapdlyLessons.deriveOpportunities(record);
   }
 
-  function offer(record, fact, boundary, available, isCurrent, deliver, onOffer, actionLabel) {
+  function offer(record, fact, boundary, available, isCurrent, deliver, onOffer, actionLabel, practice) {
     if (!record || !fact || !available.length || !isCurrent()) return;
     root.SnapdlyLessonClient?.boundary({ record, target: fact.target, stage: fact.stage, format: fact.format,
-      boundary, available, isCurrent, deliver, onOffer, actionLabel });
+      boundary, available, isCurrent, deliver, onOffer, actionLabel, practice });
   }
 
   root.ActivityTeaching = { cancel, close, show, row, figure, facts, offer };

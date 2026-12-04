@@ -133,6 +133,11 @@ function soundBoardDetails(activity, targets, choices, events) {
   if (!Array.isArray(choices) || choices.length < 2 || choices.length > 4 ||
     choices.some(choice => !soundWords.has(choice?.id) || !integer(choice.target, -1, targets.length - 1)) ||
     new Set(choices.map(choice => choice.id)).size !== choices.length) return {};
+  const key = word => activity === "sound-letter" ? word.letter : word.phoneme;
+  const groups = targets.map(id => activity === "sound-letter" && soundLetters.has(id) ? id : soundWords.get(id)?.phoneme);
+  if (!groups.length || groups.some(group => !group) || new Set(groups).size !== groups.length ||
+      choices.some(choice => groups.indexOf(key(soundWords.get(choice.id))) !== choice.target) ||
+      groups.some((_, i) => !choices.some(choice => choice.target === i))) return {};
   const answers = events.filter(event => event.action === "answer" && event.outcome !== "canceled" &&
     choices.some(choice => choice.id === event.itemId));
   const successes = answers.filter(event => event.outcome === "correct" && targets.includes(event.targetId));
@@ -348,6 +353,8 @@ function validatedAttempt(attempt, now) {
     verified = crayonEvidence(raw, attempt);
   } else if (activity === "puzzle" && [9, 16, 25].includes(raw.pieces)) {
     verified = { complete: true, evidence: {
+      ...(Array.isArray(raw.dealOrder) && raw.dealOrder.length === raw.pieces && new Set(raw.dealOrder).size === raw.pieces &&
+        raw.dealOrder.every(id => integer(id, 0, raw.pieces-1)) && {dealOrder:raw.dealOrder}),
       pieces: raw.pieces, hints: count(raw.hints), largestGroup: count(raw.largestGroup, raw.pieces),
       joins: count(raw.joins, raw.pieces - 1), previews: count(raw.previews), tidyUses: count(raw.tidyUses),
       ...(["gallery", "continue", "retry"].includes(raw.entry) ? { entry: raw.entry } : {}),

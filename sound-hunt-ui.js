@@ -276,6 +276,7 @@
       record(game, { ...info, outcome: "muted" });
       return;
     }
+    record(game, { ...info, outcome: "requested" });
     const audio = new Audio(entry.audio);
     game.audio = audio;
     game.playingSpeaker = control;
@@ -296,6 +297,7 @@
       record(game, { ...info, outcome: "played" });
     } catch {
       if (current !== game || game.board !== board || game.audio !== audio) return;
+      stopSpeech(game);
       game.failedClips.add(entry.audio);
       control.dataset.soundState = "retry";
       game.status.textContent = "Could not play the clip. Try the speaker again.";
@@ -576,12 +578,17 @@
     }));
     const candidate = !offer && !resetVisit && board.level === required && getCandidate(game);
     if (!offer && !resetVisit && board.level === required && window.SnapdlyLessonClient?.enabled()) {
-      if (candidate?.kind === "readiness") {
+      const offerAtRest = () => {
+        if (current !== game || game.board !== board || document.hidden || game.audio || game.drag) return;
+        if (candidate?.kind === "readiness") {
         const success = ActivityTeaching.facts(record).find(f => f.outcome === "success");
         ActivityTeaching.offer(record, success, "board-end", ["readiness-check"],
           () => current === game && game.board === board, (_, decisionId, received) => nextBoard(game, candidate.to, { ...candidate, decisionId, received }),
           () => { game.offered = true; visit.recent = []; }, "Try Level " + candidate.to);
-      } else offerTeaching(game, record, board);
+        } else offerTeaching(game, record, board);
+      };
+      if (game.audio) game.audio.addEventListener("ended", offerAtRest, {once:true});
+      else offerAtRest();
     }
   }
 

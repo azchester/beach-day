@@ -1094,7 +1094,7 @@
       ActivityTeaching.show(changed ? "The sorting rule changed" : "Look at these two",
         changed ? "First we sorted by " + previous.join(" and ") + ". Now sort by " + currentRule + "."
           : "Look at " + currentRule + " to find where each one belongs.", row, { received });
-    });
+    }, undefined, undefined, practice);
   }
 
   function offerPathTeaching(record, finished) {
@@ -1755,6 +1755,7 @@
       dealOrder[i] = dealOrder[j];
       dealOrder[j] = saved;
     }
+    if (puzzleAttempt) puzzleAttempt.evidence.dealOrder = [...dealOrder];
     puzzlePos = {};
     var index = 0;
     for (var row = 0; row < rows; row++) {
@@ -2094,7 +2095,7 @@
     const errors = ActivityTeaching.facts(record).filter(fact => fact.outcome === "error");
     // Prefer a confusion seen twice in this picture; the server also checks
     // comparable independent regions in earlier pictures.
-    const fact = errors.find(a => errors.some(b => a !== b && a.target === b.target && a.contrast === b.contrast)) || errors.at(-1);
+    const fact = errors.findLast(a => errors.some(b => a !== b && a.target === b.target && a.contrast === b.contrast)) || errors.at(-1);
     if (!fact) return;
     const expected = paintLabelsByPot.find(label => label.id === fact.target);
     const confused = paintLabelsByPot.find(label => label.id === fact.contrast);

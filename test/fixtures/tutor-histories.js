@@ -90,11 +90,30 @@ function reservedCases(activity) {
     ["different strategy declined",pair,activity!=="sand-letters",[prior("declined",{strategyId:"other"})]],
     ["older assistance",[{...fact(1),id:"old",attemptId:"old",occurredAt:10,outcome:"assisted"},...pair],true]
   ];
-  return cases.map(([name,history,expected,previous=[],pause=scope.boundary],i) => {
+  // Hold the two qualifying observations constant while varying earlier play
+  // and what the child actually received. This includes equal estimates with
+  // different histories of cue delivery and subsequent independent checks.
+  const alternate = lessons.CATALOG[activity].strategies.find(id => id !== strategy && id !== "readiness-check");
+  for (const response of ["success","error","assisted","uncertain"]) {
+    const old = {...fact(1),id:"earlier",attemptId:"earlier",occurredAt:100,outcome:response,
+      board:{ordinal:0,clean:false},playDate:"2026-11-30"};
+    for (const status of ["offered","declined","interrupted","delivered","checked"]) {
+      const delivered = ["delivered","checked"].includes(status);
+      const priorDecision = {...scope, strategyId:alternate, occurredAt:200, resolvedAt:250, attemptId:"earlier",
+        outcome:delivered?"delivered":status,events:[{status:"offered",at:200}],steps:[]};
+      if (status !== "offered") priorDecision.events.push({status:delivered?"delivered":status,at:250});
+      if (delivered) priorDecision.steps.push({cue_id:alternate,delivered_at:250});
+      if (status === "checked") priorDecision.immediate={outcome:"success",interveningPractice:1};
+      const variations=activity.startsWith("sound-") ? {...board,audio:[[board.prompts[0],
+        {offered:"unknown",declined:"requested",interrupted:"failed",delivered:"played",checked:"played"}[status]]]} : board;
+      cases.push([response+" before "+status+" earlier strategy",[old,...pair],true,[priorDecision],scope.boundary,variations]);
+    }
+  }
+  return cases.map(([name,history,expected,previous=[],pause=scope.boundary,task=board],i) => {
     const anchor = [...history].sort(lessons.order).at(-1);
     const options=lessons.eligibleStrategies({...scope,boundary:pause,attemptId:anchor.attemptId,history,priorExposures:previous});
     const projection=lessons.replay(history);
-    const {packet} = buildPacket({anchor,evidence:history,projection,board,options,prior:previous,
+    const {packet} = buildPacket({anchor,evidence:history,projection,board:task,options,prior:previous,
       now:anchor.occurredAt+100,playDate:anchor.playDate});
     return {id:activity+"-"+(i+1),activity,name,strategy,expected,packet};
   });

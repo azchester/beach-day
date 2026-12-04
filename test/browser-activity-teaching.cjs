@@ -373,7 +373,6 @@ async function main() {
       if (input.activity === "sound-letter" && input.stage === "2" && input.target === "S") {
         soundDecisions.push({ input, selected: option?.id });
       }
-      if (process.env.TUTOR_TEST_DEBUG) console.log(input.activity,input.target,input.options.map(o=>o.id),input.prior,option?.id);
       return require("./lesson-fixture.cjs").answer(input,option?.id || "continue");
     }
     server = makeServer({

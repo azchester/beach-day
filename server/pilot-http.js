@@ -181,6 +181,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       const decision = pilot.beginLesson(session,body);
       if (!decision) return reply(res,200,{decision:null});
       const envelope = result => ({id:decision.id,childId:session.child_id,attemptId:body.attemptId,boundary:body.boundary,
+        ...(body.boundary === "mandatory-practice" && {practiceId:body.practice.id,practiceDigest:body.practiceDigest}),
         slot:decision.slot,boardDigest:body.boardDigest,visitId:body.visitId,cutoff:body.cutoff,revision:body.revision,versions:body.versions,activity:body.activity,stage:body.stage,format:body.format,target:body.target,...result});
       if ("cached" in decision) return reply(res,200,{decision:decision.cached && envelope(decision.cached)});
       const started = performance.now(), controller = new AbortController();
@@ -190,7 +191,12 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       try {
         if (chooseLesson && decision.inputForModel) {
           const timeout = new Promise((_,reject) => controller.signal.addEventListener("abort",()=>reject(new Error("deadline")),{once:true}));
-          const selected = await Promise.race([chooseLesson(decision.inputForModel,controller.signal),timeout]);
+          result.invoked = true;
+          const selected = await Promise.race([chooseLesson(decision.inputForModel,controller.signal,usage => {
+            if (Number.isSafeInteger(usage.inputTokens) && Number.isSafeInteger(usage.outputTokens)) {
+              result.usage = {inputTokens:usage.inputTokens,outputTokens:usage.outputTokens};
+            }
+          }),timeout]);
           if (require("./lesson-packet").permittedChoice(selected,decision.options) && !controller.signal.aborted) {
             Object.assign(result,{...selected,source:"model",fallback:null});
           }

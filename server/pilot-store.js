@@ -690,7 +690,8 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         if (endedAt > now() - 90 * DAY) {
           for (const [sequence, event] of events.entries()) saveEvent.run(event.id, id, endedAt, sequence, JSON.stringify(event));
         }
-        if (access(session,childId).tutor) acknowledgedOpportunities.push(...lessons.record(attempt,dayAt(session.household_id)));
+        const entitlement = access(session,childId);
+        if (entitlement.tutor) acknowledgedOpportunities.push(...lessons.record(attempt,dayAt(session.household_id),entitlement.remoteTeaching));
         noteAccess(childId, Math.min(now(), endedAt));
         accepted.push(id);
         scoring.accepted(attempt, saved.lastInsertRowid);
@@ -818,7 +819,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     const daily = periodReport ? lessons.dayCounts(childId,from,to) : [];
     const decisions = lessons.checks(childId);
     const teachingInPeriod = d => inPeriod(d.playDate) && d.events.length ||
-      [d.immediate, d.later].some(check => check && inPeriod(check.playDate));
+      [d.immediate, d.later].some(check => check && inPeriod(check.playDate)) || d.checkHistory?.some(check => inPeriod(check.day));
     const observedActivities = new Set(daily.map(row => row.activity));
     if (periodReport) {
       for (const d of decisions) if (teachingInPeriod(d)) observedActivities.add(d.activity);
@@ -831,6 +832,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
       group.teaching = decisions.filter(d => d.activity === group.activity && (ids.has(d.attemptId) || periodReport && teachingInPeriod(d)) &&
         (d.events.length || d.immediate || d.later)).map(d => ({
           target:d.target,strategyId:d.strategyId,playDate:d.playDate,status:inPeriod(d.playDate) ? d.events.at(-1)?.status : undefined,
+          checkHistory:d.checkHistory?.filter(check => inPeriod(check.day)), deliveredCues:d.steps?.length ?? d.deliveredCues,
           immediate:d.immediate && inPeriod(d.immediate.playDate) ? d.immediate : null,later:d.later && inPeriod(d.later.playDate) ? d.later : null
         }));
       const counts = new Map();
@@ -1128,7 +1130,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
     synthetic: synthetic === true, allowSoundFixtures: synthetic === true, submitEmailConsent, restrictBouncedConsent, curriculum,
     drawings, access, lessonSnapshot,
     beginLesson(session,input) { return transaction(() => access(session).remoteTeaching && lessons.beginDecision(session,input,dayAt(session.household_id))); },
-    finishLesson:lessons.finishDecision, lessonMetrics:lessons.metrics,
+    finishLesson:lessons.finishDecision, lessonMetrics:lessons.metrics, lessonUsage:lessons.usage,
     setAccess(household,child,plan,tutor) {
       if (!isUuid(household) || !isUuid(child) || !["free","pilot","all-access"].includes(plan) ||
         typeof tutor !== "boolean" || plan === "free" && tutor || !sql("SELECT 1 FROM children WHERE household_id=? AND id=?").get(household,child)) return false;
