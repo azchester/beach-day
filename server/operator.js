@@ -21,7 +21,7 @@ async function operatorAction({ store, identity, audit, origin, output = process
   const consentScope = role === "consent" && ["core", "photo"].includes(scope) ? scope : null;
   const auditReference = role === "support" ? args.at(-1) : role === "privacy" ? subject : role === "consent" && action !== "consent-bounce" ? reference : scope;
   const id = audit.begin({
-    actor: identity.actor, action, scope: consentScope || (role === "invites" ? "household" : role),
+    actor: identity.actor, action, singleUseCase: identity.singleUseCase, scope: consentScope || (role === "invites" ? "household" : role),
     reference: isUuid(auditReference) ? auditReference : null
   });
   if (!identity.roles.includes(role)) {
@@ -109,11 +109,10 @@ async function operatorAction({ store, identity, audit, origin, output = process
   return exportedRevision;
 }
 
-function openOperator(config) {
-  const resolveIdentity = () => operatorIdentity({
+function openOperator(config, resolveIdentity = () => operatorIdentity({
     synthetic: config.pilot.synthetic,
     policy: process.env.SNAPDLY_OPERATOR_POLICY
-  });
+  })) {
   const identity = resolveIdentity();
   const auditLocation = process.env.SNAPDLY_OPERATOR_AUDIT;
   if (!auditLocation && !config.pilot.synthetic) throw new Error("Set SNAPDLY_OPERATOR_AUDIT to the restricted audit database.");
@@ -166,6 +165,13 @@ async function main() {
   if (action === "dashboard") {
     const { startDashboard } = require("./staff/dashboard");
     await startDashboard(config, openOperator);
+    return;
+  }
+  if (action === "signed-invite") {
+    const { readSignedInvite } = require("./signed-invite");
+    const signed = readSignedInvite(config.origin);
+    const operator = openOperator(config, () => signed.identity);
+    try { await operator.run("invite", signed.args); } finally { operator.close(); }
     return;
   }
   const operator = openOperator(config);

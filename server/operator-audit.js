@@ -43,10 +43,14 @@ function openAudit(path, now = Date.now) {
     ) STRICT;
   `);
   return {
-    begin({ actor, action, scope, reference }) {
+    begin({ actor, action, scope, reference, singleUseCase = false }) {
       const id = randomUUID();
-      db.prepare("INSERT INTO operator_audit (id, actor, at, action, scope, reference, outcome) VALUES (?, ?, ?, ?, ?, ?, 'started')")
-        .run(id, actor, now(), action, scope, reference);
+      // One atomic statement consumes a signed case even when two requests arrive together.
+      const result = db.prepare(`INSERT INTO operator_audit (id, actor, at, action, scope, reference, outcome)
+        SELECT ?, ?, ?, ?, ?, ?, 'started' WHERE ? = 0 OR NOT EXISTS
+        (SELECT 1 FROM operator_audit WHERE actor = ? AND action = ? AND reference = ?)`)
+        .run(id, actor, now(), action, scope, reference, Number(singleUseCase), actor, action, reference);
+      if (!result.changes) throw Error("This signed invitation case has already been used.");
       return id;
     },
     setScope(id, scope) {

@@ -16,13 +16,9 @@ The [family pilot Blueprint](render.yaml) uses one Starter web service and a 1 G
 
 ## Caregiver invitations
 
-From Aaron’s authenticated Render service shell, run the following command with a fresh case UUID. It prompts for the caregiver email on standard input. Use the returned single-use link in the invitation email. The named operator has only the invitations role. The pilot records the case and outcome in the operator audit database on the persistent disk.
+On Aaron’s Mac, run `node scripts/sign-invite.js caregiver@example.com`. The Mac signs the recipient, production origin, case UUID and ten-minute expiration using the private key at `~/.ssh/snapdly-caregiver-invites.pem`. The deployed policy contains only its public key and grants the invitations role.
 
-```sh
-runuser -u aaronchester -- sudo -n -u snapdly /usr/local/sbin/snapdly-operator invite CASE_UUID
-```
-
-Enter the address, press Return, then Control-D. For scripted delivery, pipe the address into the command and capture its output privately.
+In the live service’s Render shell, run `/usr/local/sbin/snapdly-operator invite`, paste the signed JSON, press Return and then Control-D. The process drops privileges, checks the signature and consumes the case once in the persistent operator audit database. Deliver the returned single-use registration link privately to the signed recipient.
 
 ## Data and recovery
 

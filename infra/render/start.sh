@@ -72,7 +72,7 @@ mountpoint -q /var/data || fail "Mount the persistent disk at /var/data."
 chown snapdly:snapdly /var/data
 chmod 0700 /var/data
 install -d -m 0755 -o root -g root /run/snapdly
-# sudo resets the environment. Supply only the settings needed for audited invitations.
+# Supply only the settings needed for audited invitations.
 install -m 0640 -o root -g snapdly /dev/null /run/snapdly/operator.env
 printf '%s\n' NODE_ENV=production SNAPDLY_PILOT=1 SNAPDLY_LOCAL_REMOVALS=1 \
     SNAPDLY_DB=/var/data/households.sqlite SNAPDLY_OPERATOR_AUDIT=/var/data/operator-audit.sqlite \

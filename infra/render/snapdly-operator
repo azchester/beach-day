@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 umask 077
-[ "$#" -eq 2 ] && [ "$1" = invite ] || exit 64
+[ "$#" -eq 1 ] && [ "$1" = invite ] || exit 64
 cd /opt/snapdly
-exec /usr/local/bin/node --env-file=/run/snapdly/operator.env server/operator.js "$@"
+exec /usr/bin/setpriv --reuid=snapdly --regid=snapdly --clear-groups --no-new-privs -- \
+    /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node --env-file=/run/snapdly/operator.env server/operator.js signed-invite

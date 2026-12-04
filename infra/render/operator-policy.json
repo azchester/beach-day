@@ -1,6 +1,9 @@
 {
   "serviceUser": "snapdly",
   "staff": {
-    "aaronchester": { "uid": 12003, "roles": ["invites"] }
+    "aaronchester": {
+      "roles": ["invites"],
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAuYEsuhD6e6wjYmyva7NdXgCL84sObnaDacgkq7/7dKQ=\n-----END PUBLIC KEY-----\n"
+    }
   }
 }
