@@ -2,6 +2,10 @@
 
 The tablet bundles 127 picture and spoken-name pairs and 26 separate letter cues. The current illustrations were added in commit `dc7dd3e`. Earlier engineering artwork included Twemoji graphics by Twitter, Inc. and contributors, rasterized and combined in some compositions. [Twemoji source](https://github.com/twitter/twemoji) · [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/)
 
+## Family play approval
+
+On December 3, 2026, the project owner approved all 127 picture and spoken-name pairs (version 2) and all 26 letter cues (version 1) for family play. The [approval list](../../sound-hunt-approvals.js) identifies the exact files covered by that decision.
+
 ## Approve a pair or cue for family play
 
 The content owner coordinates picture recognition review with an early-childhood educator and pronunciation review with an audio reviewer. Compare the illustration with its spoken name and first sound in the manifest. For a letter, audition its isolated cue and confirm the scoring rule, including the written-X exception. Record the decision in the team's review record with the asset IDs and versions. Use synthetic households for review until family release is authorized.
