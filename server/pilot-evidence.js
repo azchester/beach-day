@@ -168,7 +168,7 @@ function picnicBoardDetails(raw, events) {
     firstAssisted: placed.filter(event => event.response === 1 && event.assisted).length,
     corrections: placed.filter(event => event.corrected).length,
     cancellations: placements.filter(event => event.outcome === "canceled").length,
-    independentItems: raw.guidance === "family" ? [] : [...new Set(placed.filter(event => event.response === 1 && !event.assisted).map(event => event.itemId))],
+    independentItems: [...new Set(placed.filter(event => event.response === 1 && !event.assisted).map(event => event.itemId))],
     ...(arrivalStart ? { arrivalStartedBeforeHint: !events.slice(0, events.indexOf(arrivalStart)).some(event =>
       event.action === "hint" && event.outcome === "shown" && event.seatId === arrival.id) } : {})
   };
@@ -181,6 +181,7 @@ function runBoardEvidence(raw, attempt) {
   const predecessorRunId = raw.predecessorRunId ?? raw.previousRunId;
   if (!integer(raw.runNumber, 1, 1000) || !integer(round, 1, lastRound) || !isUuid(raw.visitId)
     || !integer(raw.boardInVisit, 1, 1000) || !["ordinary", "practice", "readiness"].includes(raw.boardType)) return null;
+  if (activity.startsWith("picnic-") && attempt.contentVersion >= 2 && attempt.contentId !== `round-${round}`) return null;
   if (runId(childId, activity, raw.runNumber) !== attempt.runId) return null;
   if (raw.runNumber > 1 && runId(childId, activity, raw.runNumber - 1) !== predecessorRunId) return null;
   if (!integer(raw.opportunities, 1, 32) || !integer(raw.accepted, 0, raw.opportunities)) return null;

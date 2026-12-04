@@ -10,7 +10,7 @@ This table follows the December 1 Snapdly checklist. “Built” describes the i
 | 4 | Pilot hosting and operations | Built local services, signed and email-plus consent paths, backup and recovery tooling, operator access and deployment files. Production hosting, mail provider selection and reconciliation, avatar model provenance, removal-authority setup and named operational owners remain open. [Host services](../infra/pilot-host/README.md) · [Operations](pilot-operations.md) |
 | 5 | Store release and first cohort | Store listing drafts, a reviewer walkthrough and synthetic fixtures are ready. Signing and submission, a six-to-eight-household cohort and the one-week caregiver follow-up remain open. [Store review](store-review.md) |
 | 6 | Subscription pricing | Awaiting the owner's monthly price and annual discount. |
-| 7 | Invited family co-play | Built opt-in Family Picnic. A caregiver can invite one guest to join a child on a shared place setting. Co-play stays disabled by default pending its post-pilot release review. |
+| 7 | Invited family co-play | Deferred to a later release. All current activities are single-player. |
 | 8 | More topics and age groups | The map can publish approved future lessons. No first-cohort feedback or approved additional topics and ages were available for this build. The released catalog covers the age-four pilot. |
 | 9 | App landing and sign-in | Built the neutral caregiver entry, sign-in, recovery, and reconnect path. |
 | 10 | Invited registration | Built invitation redemption from web and tablet through email verification and per-child consent. |
@@ -25,4 +25,4 @@ This table follows the December 1 Snapdly checklist. “Built” describes the i
 
 ## Family play approval
 
-On December 3, 2026, the project owner approved the current age-four activities for live beta play, including the Sound Hunt bank from revision `578c6f7`, Sand Letters handwriting recognition, and personalized avatars. Family Picnic co-play is excluded. Ordinary single-player Beach Picnic is included. Each child's core consent, separate photo consent, and caregiver approval of their individual avatar still apply.
+On December 3, 2026, the project owner approved the current age-four activities for live beta play, including the Sound Hunt bank from revision `578c6f7`, Sand Letters handwriting recognition, and personalized avatars. Both single-player Beach Picnic activities are included. Each child's core consent, separate photo consent, and caregiver approval of their individual avatar still apply.

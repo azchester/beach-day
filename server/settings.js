@@ -120,7 +120,6 @@ function settings(env = process.env) {
     port,
     origin: origin.origin,
     database,
-    familyPicnic: enabled && env.SNAPDLY_FAMILY_PICNIC === "1",
     pilot: enabled ? {
       synthetic,
       ledgerPath, remoteLedger, localRemovals, mailKey, inferenceOrigin, inferenceToken, emailPlusDelayMs

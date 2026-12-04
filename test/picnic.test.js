@@ -161,3 +161,24 @@ test("A new guest's first placement, support and initially completed places reac
   assert.match(boardSummary(SERVE, evidence), /matched 3 without a hint and 1 with a hint/);
   assert.equal(validatedAttempt({ ...attempt, contentVersion: 1 }, now).evidence.seats, undefined);
 });
+
+test("Only solo round identifiers qualify for Picnic uploads and trend comparisons", () => {
+  const { randomUUID } = require("node:crypto");
+  const { validatedAttempt, runId } = require("../server/pilot-evidence");
+  const { comparableTrend } = require("../server/pilot-brief");
+  const childId = randomUUID();
+  const now = Date.now();
+  const attempt = {
+    id: randomUUID(), childId, runId: runId(childId, SET, 1), activity: SET, contentId: "round-1",
+    contentVersion: 2, outcome: "completed", startedAt: now - 100, endedAt: now, events: [],
+    evidence: { round: 1, runNumber: 1, visitId: randomUUID(), boardInVisit: 1, boardType: "practice",
+      opportunities: 2, accepted: 2, independent: 0 }
+  };
+  const solo = validatedAttempt(attempt, now);
+  assert.ok(solo);
+  const retiredContentId = "retired-board";
+  assert.equal(validatedAttempt({ ...attempt, contentId: retiredContentId }, now), null);
+  const history = ["2026-12-01", "2026-12-02"].map(playDate => ({ ...solo, playDate }));
+  assert.ok(comparableTrend(history));
+  assert.equal(comparableTrend(history.map(row => ({ ...row, contentId: retiredContentId }))), null);
+});

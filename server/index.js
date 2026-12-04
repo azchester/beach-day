@@ -32,7 +32,7 @@ const staticFiles = new Set([
   "lesson-engine.js","lesson-client.js","activity-teaching.js","sand-letters.js","sand-letters-ui.js","sand-letters-worker.js","sand-letters-content.js","sand-letters-model.js","sand-letters.css",
   "brand.css", "themes.css", "themes.js",
   "curriculum-ui.js",
-  "family-picnic.js", "family-picnic.css", "styles.css", "family.css", "report.css", "portal.css", "report-template.js", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
+  "styles.css", "family.css", "report.css", "portal.css", "report-template.js", "family.js", "app.js", "game.js", "path.js", "puzzle.js",
   "puzzle-art.js", "puzzle-layout.js", "menu.js", "paint-layouts.js", "paint.js", "crayon.js", "kid.js", "sound.js", "favicon.ico",
   "pilot.js", "paint-progress.js", "portal.js", "picnic.js", "picnic-ui.js", "picnic.css", "sound-hunt.js",
   "sound-hunt-ui.js", "sound-hunt-approvals.js", "sound-hunt-content.js", "sound-hunt.css", "pilot-games.js", "crayon-downloads.js",
@@ -131,7 +131,7 @@ function sendPng(res, image) {
 }
 
 function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionRequest, mailPreview = false, avatarMode = "off", renderAvatar, avatarTimeout,
-  now = Date.now, familyPicnic = false, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true, ssoRequest, syntheticSso = false }) {
+  now = Date.now, pilotProvider, interpretBrief, recommendGame, chooseLesson, runPilotJobs = true, ssoRequest, syntheticSso = false }) {
   const secure = origin.startsWith("https:");
   const pilot = store.pilot;
   if (pilot && !pilot.allowSoundFixtures) require("../scripts/check-sound-approvals").checkSoundApprovals();
@@ -194,11 +194,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
     return session;
   }
 
-  const coPlay = pilot && familyPicnic && require("./family-picnic").familyPicnics({
-    store, origin, now, HttpError, json, jsonBody, verifiedParent, throttle, reconcileRemovals
-  });
   const pilotApi = pilot && makePilotApi({
-    familyPicnicOffer: coPlay ? coPlay.offer : undefined,
     store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
     reconcileRemovals, interpretBrief, recommendGame, chooseLesson
   });
@@ -320,10 +316,6 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
   async function handleApi(req, res, pathname) {
     if (pathname.startsWith("/api/auth/")) return sso(req, res, pathname);
     const token = sessionToken(req);
-    if (pathname.startsWith("/api/family-picnic/")) {
-      if (!coPlay) throw new HttpError(404, "Family picnic is unavailable.");
-      return coPlay.request(req, res, pathname, token);
-    }
     if (pilotApi && await pilotApi(req, res, pathname, token)) return;
     const avatarRoute = pathname.match(/^\/api\/avatars\/([a-f0-9-]{36})(?:\/(photo|regenerate|approve|discard|delete|preview|saved)(?:\/([a-f0-9-]{36}))?)?$/);
     if (avatarRoute) return await handleAvatar(req, res, avatarRoute, token);
@@ -345,7 +337,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
       const pinSetup = session.pin_setup_until > now() && !store.caregiverPin(session.household_id);
       const children = pilot && !parent ? pilot.pickerChildren(session.household_id) : store.children(session.household_id).map(({ avatar_version, ...child }) => ({ ...child, hasAvatar: Boolean(avatar_version) }));
       if (pilot) return json(res, 200, {
-        signedIn: true, pilot: true, parent, pinSetup, familyPicnic: Boolean(coPlay),
+        signedIn: true, pilot: true, parent, pinSetup,
         ...(parent ? { parentUntil: session.parent_until, serverTime: now() } : {}), avatarMode: parent ? avatarMode : "off",
         childId: session.child_id, deviceId: session.device_id, kind: session.device_kind,
         ...pilot.account(session.household_id),
@@ -482,7 +474,6 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
       if (pathname === "/discover.css" || pathname === "/discover.js") {
         return await sendFile(res, "public" + pathname, req.method);
       }
-      if (coPlay && pathname === "/family-picnic") return await sendFile(res, "family-picnic.html", req.method);
       if (pathname === "/" || pathname === "/join" || (pilot && ["/privacy", "/account-deletion"].includes(pathname))
         || (pilot && pathname.startsWith("/reports/") && UUID.test(pathname.slice(9)))) {
         res.setHeader("Content-Security-Policy", [
@@ -546,7 +537,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
     }, 1_000);
     pilotTimer.unref();
   }
-  server.once("close", () => { clearInterval(pilotTimer); if (coPlay) coPlay.close(); avatars?.close(); });
+  server.once("close", () => { clearInterval(pilotTimer); avatars?.close(); });
   return server;
 }
 
@@ -563,7 +554,7 @@ async function main() {
     throw error;
   }
   const server = makeServer({
-    store, familyPicnic: config.familyPicnic,
+    store,
     origin: config.origin,
     trustedProxies: config.trustedProxies,
     syntheticSso: Boolean(config.pilot?.synthetic),
@@ -582,7 +573,7 @@ async function main() {
   });
   server.listen(config.port, config.host, () => {
     console.log(`snapdly is ready at ${config.origin}`);
-    if (config.pilot) console.log(`Family play settings: avatars=${config.avatar.mode}, co-play=${config.familyPicnic ? "on" : "off"}`);
+    if (config.pilot) console.log(`Avatar mode: ${config.avatar.mode}`);
     console.log("Caregiver sign-in uses Google through Firebase.");
   });
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => {

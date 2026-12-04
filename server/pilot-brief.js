@@ -13,7 +13,7 @@ const skill = {
 };
 
 function comparison(row) {
-  if (row.outcome !== "completed" || row.contentId === "family-picnic") return null;
+  if (row.outcome !== "completed") return null;
   const { activity, contentId, contentVersion, evidence: e } = row;
   let challenge;
   let measure = "first-try unassisted matches";
@@ -39,6 +39,7 @@ function comparison(row) {
     measure = "first-try unassisted placements";
     result = `${e.firstIndependent} of ${e.opportunities}`;
   } else if (activity.startsWith("picnic-") || activity.startsWith("sound-")) {
+    if (activity.startsWith("picnic-") && contentId !== `round-${e.round}`) return null;
     if (contentVersion < 2 || !e.opportunities || !Number.isInteger(e.firstIndependent)) return null;
     challenge = [e.boardType, e.round, e.opportunities, e.guidance, e.targets?.length,
       Boolean(e.targets?.includes("X")), e.seats?.length, e.choices?.length];

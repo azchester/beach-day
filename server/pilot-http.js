@@ -12,7 +12,7 @@ function deviceMetadata(req, body) {
   return { kind, platform };
 }
 
-function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
+function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
   reconcileRemovals, interpretBrief, recommendGame, chooseLesson }) {
   const pilot = store.pilot;
   const uploadingHouseholds = new Set();
@@ -99,7 +99,6 @@ function makePilotApi({ store, familyPicnicOffer, origin, HttpError, json, jsonB
         const access = pilot.access(session);
         const version = activeChild && pilot.consent(activeChild, "photo") === "confirmed" && store.avatarVersion(activeChild);
         return reply(res, 200, {
-          familyPicnic: activeChild && session.device_kind === "tablet" && familyPicnicOffer ? familyPicnicOffer(session) : null,
           deviceId: session.device_id, childId: activeChild, pilot: true, allowSoundFixtures: pilot.allowSoundFixtures,
           children: pilot.pickerChildren(session.household_id).map(child => ({
             ...child, drawingPublicKey: pilot.drawings.publicKey(session.device_id, child.id)

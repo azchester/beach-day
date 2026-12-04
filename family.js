@@ -78,7 +78,6 @@
 
   function clearCaregiverDetails() {
     closeDownloads();
-    clearFamilyPicnic();
     if (avatarDialog.open) closeAvatar();
     if (nicknameDialog.open) nicknameDialog.close();
     if (removeDialog.open) removeDialog.close();
@@ -368,53 +367,6 @@
     }
   }
 
-  let familyPicnicView;
-  function clearFamilyPicnic() {
-    familyPicnicView = null;
-    const dialog = byId("family-picnic-manage");
-    if (dialog.open) dialog.close();
-    byId("family-picnic-title").textContent = "Family picnic";
-    byId("family-picnic-info").replaceChildren();
-    const link = byId("family-picnic-link");
-    link.value = "";
-    link.hidden = true;
-    byId("family-picnic-invite").onclick = null;
-    byId("family-picnic-end").onclick = null;
-  }
-
-  function manageFamilyPicnic(child) {
-    const view = { childId: child.id };
-    familyPicnicView = view;
-    const dialog = byId("family-picnic-manage");
-    const link = byId("family-picnic-link");
-    dialog.onclose = () => { if (!dialog.open) clearFamilyPicnic(); };
-    const status = byId("family-picnic-info");
-    const invite = byId("family-picnic-invite");
-    const end = byId("family-picnic-end");
-    const dismiss = dialog.querySelector("form button");
-    invite.disabled = end.disabled = dismiss.disabled = false;
-    byId("family-picnic-title").textContent = "Family picnic for " + childName(child);
-    link.hidden = true;
-    link.value = "";
-    status.textContent = "Invite one trusted person to set a picnic table with this child on a second device. The invited person sees the shared table. Creating an invitation replaces any current picnic for this child. It expires after 30 minutes.";
-    const work = async (action) => {
-      dismiss.disabled = true;
-      invite.disabled = end.disabled = true;
-      try {
-        const data = await api("family-picnic/" + action, { childId: child.id });
-        if (!dialog.open || familyPicnicView !== view) return;
-        link.value = data.url || "";
-        link.hidden = !data.url;
-        status.textContent = data.url ? "Share this one-use link with your family member. On the child’s tablet, open Games and choose Join family picnic." : "The picnic and invitation have ended.";
-        if (data.url) { link.focus(); link.select(); }
-      } catch (error) { if (familyPicnicView === view) status.textContent = error.message; }
-      finally { if (familyPicnicView === view) invite.disabled = end.disabled = dismiss.disabled = false; }
-    };
-    invite.onclick = () => work("invite");
-    end.onclick = () => work("revoke");
-    dialog.showModal();
-  }
-
   function renderCaregiver() {
     const list = byId("child-list");
     const pilot = state.pilot;
@@ -468,11 +420,6 @@
           const edit = action("Edit nickname", "family-link", () => openNickname(child));
           edit.setAttribute("aria-label", "Edit nickname for " + childName(child));
           controls.append(edit);
-          if (verified && state.familyPicnic) {
-            const manage = action("Family picnic", "family-link", () => manageFamilyPicnic(child));
-            manage.setAttribute("aria-label", "Family picnic for " + childName(child));
-            controls.append(manage);
-          }
         }
         if (verified) {
           for (const [scope, status, initial] of [
@@ -534,9 +481,6 @@
     if (!state.signedIn || !state.parent || sessionChanged) {
       clearCaregiverDetails();
       portal?.update(state, isTablet());
-    } else if (familyPicnicView && (!state.familyPicnic ||
-        !state.children.some(child => child.id === familyPicnicView.childId && child.eligible))) {
-      clearFamilyPicnic();
     }
     if (clear) {
       try {
