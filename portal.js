@@ -43,13 +43,34 @@
     return { from, to };
   }
 
-  function sectionNodes(sections, summary, nextStep) {
+  const activityArt = new Map([
+    ["paint", "marketing/paint.jpg"], ["puzzle", "marketing/puzzle.jpg"],
+    ["tidy", "marketing/tidy.jpg"], ["path", "marketing/path.jpg"],
+    ["crayon", "marketing/crayon.jpg"], ["sand-letters", "shell-scallop-peach.png"],
+    ["picnic-set", "marketing/picnic.jpg"], ["picnic-serve", "marketing/picnic.jpg"],
+    ["sound-picture", "marketing/sound-hunt.jpg"], ["sound-letter", "marketing/sound-hunt.jpg"]
+  ]);
+
+  function sectionNodes(sections, summary, nextStep, live = false) {
     const nodes = [];
     if (summary) nodes.push(element("p", summary, "report-summary"));
     for (const section of sections) {
       const card = element("article", "", "activity-card");
-      card.append(element("h4", section.title));
-      if (section.skill) labelAndValue(card, "Practiced", section.skill);
+      const heading = element("header", "", "activity-heading");
+      const art = live && activityArt.get(section.activity);
+      if (art) {
+        const image = element("img");
+        image.alt = "";
+        image.src = "/assets/" + art;
+        image.width = 78;
+        image.height = 58;
+        heading.append(image);
+      }
+      const label = element("div");
+      label.append(element("h4", section.title));
+      if (section.skill) labelAndValue(label, "Practiced", section.skill);
+      heading.append(label);
+      card.append(heading);
       for (const note of section.notes || []) card.append(element("p", note));
       if (section.observations.length) {
         const history = element("ul", "", "observations");
@@ -76,7 +97,7 @@
 
   function evidenceNodes(snapshot) {
     const sections = ReportTemplate.activities(snapshot);
-    return sectionNodes(sections, snapshot.summary || (!sections.length && "No activity for these dates."), snapshot.nextStep);
+    return sectionNodes(sections, snapshot.summary || (!sections.length && "No activity for these dates."), snapshot.nextStep, true);
   }
 
   function createPortal({ api, run, refresh, message, childName, action }) {
@@ -519,6 +540,7 @@
       state = nextState;
       const parent = state.signedIn && state.parent;
       nav.hidden = !state.pilot || !parent;
+      document.body.classList.toggle("portal-workspace", Boolean(state.pilot && parent && !tablet));
       for (const view of ["reports", "curriculum", "devices"]) nav.querySelector("[data-view=" + view + "]").hidden = tablet || !state.emailVerified;
       nav.querySelector("[data-view=account]").hidden = !state.emailVerified;
       byId("lock-caregiver").hidden = state.pilot && !tablet;
