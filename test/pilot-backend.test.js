@@ -1,4 +1,5 @@
 "use strict";
+const { binding, answer, receipt } = require("./lesson-fixture.cjs");
 
 const assert = require("node:assert/strict");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
@@ -1466,7 +1467,7 @@ test("An enrolled tablet receives a scoped decision, syncs independent and assis
     );
     assert.equal(JSON.stringify(input).includes("Sunny"), false);
     assert.doesNotMatch(JSON.stringify(input), /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}/);
-    return { strategyId: "compare-marks", reason: "repeated_contrast" };
+    return answer(input, "compare-marks");
   };
   const { family, file, store } = await fixture(t, { now: () => time, chooseLesson });
   const {
@@ -1509,7 +1510,7 @@ test("An enrolled tablet receives a scoped decision, syncs independent and assis
   const target = firstBoard.evidence.labels[repeated[0].color - 1].id;
   const body = {
     childId: child.id,
-    attemptId: firstBoard.id,
+    attemptId: firstBoard.id, ...binding(firstBoard),
     activity: "paint",
     stage: firstBoard.evidence.stage,
     format: "match-mark",
@@ -1528,7 +1529,7 @@ test("An enrolled tablet receives a scoped decision, syncs independent and assis
   assert.equal(calls, 1);
   const expose = ["offered", "accepted", "delivered"].map((status, i) => ({
     id: uid(),
-    decisionId: reply.id,
+    decisionId: reply.id, ...(status === "delivered" && { step: receipt(reply.strategyId, reply.slot) }),
     status,
     childId: child.id,
     at: time + i
@@ -1636,12 +1637,12 @@ test("Sound Hunt teaching follows two households' distinct histories and handles
       });
     if (mode === "bad") return { strategyId: "model-example", reason: "related_sound_independent" };
     if (mode === "throttled") throw Object.assign(new Error("Synthetic capacity limit"), { name: "ThrottlingException" });
-    if (mode === "continue") return { strategyId: "continue", reason: "ordinary_practice" };
+    if (mode === "continue") return answer(input,"continue");
     const preferContrast = input.prior.some(p => p.strategyId === "picture-letter-bridge" && p.immediate === "error");
     const selected =
       input.options.find(o => o.id === (preferContrast ? "compare-sounds" : "picture-letter-bridge")) ||
       input.options.find(o => o.id === "compare-sounds");
-    return { strategyId: selected.id, reason: selected.reason };
+    return answer(input,selected.id);
   };
   const { family } = await fixture(t, { chooseLesson: chooser, now: () => time });
   async function tutor(recipient, bridge, extra = false) {
@@ -1680,7 +1681,7 @@ test("Sound Hunt teaching follows two households' distinct histories and handles
       available: ["picture-letter-bridge", "compare-sounds", "model-example"],
       revision: synced.result.lesson.revision,
       childId: child.id,
-      attemptId: attempts.at(-1).id
+      attemptId: attempts.at(-1).id, ...binding(attempts.at(-1))
     };
     const post = () => player.request("/api/player/lesson-decision", body);
     if (extra) return { post, child, player, body };
@@ -1690,7 +1691,7 @@ test("Sound Hunt teaching follows two households' distinct histories and handles
   assert.equal((await tutor("contrast@household.test", false)).strategyId, "compare-sounds");
   assert.deepEqual(
     observed[0].options.map(o => o.id),
-    ["picture-letter-bridge", "model-example"]
+    ["picture-letter-bridge", "model-example", "continue"]
   );
   assert.ok(observed[2].options.some(o => o.id === "compare-sounds"));
   assert.ok(
@@ -1729,7 +1730,7 @@ function soundLessonBoard(child, activity, at, choice, other, success) {
     activity,
     runId: runId(child.id, activity, 1),
     contentId: "board",
-    outcome: "left",
+    outcome: "completed",
     contentVersion: 2,
     deviceSequence: 1,
     versions,
@@ -1742,11 +1743,11 @@ function soundLessonBoard(child, activity, at, choice, other, success) {
       boardInVisit: 1,
       boardType: "ordinary",
       opportunities: 1,
-      accepted: success ? 1 : 0,
+      accepted: 1,
       independent: success ? 1 : 0,
       mistakes: success ? 0 : 1,
       targets: [target],
-      choices: options
+      choices: choice === "mat" ? [options[1], options[0], options[2]] : options
     },
     events: [
       {
@@ -1757,7 +1758,8 @@ function soundLessonBoard(child, activity, at, choice, other, success) {
         outcome: success ? "correct" : "incorrect",
         response: 1,
         occurredAt: at
-      }
+      },
+      ...(!success ? [{ id: uid(), action: "answer", itemId: "soap", targetId: target, outcome: "correct", response: 2, occurredAt: at }] : [])
     ]
   };
 }
@@ -1786,12 +1788,12 @@ async function prepareEarlierBridge(player, child, time) {
     available: ["picture-letter-bridge"],
     revision: sync.lesson.revision,
     childId: child.id,
-    attemptId: attempts.at(-1).id
+    attemptId: attempts.at(-1).id, ...binding(attempts.at(-1))
   });
   assert.equal(decision.strategyId, "picture-letter-bridge");
   const exposures = ["offered", "accepted", "delivered"].map(status => ({
     id: uid(),
-    decisionId: decision.id,
+    decisionId: decision.id, ...(status === "delivered" && { step: receipt(decision.strategyId, decision.slot) }),
     status,
     childId: child.id,
     at: time
@@ -1809,7 +1811,7 @@ if (process.env.SNAPDLY_LIVE_LESSON_TEST === "1") {
       preparingHistory = false;
     const select = (input, signal) =>
       preparingHistory
-        ? { strategyId: "picture-letter-bridge", reason: "related_sound_independent" }
+        ? answer(input,"picture-letter-bridge")
         : chooseLesson(input, signal);
     select.model = chooseLesson.model;
     const { family } = await fixture(t, { chooseLesson: select, now: () => time });
@@ -1883,7 +1885,7 @@ if (process.env.SNAPDLY_LIVE_LESSON_TEST === "1") {
           versions,
           revision: sync.lesson.revision,
           childId: child.id,
-          attemptId: attempts.at(-1).id
+          attemptId: attempts.at(-1).id, ...binding(attempts.at(-1))
         };
         const { result } = await player.request("/api/player/lesson-decision", body);
         const d = result.decision;

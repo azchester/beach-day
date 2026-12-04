@@ -181,6 +181,12 @@
       const check = createBoard(activity, level, { ...bank, words, previous: board.signature,
         requested: [target], avoid: oldWords, random });
       if (!check || check.signature === board.signature) return;
+      const originalGroup = board.targets.findIndex(entry => targetClass(activity, entry.rule ? entry.id : entry.phoneme) === fact.target);
+      const positions = (cards, group) => cards.flatMap((c, index) => c.target === group ? [index] : []).join(",");
+      const original = positions(board.choices, originalGroup);
+      if (positions(check.choices, 0) === original) check.choices.push(check.choices.shift());
+      if (check.choices.length !== board.choices.length || positions(check.choices, 0) === original ||
+          check.choices.some(c => c.target === 0 && oldWords.has(c.word.id))) return;
       lessons[strategy] = { entries, practice, check };
     }
     if (target === "X" && activity === LETTER) {

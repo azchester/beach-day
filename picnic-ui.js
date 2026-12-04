@@ -257,6 +257,7 @@
     game.clock = { total: 0, since: performance.now(), paused: document.hidden };
     game.openingGuide = game.activity === SERVE && round === 1 && mode === "ordinary";
     renderControls(game);
+    if (mode === "readiness") offer?.received?.("shown");
     const arrival = board.seats.find(seat => seat.arrival);
     if (arrival) record(game, { action: "arrival", seatId: arrival.id });
     if (game.openingGuide) {
@@ -277,7 +278,7 @@
     const { action, item, seatId, zoneId, input, result, response, corrected, assisted, shown } = event;
     const outcome = result || (shown === undefined ? undefined : shown ? "shown" : "unavailable");
     game.pilot.event(game.attempt, {
-      action, itemId: item, seatId, slotId: zoneId?.replace(":", "-"),
+      action, ...(event.ambiguous && {ambiguous:true}), itemId: item, seatId, slotId: zoneId?.replace(":", "-"),
       gesture: input, outcome, response, corrected, assisted
     }, game.board.complete);
   }
@@ -588,7 +589,7 @@
     const available = set ? ["reference-setting"] : ["scan-seats", "model-missing-item"];
     if (set && pair.includes("fork") && pair.includes("napkin")) available.push("contrast-items");
     const isCurrent = () => current === game && game.board === board;
-    ActivityTeaching.offer(record, fact, "board-end", available, isCurrent, strategy => {
+    ActivityTeaching.offer(record, fact, "board-end", available, isCurrent, (strategy, decisionId, received) => {
       if (!isCurrent() || !available.includes(strategy)) return;
       const row = ActivityTeaching.row();
       let heading, instruction;
@@ -614,7 +615,7 @@
           ActivityTeaching.figure(teachingItem(item), item));
       }
       game.visit.taughtGuests = board.seats.map(seat => seat.character);
-      ActivityTeaching.show(heading, instruction, row, { onContinue: () => {
+      ActivityTeaching.show(heading, instruction, row, { received, onContinue: () => {
         if (current === game && game.board === board) newBoard(game, 1, "practice", { from: board.round, to: 1 });
       } });
     }, () => {
@@ -674,7 +675,7 @@
       if (candidate?.kind === "readiness") {
         const success = ActivityTeaching.facts(record).find(f => f.outcome === "success");
         ActivityTeaching.offer(record, success, "board-end", ["readiness-check"],
-          () => current === game && game.board === board, (_, decisionId) => newBoard(game, candidate.to, candidate.kind, { ...candidate, decisionId }),
+          () => current === game && game.board === board, (_, decisionId, received) => newBoard(game, candidate.to, candidate.kind, { ...candidate, decisionId, received }),
           () => { game.offer = candidate; visit.recent = []; }, "Try Round " + candidate.to);
       } else if (board.round > 1) offerTeaching(game, record, board);
     }

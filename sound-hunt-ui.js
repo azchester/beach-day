@@ -246,6 +246,7 @@
     game.pilot?.checkpointRun?.(game.attempt, game.run);
     render(game);
     if (offer?.kind === "readiness") {
+      offer.received?.("shown");
       game.actions.append(button(`‹ Back to Level ${offer.from}`, () => {
         end(game, "left");
         nextBoard(game, offer.from);
@@ -462,7 +463,7 @@
   function offerTeaching(game, record, board) {
     const recent = game.visit.recent;
     const earlier = recent.slice(0, -1).flatMap(board => board.lessonErrors);
-    const fact = recent.at(-1)?.lessonErrors.find(value => earlier.some(prior => prior.target === value.target));
+    const fact = recent.at(-1)?.lessonErrors.find(value => earlier.some(prior => prior.target === value.target)) || recent.at(-1)?.lessonErrors.at(-1);
     if (!fact) return;
     const match = game.bank.words.find(word => word.letter === fact.target);
     const familiar = match && game.activity === LETTER
@@ -470,7 +471,7 @@
     const lessons = SoundHunt.teachingMaterial(board, fact, game.bank, familiar);
     if (!lessons) return;
     const isCurrent = () => current === game && game.board === board;
-    ActivityTeaching.offer(record, fact, "board-end", Object.keys(lessons), isCurrent, id => {
+    ActivityTeaching.offer(record, fact, "board-end", Object.keys(lessons), isCurrent, (id, decisionId, received) => {
       if (!isCurrent() || !lessons[id]) return;
       const { entries, practice, check } = lessons[id];
       const row = ActivityTeaching.row();
@@ -486,7 +487,7 @@
         if (muted() || !entries[index] || document.hidden) return;
         clip = new Audio(entries[index].audio);
         clip.addEventListener("ended", () => play(index + 1), { once: true });
-        clip.play().catch(() => {});
+        clip.play().then(() => { if (isCurrent() && visual.isConnected) received("played"); }).catch(() => {});
       };
       for (const entry of entries) row.append(ActivityTeaching.figure(picture(entry), entry.name || entry.id));
       if (id === "picture-letter-bridge") row.firstElementChild.classList.add("teaching-fade-picture");
@@ -494,7 +495,7 @@
       const visual = make("div");
       visual.append(row, hear);
       ActivityTeaching.show(titles[id], text[id], visual, {
-        cleanup: () => clip?.pause(),
+        received, cleanup: () => clip?.pause(),
         onContinue: () => {
           if (current !== game || game.board !== board) return;
           game.visit.teachingCheck = check;
@@ -567,7 +568,7 @@
       if (candidate?.kind === "readiness") {
         const success = ActivityTeaching.facts(record).find(f => f.outcome === "success");
         ActivityTeaching.offer(record, success, "board-end", ["readiness-check"],
-          () => current === game && game.board === board, (_, decisionId) => nextBoard(game, candidate.to, { ...candidate, decisionId }),
+          () => current === game && game.board === board, (_, decisionId, received) => nextBoard(game, candidate.to, { ...candidate, decisionId, received }),
           () => { game.offered = true; visit.recent = []; }, "Try Level " + candidate.to);
       } else offerTeaching(game, record, board);
     }

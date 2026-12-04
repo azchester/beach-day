@@ -45,13 +45,17 @@ async function playHistory(tablet, offset) {
   await hunt.getByRole("button", { name: "‹ Games" }).tap();
 }
 
-async function missSoundContrast(tablet, hunt) {
+async function missSoundContrast(tablet, hunt, returning = false) {
   let lastWrong;
   for (let trial = 0; trial < 2; trial++) {
     const wrong = hunt.locator('.hunt-answer:has(img[alt^="m"])').first();
     lastWrong = await wrong.locator("img").getAttribute("alt");
     await wrong.tap();
     await playSoundBoard(tablet, hunt, letterMode, 2);
+    if (returning && !trial) {
+      const offer = tablet.page.getByRole("button", { name:"Show me", exact:true });
+      if (await offer.waitFor({ timeout:2100 }).then(() => true, () => false)) break;
+    }
     if (!trial) await hunt.getByRole("button", { name: "↻ Another board" }).tap();
   }
   return lastWrong;
@@ -123,7 +127,7 @@ async function exercise(browser, household, bridge) {
       await hunt.getByRole("button", { name: "‹ Games" }).tap();
       hunt = await openSound(tablet, letterMode);
     }
-    await missSoundContrast(tablet, hunt);
+    await missSoundContrast(tablet, hunt, !bridge);
     const strategy = bridge ? "picture-letter-bridge" : "compare-sounds";
     const pictures = await takeSoundLesson(tablet, hunt, strategy);
     await checkReported(strategy, "success");
@@ -369,7 +373,8 @@ async function main() {
       if (input.activity === "sound-letter" && input.stage === "2" && input.target === "S") {
         soundDecisions.push({ input, selected: option?.id });
       }
-      return option ? { strategyId: option.id, reason: option.reason } : { strategyId: "continue", reason: "ordinary_practice" };
+      if (process.env.TUTOR_TEST_DEBUG) console.log(input.activity,input.target,input.options.map(o=>o.id),input.prior,option?.id);
+      return require("./lesson-fixture.cjs").answer(input,option?.id || "continue");
     }
     server = makeServer({
       store, now, origin: config.origin, syntheticSso: true,
@@ -384,7 +389,7 @@ async function main() {
     }));
     const pictures = await Promise.all(households.map((household, index) => exercise(browser, household, index === 0)));
     assert.ok(soundDecisions.some(({ input, selected }) =>
-      selected === "compare-sounds" && input.observations.independentSuccess >= 1 && input.observations.independentError >= 2 &&
+      selected === "compare-sounds" && input.bkt.successes >= 1 && input.bkt.errors >= 2 &&
       input.prior.some(row => row.strategyId === "picture-letter-bridge" && row.delivered && row.immediate === "error") &&
       input.options.some(option => option.id === "compare-sounds" && option.reason === "repeated_contrast")),
     "the server supplies the earlier unsuccessful bridge, independent S history and eligible contrast to the decision");

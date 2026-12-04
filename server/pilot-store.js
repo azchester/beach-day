@@ -727,7 +727,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
         if (!isUuid(event?.id)) continue;
         if (!isUuid(event.childId)) { rejectedExposures.push(event.id); continue; }
         const owner = access(session,event.childId);
-        const ok = owner.tutor && lessons.exposure({...session,child_id:event.childId},event);
+        const ok = owner.remoteTeaching && lessons.exposure({...session,child_id:event.childId},event);
         (ok ? acceptedExposures : rejectedExposures).push(event.id);
       }
       for (const row of finishes) {
@@ -1127,7 +1127,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   return {
     synthetic: synthetic === true, allowSoundFixtures: synthetic === true, submitEmailConsent, restrictBouncedConsent, curriculum,
     drawings, access, lessonSnapshot,
-    beginLesson(session,input) { return access(session).remoteTeaching && lessons.beginDecision(session,input,dayAt(session.household_id)); },
+    beginLesson(session,input) { return transaction(() => access(session).remoteTeaching && lessons.beginDecision(session,input,dayAt(session.household_id))); },
     finishLesson:lessons.finishDecision, lessonMetrics:lessons.metrics,
     setAccess(household,child,plan,tutor) {
       if (!isUuid(household) || !isUuid(child) || !["free","pilot","all-access"].includes(plan) ||

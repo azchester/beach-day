@@ -31,9 +31,9 @@
     "picnic-serve": lesson(["1", "2", "3", "4"], ["select-seat"], "first seat decision per board", "revealed seat", ["board-end"],
       ["scan-seats", "model-missing-item", "readiness-check"], "first seat decision with a new guest arrangement", "round four of the serving run"),
     tidy: lesson(["1", "2", "3", "4"], ["sort-rule", "switch-rule"], "first placement per object and active rule", "revealed object",
-      ["board-end", "mandatory-practice"], ["contrast-objects", "show-rule-change"], "uncued piece on return to the same rule", "three credited four-round circuits"),
+      ["mandatory-practice"], ["contrast-objects", "show-rule-change"], "uncued piece on return to the same rule", "three credited four-round circuits"),
     puzzle: lesson(["9", "16", "25"], ["join-pair"], "one independent join per regular puzzle", "revealed neighboring pair",
-      ["gallery", "board-end"], ["picture-detail", "matching-edge"], "different neighboring pair on a fresh puzzle", "finished 25-piece picture"),
+      ["board-end"], ["picture-detail", "matching-edge"], "different neighboring pair on a fresh puzzle", "finished 25-piece picture"),
     path: lesson(["1", "2", "3", "4", "5", "6", "7", "8", "9"], ["regular-route", "changed-route"], "whole route", "route",
       ["board-end"], ["first-legal-turn", "contrast-routes"], "new comparable detour with regular controls", "round nine of the playthrough"),
     "sand-letters": lesson(["watch", "warm-up", "trace", "copy", "recall", "later-recall"], ["submit-letter"], "first submitted revision per board", "formation cue",
@@ -94,9 +94,9 @@
     const defaults = PARAMETER_PACK[fields.format];
     // Where a board exposes the answer count and the legal choices, use that board's actual guessing probability.
     if (!defaults || !Number.isInteger(fields.choiceCount) || !Number.isInteger(fields.matchCount) ||
-        fields.matchCount < 1 || fields.choiceCount <= fields.matchCount) return defaults;
+        fields.matchCount < 1 || fields.choiceCount < fields.matchCount) return defaults;
     const guess = fields.matchCount / fields.choiceCount;
-    return guess < 1 - defaults.slip ? { ...defaults, guess } : defaults;
+    return { ...defaults, guess };
   }
   function bkt(p, params, outcome) {
     const prediction = p * (1 - params.slip) + (1 - p) * params.guess;
@@ -166,14 +166,15 @@
       if (level <= 2 && previous) continue;
       if (handled.has(word.id)) continue;
       handled.add(word.id);
-      const guided = hinted.has(word.id) || e.boardType === "practice";
+      const guided = event.assisted === true || hinted.has(word.id) || e.boardType === "practice";
       if (previous && (independent(previous.outcome) || guided)) continue;
       const contrast = level >= 4 ? targetClass(event.targetId) : letter ? word.letter : soundClass(word.phoneme);
       // A cued choice is descriptive only. A different, uncued choice can be the board's first independent vote.
       const fact = emit(event, { slot: guided ? "guided-" + word.id : "target-" + target,
         stage: String(level), format: soundFormat(level), target, skillTarget: letter && target === "X" ? "X-letter-name" : target,
         choiceCount: level >= 4 ? e.targets.length : e.choices.length, matchCount: level >= 4 ? 1 : e.choices.filter(c => c.target === 0).length,
-        prompt, example: word.id, choices: [...choices.keys()], contrast: correct ? undefined : contrast, firstCorrect: correct,
+        targetPositions: e.choices.flatMap((c,i) => c.target === e.targets.indexOf(prompt) ? [i] : []).join(","),
+        position: e.choices.findIndex(c => c.id === word.id), prompt, example: word.id, choices: [...choices.keys()], contrast: correct ? undefined : contrast, firstCorrect: correct,
         cueEventId: hinted.get(word.id), outcome: guided ? "assisted" : correct ? "success" : "error" });
       seen.set(target, fact);
     }
@@ -188,16 +189,17 @@
     for (const event of a.events) {
       const { slotId, seatId, itemId, outcome } = event;
       if (event.action === "hint" && outcome === "shown") { hints.set(slotId,event.id); continue; }
-      if (event.action !== "placement" || !picnicItems.includes(itemId) || !e.seats.some(s => s.id === seatId) || !slotId) continue;
+      if (event.action !== "placement" || !picnicItems.includes(itemId) || !e.seats.some(s => s.id === seatId) || !slotId || event.ambiguous) continue;
       if (["off-zone", "canceled", "insufficient-overlap"].includes(outcome)) continue;
       const item = slotId.slice(seatId.length + 1);
       if (!picnicItems.includes(item) || slotId !== seatId + "-" + item) continue;
       const seatOpen = [...openSlots].some(id => id.startsWith(seatId + "-"));
       const correct = openSlots.has(slotId) && itemId === item && outcome === "accepted";
-      const common = { stage: String(e.round), builtInSupport: e.guidance || "none" };
+      const variant = a.activity === "picnic-set" ? e.basketOrder?.join("-") : e.seats.map(s => s.character).join("-");
+      const common = { variant, stage: String(e.round), builtInSupport: e.guidance || "none" };
       if (a.activity === "picnic-serve") {
-        if (!decidedSeat) {
-          const guided = [...hints.keys()].some(id => id?.startsWith(seatId + "-")) || e.boardType === "practice";
+        if (!decidedSeat && openSlots.size) {
+          const guided = event.assisted === true || hints.size > 0 || e.boardType === "practice";
           emit(event, { ...common, slot: "seat-choice", format: "select-seat", target: "incomplete-seat",
             example: e.seats.find(s => s.id === seatId).character, firstCorrect: seatOpen,
             contrast: seatOpen ? undefined : "complete-seat", outcome: guided ? "assisted" : seatOpen ? "success" : "error" });
@@ -211,7 +213,7 @@
         const expected = wrongOccupied ? itemId : item;
         if (offeredSlots.has(slot) && (wrongOccupied || ["accepted", "wrong-item"].includes(outcome))) {
           if (!seen.has(slot)) {
-            const guided = hints.has(slot) || e.boardType === "practice";
+            const guided = event.assisted === true || hints.has(slot) || e.boardType === "practice";
             const fact = emit(event, { ...common, slot, format: "place-item", target: expected, example: expected,
               firstCorrect: correct, contrast: wrongOccupied ? item : correct ? undefined : itemId, occupied: wrongOccupied, cueEventId: hints.get(slot),
               outcome: guided ? "assisted" : correct ? "success" : "error" });
@@ -244,14 +246,14 @@
         ...(e.previousAttemptId && {previousAttemptId:e.previousAttemptId}),
         ...(["practice","retry","advance","return-from-practice","circuit-complete"].includes(e.transition) && {transition:e.transition}),
         example: event.itemId, firstCorrect: correct, contrast: correct ? undefined : event.matching?.length === 1 ? "partial-match" : "wrong-pool",
-        cueEventId: hints.get(event.itemId), outcome: hints.has(event.itemId) || e.practice ? "assisted" : correct ? "success" : "error" });
+        firstPlacement: seen.size === 0, cueEventId: hints.get(event.itemId), outcome: hints.has(event.itemId) || e.practice ? "assisted" : correct ? "success" : "error" });
       seen.set(event.itemId, fact);
     }
   }
 
   function puzzleFacts(a, emit) {
     const e = a.evidence, hinted = new Set(), drops = new Set();
-    let supported = false, preview = false;
+    let supported = false, independentJoin = false, preview = false;
     for (const event of a.events) {
       if (event.action === "preview") { preview = true; continue; }
       const pair = [event.itemId, event.targetId].map(Number).sort((x, y) => x - y);
@@ -263,11 +265,11 @@
       if (event.action !== "join" || !event.dropId || drops.has(event.dropId) || !["joined", "assisted"].includes(event.outcome)) continue;
       drops.add(event.dropId);
       const guided = event.outcome === "assisted" || hinted.has(key);
-      if (guided && supported) continue;
+      if (guided ? supported : independentJoin) continue;
       emit(event, { slot: guided ? "guided-pair" : "first-join", stage: String(e.pieces), target: "join", format: "join-pair",
-        example: a.contentId + "-" + key, preview, pairHelpBeforeJoin: hinted.size > 0, firstCorrect: true, outcome: guided ? "assisted" : "success" });
-      if (!guided) break;
-      supported = true;
+        example: a.contentId + "-" + key, preview, pairHelpBeforeJoin: hinted.has(key), firstCorrect: true, outcome: guided ? "assisted" : "success" });
+      if (guided) supported = true;
+      else independentJoin = true;
     }
   }
   function pathFacts(a, emit) {
@@ -349,6 +351,37 @@
     return facts;
   }
 
+  // A stable layout description shared by the device and the API. Only the
+  // server's curriculum-filtered projection of this record is sent to Bedrock.
+  function taskBoard(a) {
+    const e = a.evidence;
+    switch (a.activity) {
+      case "sound-picture":
+      case "sound-letter":
+        return { prompts: e.targets, choices: e.choices?.map(c => [c.id, c.target]), audio:
+          a.events.filter(ev => ev.action === "listen").slice(-4).map(ev =>
+            [ev.itemId || ev.targetId, ["requested", "played", "failed"].includes(ev.outcome) ? ev.outcome : "unknown"]) };
+      case "paint": return { picture: a.contentId, pots: e.labels?.map(l => l.id),
+        regions: paintContent().layout(paintContent().PICTURES.indexOf(a.contentId)).map(r => r.color) };
+      case "picnic-set":
+      case "picnic-serve": return { seats: e.seats?.map(s => [s.id, s.character, !!s.startsComplete]),
+        open: e.requiredZones, basket: e.basketOrder, guidance: e.guidance };
+      case "tidy": return { rule: e.attributes, objects: e.trayOrder || e.items?.map(i => i.id),
+        pools: e.pools?.map(p => typeof p === "string" ? p : p.id) };
+      case "puzzle": return { picture: a.contentId, pieces: e.pieces, preview: a.events.some(ev => ev.action === "preview") };
+      case "path": return { layout: e.layout, start: e.startCell, goal: e.goalCell, detour: e.routeBlocks,
+        obstacles: e.obstacles?.map(o => [o.cell, o.type]) };
+      case "sand-letters": return { letter: e.letter, stage: e.stage, role: e.role, scorer: e.scorerVersion };
+    }
+  }
+  function boundaryState(a) {
+    const last = a.events.at(-1);
+    return {
+      visitId: a.evidence.visitId || a.runId,
+      cutoff: { count: a.events.length, last: last?.id || null, at: a.outcome === "completed" ? a.endedAt : last?.occurredAt ?? a.startedAt },
+      layout: JSON.stringify(taskBoard(a))
+    };
+  }
   function predict(snapshot, fields) {
     const params = parametersFor(fields);
     if (!params) return null;
@@ -363,7 +396,7 @@
       validDay(fact.playDate) && Number.isSafeInteger(fact.occurredAt)).sort(order);
     const childId = (validBase && base.childId) || byTime[0]?.childId || null;
     for (const fact of byTime) {
-      if (fact.childId !== childId || unique.has(fact.id) || !independent(fact.outcome)) continue;
+      if (fact.childId !== childId || unique.has(fact.id) || !independent(fact.outcome) || fact.choiceCount === 1 || (fact.choiceCount && fact.choiceCount === fact.matchCount)) continue;
       const mapping = Object.hasOwn(CATALOG, fact.activity) && CATALOG[fact.activity];
       if (!mapping?.stages?.includes(fact.stage) || !mapping.formats.includes(fact.format)) continue;
       unique.add(fact.id);
@@ -432,7 +465,7 @@
     return { target: candidate.target, reason, prediction: candidate.prediction };
   }
 
-  function readinessEligible(scoped, anchor) {
+  function readinessEvidence(scoped, anchor, prior) {
     const { activity, stage, runId, visitId } = anchor;
     if (!runId || !visitId) return false;
     const allowed = activity.startsWith("sound-") ? ["2", "3", "4"] : activity === "picnic-set" ? ["1", "2"] : activity === "picnic-serve" ? ["1"] : [];
@@ -441,8 +474,12 @@
       .sort((a,b) => a.board.ordinal - b.board.ordinal).slice(-2);
     if (boards.length !== 2 || boards[1].attemptId !== anchor.attemptId || boards[1].board.advanced ||
         boards[1].board.ordinal !== boards[0].board.ordinal + 1 || !boards.every(f => f.board.clean)) return false;
-    if (activity.startsWith("sound-")) return new Set(boards.flatMap(f => f.board.targets)).size >= 2;
-    return boards.every(f => f.board.variant) && boards[0].board.variant !== boards[1].board.variant;
+    const resolved = prior.some(p => p.activity === activity && p.strategyId === "readiness-check" &&
+      p.stage === stage && p.runId === runId && p.visitId === visitId && p.occurredAt >= boards[0].occurredAt);
+    if (resolved) return false;
+    const diverse = activity.startsWith("sound-") ? new Set(boards.flatMap(f => f.board.targets)).size >= 2 :
+      boards.every(f => f.board.variant) && boards[0].board.variant !== boards[1].board.variant;
+    return diverse && boards;
   }
 
   function picnicErrors(scoped, anchor) {
@@ -451,124 +488,126 @@
       f.role === "ordinary" && f.boardOutcome === "completed" && f.runId === anchor.runId && f.visitId === anchor.visitId);
     const boards = run.filter(f => f.board).sort((a,b) => a.board.ordinal - b.board.ordinal).slice(-2);
     if (boards.length !== 2 || boards[1].attemptId !== anchor.attemptId || boards[1].board.ordinal !== boards[0].board.ordinal + 1) return [];
-    const reasons = boards.map(board => new Set(run.filter(f => f.attemptId === board.attemptId && f.outcome === "error" &&
-      f.target === anchor.target && f.contrast).map(f => f.contrast)));
-    return [...reasons[0]].filter(id => reasons[1].has(id));
+    const errors = boards.map(board => run.filter(f => f.attemptId === board.attemptId && f.outcome === "error" &&
+      f.target === anchor.target && f.contrast));
+    for (const current of errors[1]) {
+      const previous = errors[0].find(f => f.contrast === current.contrast);
+      if (previous) return [previous, current];
+    }
+    return [];
   }
 
-  function eligibleStrategies({ activity, target, stage, format, boundary, history = [], priorExposures = [] } = {}) {
+  function eligibleStrategies({ activity, target, stage, format, boundary, attemptId, history = [], priorExposures = [] } = {}) {
     const entry = Object.hasOwn(CATALOG, activity) && CATALOG[activity];
     if (!entry?.scored || !entry.boundaries.includes(boundary) || !entry.stages.includes(String(stage)) ||
         !entry.formats.includes(format)) return [];
-    const scoped = history.filter(f => f && compatible(f.versions)).sort(order);
+    const scoped = [...new Map(history.filter(f => f && compatible(f.versions)).map(f => [f.id, f])).values()].sort(order);
     if (new Set(scoped.map(f => f.childId)).size !== 1) return [];
-    const lessonHistory = scoped.filter(f => f.activity === activity && f.target === target && f.format === format);
-    const anchor = lessonHistory.findLast(f => String(f.stage) === String(stage));
-    if (!anchor) return [];
-    const same = lessonHistory.filter(f => (activity === "path" ? f.layout === anchor.layout : String(f.stage) === String(stage)) &&
+    const comparable = scoped.filter(f => f.activity === activity && f.target === target && f.format === format);
+    const anchor = comparable.findLast(f => f.stage === String(stage) && (!attemptId || f.attemptId === attemptId));
+    if (!anchor || ["practice", "readiness", "focused", "check"].includes(anchor.role) ||
+        (boundary !== "hint-request" && anchor.boardOutcome !== "completed")) return [];
+    const same = comparable.filter(f => (activity === "path" ? f.layout === anchor.layout : f.stage === anchor.stage) &&
       !["practice", "readiness", "focused", "check"].includes(f.role));
-    const last = same.at(-1);
-    if (!last) return [];
-    const tried = new Set();
-    const recent = same.filter(f => {
-      if (tried.has(f.id)) return false;
-      tried.add(f.id);
-      return true;
-    }).slice(-3);
-    const errors = recent.filter(f => f.outcome === "error");
-    const supported = recent.filter(f => f.outcome === "assisted");
-    const repeated = (rows, field) => rows.some((row, i) => row[field] && rows.slice(0, i).some(other => other[field] === row[field]));
     const options = [];
-    const add = (id, reason) => options.push({ id, reason });
-    if (readinessEligible(scoped,anchor)) add("readiness-check", "independent_readiness");
+    const add = (id, reason, evidence) => options.push({ id, reason, facts: evidence.map(f => f.id) });
+    const ready = readinessEvidence(scoped, anchor, priorExposures);
+    if (ready) add("readiness-check", "independent_readiness", ready);
     switch (activity) {
-      case "sound-letter":
-      case "sound-picture": {
-        if (new Set(errors.map(f => f.attemptId)).size < 2 || new Set(errors.map(f => [...(f.choices || [])].sort().join("|"))).size < 2) break;
-        if (activity === "sound-letter" && target === "X") {
-          add("x-association", "repeated_error");
-          break;
+      case "sound-picture":
+      case "sound-letter": {
+        if (anchor.role !== "ordinary" || anchor.outcome !== "error") break;
+        const boards = new Map();
+        for (const f of same.filter(f => f.role === "ordinary" && f.boardOutcome === "completed")) {
+          if (!boards.has(f.attemptId) || !independent(boards.get(f.attemptId).outcome)) boards.set(f.attemptId, f);
         }
-        const phonemes = new Set(soundContent().words.filter(w => w.letter === target).map(w => soundClass(w.phoneme)));
-        const related = scoped.filter(f => f.activity === "sound-picture" && phonemes.has(f.target) && f.outcome === "success");
-        if (activity === "sound-letter" && new Set(related.map(f => f.playDate)).size >= 2) add("picture-letter-bridge", "related_sound_independent");
-        if (repeated(errors, "contrast")) add("compare-sounds", "repeated_contrast");
-        add("model-example", "repeated_error");
+        const layout = f => [...f.choices].sort().join("|");
+        const earlier = [...boards.values()].slice(-3).filter(f => f.outcome === "error" && f.attemptId !== anchor.attemptId &&
+          f.choices?.length && anchor.choices?.length && layout(f) !== layout(anchor));
+        if (!earlier.length) break;
+        const prior = earlier.findLast(f => f.contrast && f.contrast === anchor.contrast) || earlier.at(-1);
+        const pair = [prior, anchor];
+        if (activity === "sound-letter" && target === "X") { add("x-association", "repeated_error", pair); break; }
+        if (activity === "sound-letter") {
+          const sounds = new Set(soundContent().words.filter(w => w.letter === target).map(w => soundClass(w.phoneme)));
+          const dates = new Map(scoped.filter(f => f.activity === "sound-picture" && sounds.has(f.target) &&
+            f.outcome === "success" && validDay(f.playDate)).map(f => [f.playDate, f]));
+          if (dates.size >= 2) add("picture-letter-bridge", "related_sound_independent", [...pair, ...[...dates.values()].slice(-2)]);
+        }
+        if (prior.contrast && prior.contrast === anchor.contrast) add("compare-sounds", "repeated_contrast", pair);
+        else add("model-example", "repeated_error", pair);
         break;
       }
-      case "paint":
-        if (repeated(errors, "contrast")) {
-          add("match-mark", "repeated_error");
-          add("compare-marks", "repeated_contrast");
+      case "paint": {
+        const errors = same.slice(-3).filter(f => f.outcome === "error" && f.contrast);
+        const match = errors.findLast(f => errors.some(g => g.id !== f.id && g.contrast === f.contrast));
+        if (match) {
+          const pair = errors.filter(f => f.contrast === match.contrast).slice(-2);
+          add("match-mark", "repeated_error", pair);
+          add("compare-marks", "repeated_contrast", pair);
         }
         break;
+      }
       case "picnic-set":
-        if (picnicErrors(scoped,anchor).length) {
-          add("reference-setting", "repeated_error");
-          add("contrast-items", "repeated_contrast");
-        }
-        break;
-      case "picnic-serve":
-        if (picnicErrors(scoped,anchor).includes("complete-seat")) {
-          add("scan-seats", "repeated_complete_seat");
-          add("model-missing-item", "repeated_complete_seat");
-        }
-        break;
-      case "tidy": {
-        const attempts = scoped.filter(f => f.activity === activity && f.target === target && f.stage === String(stage) &&
-          f.runId === anchor.runId && f.boardOutcome === "completed" && f.role !== "practice");
-        const current = attempts.findLast(f => f.attemptId === anchor.attemptId);
-        const mandatory = current?.transition === "practice" && current.previousAttemptId &&
-          [current.attemptId,current.previousAttemptId].every(id => attempts.some(f => f.attemptId === id && f.outcome === "error"));
-        if (boundary === "mandatory-practice" ? mandatory : errors.length >= 2) {
-          add("contrast-objects", "repeated_error");
-          if (Number(stage) > 1) add("show-rule-change", "changed_rule");
+      case "picnic-serve": {
+        const pair = picnicErrors(scoped, anchor);
+        if (!pair.length) break;
+        if (activity === "picnic-set") {
+          add("reference-setting", "repeated_error", pair);
+          if ([anchor.target, pair[0].contrast].sort().join("/") === "fork/napkin") add("contrast-items", "repeated_contrast", pair);
+        } else if (pair[0].contrast === "complete-seat") {
+          add("scan-seats", "repeated_complete_seat", pair);
+          add("model-missing-item", "repeated_complete_seat", pair);
         }
         break;
       }
-      case "puzzle": {
-        // An assisted first pair and a different independent join can both be present on one board.
+      case "tidy": {
+        if (anchor.transition !== "practice" || !anchor.previousAttemptId || anchor.previousAttemptId === anchor.attemptId) break;
+        const errors = scoped.filter(f => f.activity === activity && f.target === target && f.stage === stage &&
+          f.runId === anchor.runId && f.boardOutcome === "completed" && f.role !== "practice" && f.outcome === "error");
+        const pair = [anchor.previousAttemptId, anchor.attemptId].map(id => errors.find(f => f.attemptId === id));
+        if (pair.every(Boolean)) {
+          add("contrast-objects", "repeated_error", pair);
+          if (Number(stage) > 1) add("show-rule-change", "changed_rule", pair);
+        }
+        break;
+      }
+      case "puzzle":
+      case "path": {
         const boards = new Map();
         for (const f of same.filter(f => f.boardOutcome === "completed")) {
-          boards.set(f.attemptId, Boolean(boards.get(f.attemptId) || f.outcome === "assisted" || f.pairHelpBeforeJoin));
+          if (!boards.has(f.attemptId) || f.outcome === "assisted") boards.set(f.attemptId, f);
         }
-        const recentBoards = [...boards.values()].slice(-2);
-        if (recentBoards.length === 2 && recentBoards.every(Boolean)) {
-          add("picture-detail", "prior_pair_help");
-          add("matching-edge", "prior_pair_help");
+        const pair = [...boards.values()].slice(activity === "puzzle" ? -2 : -3).filter(f => f.outcome === "assisted").slice(-2);
+        if (pair.length === 2 && activity === "puzzle") {
+          add("picture-detail", "prior_pair_help", pair);
+          add("matching-edge", "prior_pair_help", pair);
+        } else if (pair.length === 2 && target === "detour" && Number.isInteger(anchor.layout)) {
+          add("first-legal-turn", "prior_detour_help", pair);
+          add("contrast-routes", "prior_detour_help", pair);
         }
         break;
       }
-      case "path":
-        if (target === "detour" && new Set(supported.map(f => f.attemptId)).size >= 2) {
-          add("first-legal-turn", "prior_detour_help");
-          add("contrast-routes", "prior_detour_help");
-        }
-        break;
       case "sand-letters": {
-        const boards = recent.filter(f => f.role === "regular" && f.boardOutcome === "completed" && f.visitId === last.visitId).slice(-2);
-        if (!last.visitId || boards.length !== 2 || boards[1].id !== last.id || boards[0].attemptId === boards[1].attemptId) break;
-        const used = priorExposures.some(exposure => exposure.activity === activity && exposure.target === target &&
-          exposure.occurredAt >= boards[0].occurredAt && exposure.strategyId);
-        if (used) break;
-        if (stage === "trace" && boards.every(f => f.outcome === "success")) add("fade-copy", "independent_trace");
-        if (boards.every(f => f.outcome === "error") && repeated(boards, "contrast")) {
-          if (stage === "trace") add("focus-stroke", "repeated_feature");
-          else {
-            add("highlight-model", "repeated_feature");
-            add("fade-copy", "repeated_feature");
-          }
+        const pair = same.filter(f => f.role === "regular" && f.boardOutcome === "completed" && f.visitId === anchor.visitId).slice(-2);
+        if (!anchor.visitId || pair.length !== 2 || pair[1].id !== anchor.id || pair[0].attemptId === anchor.attemptId ||
+            priorExposures.some(p => p.activity === activity && p.target === target && p.occurredAt >= pair[0].occurredAt &&
+              p.strategyId && p.strategyId !== "continue")) break;
+        if (stage === "trace" && pair.every(f => f.outcome === "success")) add("fade-copy", "independent_trace", pair);
+        if (pair.every(f => f.outcome === "error") && pair[0].contrast && pair[0].contrast === pair[1].contrast) {
+          if (stage === "trace") add("focus-stroke", "repeated_feature", pair);
+          else { add("highlight-model", "repeated_feature", pair); add("fade-copy", "repeated_feature", pair); }
         }
         break;
       }
     }
     return options.filter(option => {
-      const lastTry = priorExposures.filter(exposure => exposure.activity === activity && exposure.target === target &&
-        exposure.strategyId === option.id && ["error", "declined", "interrupted"].includes(exposure.outcome))
-        .sort((a, b) => b.occurredAt - a.occurredAt)[0];
-      return !lastTry || new Set(same.filter(f => independent(f.outcome) && f.occurredAt > lastTry.occurredAt).map(f => f.attemptId)).size >= 2;
+      const previous = priorExposures.filter(p => p.activity === activity && p.target === target &&
+        p.strategyId === option.id && ["error", "declined", "interrupted"].includes(p.outcome)).at(-1);
+      return !previous || new Set(same.filter(f => independent(f.outcome) && f.occurredAt > (previous.resolvedAt ?? previous.occurredAt) &&
+        f.attemptId !== previous.attemptId).map(f => f.attemptId)).size >= 2;
     });
   }
 
-  return { VERSIONS, CATALOG, PARAMETER_PACK, validatePack, allowedTargets, bkt, deriveOpportunities, replay, predict, skillKey, selectPractice, eligibleStrategies, soundClass, soundFormat };
+  return { taskBoard, boundaryState, order, parametersFor, VERSIONS, CATALOG, PARAMETER_PACK, validatePack, allowedTargets, bkt, deriveOpportunities, replay, predict, skillKey, selectPractice, eligibleStrategies, soundClass, soundFormat };
 });

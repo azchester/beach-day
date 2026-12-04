@@ -368,6 +368,7 @@ function validatedAttempt(attempt, now) {
     ));
     return {
       id: event.id, action: event.action, ...allowed,
+      ...(activity.startsWith("picnic-") && event.ambiguous === true && {ambiguous:true}),
       ...(integer(event.response, 1, Math.max(500, events.length)) ? { response: event.response } : {}),
       ...(typeof event.corrected === "boolean" ? { corrected: event.corrected } : {}),
       ...(typeof event.assisted === "boolean" ? { assisted: event.assisted } : {}),

@@ -112,7 +112,7 @@ async function recommendationFixture(tablet, activity, round, recommendation) {
     const { childId, attemptId, target, stage, format, boundary, revision, versions } = request;
     const strategyId = recommendation === "readiness" ? "readiness-check" : recommendation;
     return route.fulfill({ json: { decision: eligible ? { id: crypto.randomUUID(), childId, attemptId, activity, target,
-      stage, format, boundary, revision, versions, strategyId, reason: "independent_readiness" } : null } });
+      stage, format, boundary, revision, versions, boardDigest:request.boardDigest,cutoff:request.cutoff,visitId:request.visitId, strategyId, reason: "independent_readiness" } : null } });
   });
   return eligibleCalls;
 }
@@ -215,7 +215,7 @@ function acceptance(fixture, caregiver, evidenceDir, errors, browser) {
       practiceRequests++;
       const { childId, attemptId, activity, target, stage, format, boundary, revision, versions } = request;
       return route.fulfill({ json: { decision: { id: crypto.randomUUID(), childId, attemptId, activity, target,
-        stage, format, boundary, revision, versions, strategyId: "contrast-items", reason: "repeated_contrast" } } });
+        stage, format, boundary, revision, versions, boardDigest:request.boardDigest,cutoff:request.cutoff,visitId:request.visitId, strategyId: "contrast-items", reason: "repeated_contrast" } } });
     });
     await picnic.getByRole("button", { name: "↻ Play again from Round 1", exact: true }).tap();
     await picnic.locator(".picnic-board").waitFor();

@@ -13,11 +13,11 @@ const input = {
   stage: "one",
   format: "match-mark",
   target: "2",
-  options: [{ id: "compare-marks", reason: "repeated_contrast" }],
+  options: [{ id: "compare-marks", reason: "repeated_contrast", requiredRefs:["e1","e2"] }],
   observations: { independentError: 2 },
   prior: []
 };
-const answer = { strategyId: "compare-marks", reason: "repeated_contrast" };
+const answer = { strategyId: "compare-marks", reason: "repeated_contrast", evidenceRefs:["e1","e2"] };
 
 test("Bedrock validates the configured project and disabled logging on every call and sends only the structured selection", async () => {
   const commands = [];

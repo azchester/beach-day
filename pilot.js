@@ -506,10 +506,10 @@
       return authorized() && current?.key && current.token === key.token && value.childId === childId &&
         value.entitledUntil > Date.now() ? value : null;
     },
-    async lessonExposure(decisionId,status) {
+    async lessonExposure(decisionId,status,step) {
       if (!api.profile || !api.device || api.blocked) return false;
       const event = {id:crypto.randomUUID(),outcome:"lesson-exposure",childId:api.profile.childId,deviceId:api.device,
-        decisionId,status,at:Date.now(),changedAt:Date.now()};
+        decisionId,status,step,sequence:++api.sequence,at:Date.now(),changedAt:Date.now()};
       const saved = await api.persist(event);
       if (saved) void api.flush();
       return saved;
@@ -809,7 +809,7 @@
       const tried = new Set();
       while (!api.blocked) {
         const candidates = [...api.pending.values()].filter(record => !tried.has(record.id))
-          .sort((a, b) => (a.startedAt ?? a.changedAt) - (b.startedAt ?? b.changedAt));
+          .sort((a, b) => (a.startedAt ?? a.changedAt) - (b.startedAt ?? b.changedAt) || (a.deviceSequence ?? a.sequence) - (b.deviceSequence ?? b.sequence) || a.id.localeCompare(b.id));
         if (!candidates.length) break;
         const { records, body, path } = syncBatch(candidates,root.SnapdlyLessonClient?.pendingSince());
         for (const record of records) tried.add(record.id);

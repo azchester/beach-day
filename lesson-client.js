@@ -101,6 +101,7 @@
     }
   }
   function noteResponse(record) {
+    if (active?.record === record) cancel();
     let board = boards.get(record);
     if (!board || !enabled()) return;
     const predictions = (record.predictions ||= {});
@@ -122,8 +123,8 @@
       )
     ];
   }
-  function exposure(decisionId, status) {
-    if (enabled() && decisionId) return pilot().lessonExposure(decisionId, status);
+  function exposure(decisionId, status, step) {
+    if (enabled() && decisionId) return pilot().lessonExposure(decisionId, status, step);
   }
   function cancel() {
     if (!active) return;
@@ -154,11 +155,14 @@
       return;
     const controller = new AbortController(),
       childId = record.childId;
-    const request = { controller, started: performance.now() };
+    const state = lessons().boundaryState(record);
+    const signature = JSON.stringify(state);
+    const request = { controller, record, started: performance.now() };
     active = request;
     const current = () =>
       active === request && enabled() && pilot().access?.remoteTeaching === true &&
-      accepted.childId === childId && isCurrent() && !document.hidden;
+      accepted.childId === childId && isCurrent() && navigator.onLine !== false && !document.hidden &&
+      JSON.stringify(lessons().boundaryState(record)) === signature;
     void (async () => {
       const timer = setTimeout(() => controller.abort(), 2000);
       try {
@@ -172,7 +176,11 @@
         const revision = accepted.revision;
         // Only the first-party API receives the validated in-progress attempt. The Bedrock adapter receives a derived enum/count payload.
         const { localRun, deviceId, ...partial } = record;
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(state.layout));
+        const boardDigest = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+        if (!current() || controller.signal.aborted) return;
         const body = {
+          visitId: state.visitId, cutoff: state.cutoff, boardDigest,
           childId,
           attemptId: record.id,
           activity: record.activity,
@@ -202,6 +210,9 @@
           !current() ||
           controller.signal.aborted ||
           performance.now() - request.started >= 2000 ||
+          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.id) ||
+          d.boardDigest !== boardDigest || d.visitId !== state.visitId || d.cutoff?.last !== state.cutoff.last ||
+          d.cutoff?.count !== state.cutoff.count || d.cutoff?.at !== state.cutoff.at ||
           d.revision !== accepted.revision ||
           d.revision !== revision ||
           d.childId !== childId ||
@@ -231,14 +242,22 @@
         onOffer?.();
         void exposure(d.id, "offered");
         const finish = acceptedOffer => {
-          if (!current()) {
+          if (!current() || accepted.revision !== revision) {
             cancel();
             return;
           }
           request.settled = true;
           cancel();
           void exposure(d.id, acceptedOffer ? "accepted" : "declined");
-          if (acceptedOffer && deliver(d.strategyId, d.id) !== false) void exposure(d.id, "delivered");
+          if (!acceptedOffer) return;
+          let steps = 0;
+          const received = (kind = "shown") => {
+            if (!enabled() || accepted.childId !== childId || !pilot().access.remoteTeaching || document.hidden) return;
+            const cue = kind === "played" ? d.strategyId + "-audio" : d.strategyId;
+            void exposure(d.id, "delivered", { no: ++steps, kind, cue, slot: d.slot ?? null });
+          };
+          try { deliver(d.strategyId, d.id, received); }
+          finally { if (!steps) void exposure(d.id, "interrupted"); }
         };
         accept.addEventListener("click", () => finish(true), { once: true });
         decline.addEventListener("click", () => finish(false), { once: true });
@@ -263,6 +282,7 @@
     reset,
     projection: () => (enabled() ? projection() : null)
   };
+  root.addEventListener?.("offline", cancel);
   root.addEventListener?.("pagehide", cancel);
   root.document?.addEventListener("visibilitychange", () => {
     if (document.hidden) cancel();

@@ -6,6 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
+const { binding, receipt } = require("./lesson-fixture.cjs");
 const engine = require("../lesson-engine");
 const content = require("../sand-letters-content");
 const { validatedAttempt, DAY } = require("../server/pilot-evidence");
@@ -119,15 +120,16 @@ test("Sand readiness delivery deduplicates, links its first model-free check, an
     boundary: "letter-boundary",
     available: ["fade-copy"],
     childId: f.child,
-    attemptId: last.id,
+    attemptId: last.id, ...binding(last),
     versions: engine.VERSIONS,
     revision: f.store.snapshot(f.child).revision
   };
   const decision = f.store.beginDecision(session, args, f.dayAt);
-  assert.deepEqual(decision.options, [{ id: "fade-copy", reason: "independent_trace" }]);
+  assert.deepEqual(decision.options.map(o => o.id), ["fade-copy","continue"]);
+  assert.equal(decision.inputForModel.bkt.n, 2);
   f.store.finishDecision(decision.id, { strategyId: "fade-copy", reason: "independent_trace", source: "model" });
   for (const status of ["offered", "accepted", "delivered"])
-    assert(f.store.exposure(session, { decisionId: decision.id, at: start + 1100, status }));
+    assert(f.store.exposure(session, { decisionId: decision.id, at: start + 1100, status, step: receipt("fade-copy") }));
   const duplicate = f.store.beginDecision(session, args, f.dayAt);
   assert.equal(duplicate.id, decision.id);
   assert.equal(duplicate.cached.strategyId, "fade-copy");
@@ -186,7 +188,7 @@ test("a bound Sound Hunt destination check retains its actual target and level",
       }),
       JSON.stringify({ strategyId: "readiness-check", reason: "independent_readiness", source: "model" })
     );
-  f.store.exposure({ child_id: f.child, device_id: f.device }, { decisionId: id, status: "delivered", at: start });
+  f.store.exposure({ child_id: f.child, device_id: f.device }, { decisionId: id, status: "delivered", at: start, step:receipt("readiness-check") });
   const dest = {
     activity,
     childId: f.child,
