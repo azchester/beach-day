@@ -137,7 +137,7 @@
         if (correct && seen.get(region.id).firstCorrect === false) correction(seen.get(region.id),event,hinted.get(region.id));
         continue;
       }
-      const fact = emit(event, { slot: "region-" + region.id, stage: e.stage, target: label.id, skillTarget: label.type,
+      const fact = emit(event, { slot: "region-" + region.id, stage: e.stage, target: label.id, skillTarget: label.type, choiceCount: e.labels.length, matchCount: 1,
         format: "match-mark", example: a.contentId + "-" + region.id, choices: e.labels.map(l => l.id), firstCorrect: correct,
         contrast: correct ? undefined : e.labels[event.potId - 1].id,
         cueEventId: hinted.get(region.id), outcome: hinted.has(region.id) ? "assisted" : correct ? "success" : "error" });
@@ -201,6 +201,7 @@
         if (!decidedSeat && openSlots.size) {
           const guided = event.assisted === true || hints.size > 0 || e.boardType === "practice";
           emit(event, { ...common, slot: "seat-choice", format: "select-seat", target: "incomplete-seat",
+            choiceCount: e.seats.length, matchCount: e.seats.filter(s => [...openSlots].some(id => id.startsWith(s.id + "-"))).length,
             example: e.seats.find(s => s.id === seatId).character, firstCorrect: seatOpen,
             contrast: seatOpen ? undefined : "complete-seat", outcome: guided ? "assisted" : seatOpen ? "success" : "error" });
           decidedSeat = true;
@@ -214,7 +215,7 @@
         if (offeredSlots.has(slot) && (wrongOccupied || ["accepted", "wrong-item"].includes(outcome))) {
           if (!seen.has(slot)) {
             const guided = event.assisted === true || hints.has(slot) || e.boardType === "practice";
-            const fact = emit(event, { ...common, slot, format: "place-item", target: expected, example: expected,
+            const fact = emit(event, { ...common, slot, format: "place-item", choiceCount: picnicItems.length, matchCount:1, target: expected, example: expected,
               firstCorrect: correct, contrast: wrongOccupied ? item : correct ? undefined : itemId, occupied: wrongOccupied, cueEventId: hints.get(slot),
               outcome: guided ? "assisted" : correct ? "success" : "error" });
             seen.set(slot, fact);
@@ -540,9 +541,9 @@
       }
       case "paint": {
         const errors = same.slice(-3).filter(f => f.outcome === "error" && f.contrast);
-        const match = errors.findLast(f => errors.some(g => g.id !== f.id && g.contrast === f.contrast));
+        const match = errors.findLast(f => errors.some(g => g.example !== f.example && g.contrast === f.contrast));
         if (match) {
-          const pair = errors.filter(f => f.contrast === match.contrast).slice(-2);
+          const pair = [errors.findLast(f => f.example !== match.example && f.contrast === match.contrast), match];
           add("match-mark", "repeated_error", pair);
           add("compare-marks", "repeated_contrast", pair);
         }

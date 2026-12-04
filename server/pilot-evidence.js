@@ -197,7 +197,7 @@ function runBoardEvidence(raw, attempt) {
     ...(activity.startsWith("sound-") && Array.isArray(raw.targetClasses) ? { targetClasses: soundTargetClasses(activity, targets) } : {}),
     ...(activity === "picnic-serve" && picnicGuests.has(raw.guestExemplar) ? { guestExemplar: raw.guestExemplar } : {}),
     ...(activity === "picnic-serve" && safeId(raw.guestSeatId) ? { guestSeatId: raw.guestSeatId } : {}),
-    ...(activity === "picnic-set" && new Set(basketOrder).size === 4 && basketOrder.every(item => picnicItems.has(item)) ? { basketOrder } : {}),
+    ...(activity.startsWith("picnic-") && new Set(basketOrder).size === 4 && basketOrder.every(item => picnicItems.has(item)) ? { basketOrder } : {}),
     seatsCompleted: safeIds(raw.seatsCompleted, 5), requiredZones: safeIds(raw.requiredZones),
     guidance: safeId(raw.guidance) ? raw.guidance : null,
     gesture: ["tap", "drag"].includes(raw.gesture) ? raw.gesture : null,

@@ -46,3 +46,16 @@ for (const [activity, stage, format, target, boundary, strategy, overrides] of e
       assert.ok(!options([one, two, { ...fact(3), outcome: "success" }]).includes(strategy));
   });
 }
+
+const { activities, reservedCases } = require("./fixtures/tutor-histories");
+for (const activity of activities) {
+  for (const row of reservedCases(activity)) {
+    test(row.id + " " + row.name, () => {
+      assert.equal(row.packet.options.some(o => o.id === row.strategy), row.expected);
+      assert.ok(row.packet.options.some(o => o.id === "continue"));
+      for (const option of row.packet.options) {
+        assert.ok(option.requiredRefs.every(ref => row.packet.evidence.some(e => e.ref === ref)));
+      }
+    });
+  }
+}

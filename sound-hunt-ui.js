@@ -220,7 +220,18 @@
     stopDrag(game);
     const mode = offer?.kind || "ordinary";
     const previous = game.board?.signature;
-    const board = prepared || SoundHunt.createBoard(game.activity, level, { ...game.bank, previous,
+    const due = !offer && !prepared && window.SnapdlyLessonClient?.followup?.(game.activity, level);
+    let check;
+    if (due) {
+      const match = game.bank.words.find(w => SoundHunt.targetClass(game.activity, game.activity === LETTER ? w.letter : w.phoneme) === due.target);
+      if (match) {
+        const requested = [game.activity === LETTER ? match.letter : match.phoneme];
+        check = SoundHunt.createBoard(game.activity, level, { ...game.bank, requested,
+          words: game.bank.words.filter(w => !due.seen.includes(w.id)), previous });
+        if (check && !SoundHunt.positionCheck(check, due.target, due.positions)) check = null;
+      }
+    }
+    const board = prepared || check || SoundHunt.createBoard(game.activity, level, { ...game.bank, previous,
       requested: offer?.requested || (!offer ? practiceTarget(game, level) : undefined), contrast: offer?.contrast, avoid: offer?.avoid })
       || SoundHunt.createBoard(game.activity, level, { ...game.bank, previous });
     game.board = board;

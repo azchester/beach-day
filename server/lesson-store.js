@@ -71,6 +71,11 @@ function openLessonStore(db, now, synthetic = false) {
     const base = row ? JSON.parse(row.projection) : blank(child);
     const cutoff = Math.max(row?.cutoff || 0, now() - 90 * DAY);
     const result = { ...base, revision: row?.revision || 0, cutoff, entitledUntil: now() + DAY };
+    result.followups = checks(child).filter(row => !row.later && row.events.some(e => e.status === "delivered"))
+      .map(row => ({ activity: row.activity, stage: row.stage, format: row.format, target: row.target,
+        day: row.playDate, immediate: !!row.immediate, strategy: row.strategyId, decisionId: row.id,
+        positions: row.targetPositions, seen: row.packet?.board?.choices?.map?.(c => c.id).filter(Boolean) || [],
+        variant: row.variant, pair: row.pair, layout: row.layout }));
     // When a tablet has unacknowledged older play, give it the chronological suffix it must rebase.
     if (row && Number.isSafeInteger(since)) {
       const from = Math.max(since, cutoff + 1);
@@ -318,6 +323,9 @@ function openLessonStore(db, now, synthetic = false) {
     }
     const revision = model(child)?.revision || 0;
     if (input.revision !== revision) return null;
+    sql("UPDATE lesson_decisions SET result=? WHERE child=? AND result IS NULL AND created<?").run(
+      JSON.stringify({strategyId:"continue",reason:"ordinary_practice",evidenceRefs:[],source:"unavailable",fallback:"expired"}),
+      child, now()-2000);
     let board;
     const saved = sql("SELECT child_id,device_id FROM pilot_attempts WHERE id=?").get(input.attemptId);
     const current = [];

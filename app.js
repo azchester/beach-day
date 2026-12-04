@@ -2127,10 +2127,10 @@
   }
 
   function offerPuzzleTeaching(record) {
-    const hint = record.events.find(event => event.action === "hint");
     const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "assisted");
-    if (!hint || !fact) return;
-    const pair = [Number(hint.itemId), Number(hint.targetId)];
+    const join = fact && record.events.find(event => event.id === fact.responseEventId);
+    if (!join) return;
+    const pair = [Number(join.itemId), Number(join.targetId)];
     const isCurrent = () => activeGame === "puzzle" && puzzleAttempt === record && !pickerOpen();
     ActivityTeaching.offer(record, fact, "board-end", ["picture-detail", "matching-edge"], isCurrent, (strategy, decisionId, received) => {
       const row = ActivityTeaching.row();

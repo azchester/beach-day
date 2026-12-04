@@ -272,6 +272,12 @@
     enabled,
     select,
     examples,
+    followup(activity, stage) {
+      if (!enabled()) return null;
+      const today = dateAt(Date.now());
+      return accepted.followups?.findLast(row => row.activity === activity && row.stage === String(stage) &&
+        row.strategy !== "readiness-check" && (!row.immediate || row.day < today));
+    },
     begin,
     noteResponse,
     receive,
