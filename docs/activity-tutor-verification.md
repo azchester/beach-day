@@ -55,7 +55,7 @@ For a routing or validation incident, set `SNAPDLY_TUTOR_REMOTE=off` on the app 
 
 | Owner | Evidence still required |
 | --- | --- |
-| Curriculum and content | Sign off on each of the 127 Sound Hunt picture/audio pairs and 26 letter cues. The checked-in approval manifest has zero approved entries. Review handwriting accuracy and abstentions on representative child-produced capitals. |
+| Curriculum and content | The project owner [approved all 153 Sound Hunt clips for family play](../assets/sound-hunt/ATTRIBUTION.md#family-play-approval). Review handwriting accuracy and abstentions on representative child-produced capitals. |
 | Mobile QA | Exercise touch, stylus, accessibility, audio, process death and sync on physical iPad and Android hardware. Measure the 50 ms p95 local-selection target on the oldest supported device. |
 | Inference and privacy | Review current disclosures, consent and processor settings before family use. Test production removal and restore under the existing operations plan. |
 | Release and operations | Assign named release owners. Verify production mail and operator coverage, signing, store review, the reviewer household, public deletion path and an invited family's install through the distribution channels. |
