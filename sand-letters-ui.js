@@ -297,7 +297,12 @@
     if (!fact) return;
     const available=b.stage==="trace"?["focus-stroke"]:["highlight-model","fade-copy"];
     const isCurrent=()=>session===s && s.board===b && !b.active && !b.submitting;
+    const finished = boundary === "play-finish";
     root.ActivityTeaching.offer(b.record,fact,boundary,available,isCurrent,(strategy,id,received)=>{
+      if (finished) {
+        b.accept(strategy, id, received);
+        return;
+      }
       const feature=b.first?.feature;
       const paths=model.letters[b.letter].paths;
       const stroke=feature?focusStroke({...b,feature}):paths[0];
@@ -314,7 +319,7 @@
             }
           }
         });
-    });
+    }, undefined, finished ? "Practice this part" : undefined);
   }
   function boundary(s,b) {
     end(s,"completed");
@@ -335,9 +340,9 @@
       if (session !== s || s.board !== b) return;
       const feature = b.first?.feature;
       s.recent.delete(key);
-      if (focus) return board(s,b.letter,strategy === "fade-copy" ? "copy" : b.stage === "recall" ? "copy" : "trace","focused",{
-        feature,strategy,received,sourceStage:b.stage,sourceAttemptId:b.record.id,decisionId:id});
       if (ready) return board(s,b.letter,"recall","readiness",{strategy,received,sourceStage:b.stage,sourceAttemptId:b.record.id,decisionId:id});
+      const stage = strategy === "fade-copy" || ["recall", "later-recall"].includes(b.stage) ? "copy" : "trace";
+      return board(s,b.letter,stage,"focused",{feature,strategy,received,sourceStage:b.stage,sourceAttemptId:b.record.id,decisionId:id});
     };
     b.accept = practice;
     render(s);

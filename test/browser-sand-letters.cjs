@@ -104,7 +104,8 @@ async function main() {
       await button("Next").click();
       if (i===0) await button("Continue to Write from memory").click();
     }
-    await button("Practice this part").click();
+    const practiceOffer = page.getByRole("complementary", {name:"Optional teaching example"});
+    await practiceOffer.getByRole("button", {name:"Practice this part", exact:true}).click();
     await headline("Copy");
     assert.equal(await screen.getByRole("img",{name:"Letter example"}).count(),1);
     await draw(model.letters.R.paths); await button("Done").click();
