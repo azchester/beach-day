@@ -283,3 +283,33 @@ test("bound skipped and interrupted checks are distinct from an independent erro
   assert.equal(metrics.skippedChecks,1);
   assert.equal(metrics.interruptedChecks,1);
 });
+
+test("in-play Help before an answer, first response and model continue use ordinary evidence without changing readiness", t => {
+  const now = Date.now(), f = fixture(t, now), session = { child_id: f.child, device_id: f.device };
+  const { paintAttempt } = require("./fixtures/lesson-opportunities.json");
+  const regions = require("../paint").layout(0).filter(r => r.color === 5);
+  const id = randomUUID();
+  const board = { ...paintAttempt, id, runId: id, childId: f.child, startedAt: now - 200,
+    endedAt: now, outcome: "left", deviceSequence: 1, versions: engine.VERSIONS, events: [] };
+  const request = boundary => f.store.beginDecision(session, { childId: f.child, attemptId: id, activity: "paint",
+    target: "5", stage: "one", format: "match-mark", boundary, versions: engine.VERSIONS,
+    available: ["compare-marks", "match-mark", "readiness-check"], current: board, revision: 0, ...binding(board) }, f.dayAt);
+  board.events.push({ id: randomUUID(), occurredAt: now - 100, action: "help-request", regionId: regions[0].id });
+  const help = request("play-help");
+  assert.deepEqual(help.options.map(o => o.id), ["match-mark", "compare-marks", "continue"]);
+  assert.equal(help.inputForModel.assessment.builtInHelpShown, false);
+  assert.equal(help.inputForModel.bkt.n, 0);
+  assert.equal(help.inputForModel.evidence[0].outcome, "unscored");
+  assert.equal(request("play-help").id, help.id);
+  board.events.push({ id: randomUUID(), occurredAt: now, action: "response", regionId: regions[1].id, potId: 2 });
+  const response = request("play-response");
+  assert.notEqual(response.id, help.id);
+  assert.equal(response.inputForModel.bkt.n, 1);
+  assert.equal(response.inputForModel.evidence.at(-1).outcome, "error");
+  assert.ok(!JSON.stringify(response.inputForModel).includes(id));
+  const choice = require("./lesson-fixture.cjs").answer(response.inputForModel, "continue");
+  assert.ok(require("../server/lesson-packet").permittedChoice(choice, response.options));
+  f.store.finishDecision(response.id, { ...choice, source: "model" });
+  assert.equal(request("play-response").cached.strategyId, "continue");
+  assert.equal(f.store.snapshot(f.child).ruleHistory.length, 0);
+});

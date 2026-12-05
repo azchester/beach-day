@@ -489,6 +489,128 @@
     return { target: candidate.target, reason, prediction: candidate.prediction };
   }
 
+  // Describe the current play event without giving a hint, move or retry independent skill credit.
+  // Both ends derive this context from the game record. Only the server supplies it to inference.
+  const playBoundaries = ["play-response", "play-help", "play-finish", "practice-entry"];
+  const isPlayBoundary = boundary => playBoundaries.includes(boundary);
+
+  function playObservation(a, boundary) {
+    if (!a?.evidence || !Array.isArray(a.events) || !compatible(a.versions) || !CATALOG[a.activity]?.scored) return null;
+    const { activity, evidence: e, events } = a;
+    const role = e.boardType || e.role || "regular";
+    const finish = boundary === "play-finish";
+    const help = boundary === "play-help";
+    const practiceEntry = boundary === "practice-entry";
+    if (!isPlayBoundary(boundary) || ["readiness", "check", "focused", "practice"].includes(role) ||
+        e.hardCheck || (practiceEntry && activity !== "tidy") || ((finish || practiceEntry) && a.outcome !== "completed")) return null;
+
+    // Automatic guidance can append its display receipt immediately after the child's Crab Path move.
+    const last = events.at(-1);
+    const event = activity === "path" && last?.action === "guided-step"
+      ? events.findLast(row => row.action === "move" || row.action === "hint") : last;
+    if (!event) return null;
+    const requested = help && event.action === "help-request";
+    const hintAction = requested ? "help-request" : "hint";
+    const facts = deriveOpportunities(a);
+    let fact = facts.findLast(f => f.responseEventId === event.id || f.correctionEventId === event.id);
+    let stage, format, target, example, contrast, cueIds, skillTarget;
+    switch (activity) {
+      case "paint": {
+        const picture = paintContent().PICTURES.indexOf(a.contentId);
+        const region = picture >= 0 && paintContent().layout(picture)[event.regionId];
+        if (!region || (!finish && event.action !== (help ? hintAction : "response"))) return null;
+        const label = e.labels[region.color - 1];
+        stage = e.stage;
+        format = "match-mark";
+        target = label.id;
+        skillTarget = label.type;
+        example = a.contentId + "-" + region.id;
+        contrast = facts.findLast(f => f.target === target && f.contrast)?.contrast;
+        cueIds = ["match-mark", "compare-marks"];
+        break;
+      }
+      case "sound-picture":
+      case "sound-letter": {
+        if ((!finish && event.action !== (help ? hintAction : "answer")) || event.outcome === "canceled") return null;
+        if (finish) fact ||= facts.at(-1);
+        if (requested && (!e.targets?.includes(event.targetId) || !e.choices?.some(c => c.id === event.itemId))) return null;
+        const word = soundContent().words.find(w => w.id === event.targetId);
+        const letter = activity === "sound-letter";
+        target = fact?.target || (letter ? event.targetId : word && soundClass(word.phoneme));
+        stage = String(e.round);
+        format = soundFormat(e.round);
+        contrast = fact?.contrast || facts.findLast(f => f.target === target && f.contrast)?.contrast;
+        cueIds = target === "X" && letter ? ["x-association"] :
+          ["model-example", "compare-sounds", ...(letter ? ["picture-letter-bridge"] : [])];
+        break;
+      }
+      case "picnic-set":
+      case "picnic-serve":
+        if ((!finish && event.action !== (help ? hintAction : "placement")) ||
+            ["off-zone", "canceled", "insufficient-overlap"].includes(event.outcome)) return null;
+        stage = String(e.round);
+        if (activity === "picnic-serve") {
+          format = "select-seat";
+          target = "incomplete-seat";
+          cueIds = ["scan-seats", "model-missing-item"];
+        } else {
+          format = "place-item";
+          target = fact?.target || event.slotId?.split("-").at(-1) || event.itemId;
+          cueIds = ["reference-setting", ...(["fork", "napkin"].includes(target) ? ["contrast-items"] : [])];
+        }
+        break;
+      case "tidy":
+        if (practiceEntry ? e.transition !== "practice" : event.action !== (help ? hintAction : "placement")) return null;
+        stage = String(e.round);
+        format = fact?.format || facts.at(-1)?.format || "sort-rule";
+        target = e.attributes?.join("-");
+        cueIds = Number(stage) > 1 ? ["contrast-objects", "show-rule-change"] : ["contrast-objects"];
+        break;
+      case "puzzle": {
+        if (!finish && event.action !== (help ? hintAction : "join") && !(event.action === "drop" && !help)) return null;
+        const pair = [Number(event.itemId), Number(event.targetId)].sort((x, y) => x - y);
+        const width = Math.sqrt(e.pieces);
+        if (!pair.every(i => Number.isInteger(i) && i >= 0 && i < e.pieces) ||
+            !(pair[1] - pair[0] === width || (pair[1] - pair[0] === 1 && Math.floor(pair[0] / width) === Math.floor(pair[1] / width)))) return null;
+        stage = String(e.pieces);
+        format = "join-pair";
+        target = "join";
+        example = a.contentId + "-" + pair.join("-");
+        cueIds = ["picture-detail", "matching-edge"];
+        break;
+      }
+      case "path":
+        if (!finish && event.action !== (help ? hintAction : "move")) return null;
+        if (finish) fact ||= facts.at(-1);
+        stage = String(e.round);
+        target = e.routeBlocks?.length ? "detour" : "route";
+        format = target === "detour" ? "changed-route" : "regular-route";
+        cueIds = target === "detour" ? ["first-legal-turn", "contrast-routes"] : ["first-legal-turn"];
+        break;
+      case "sand-letters":
+        if (!["trace", "copy", "recall", "later-recall"].includes(e.stage)) return null;
+        if (!finish && !requested && (help ? event.action !== "prompt" || !["stroke", "example"].includes(event.kind) : event.action !== "submit")) return null;
+        stage = e.stage;
+        format = "submit-letter";
+        target = e.letter;
+        // Trace-to-recall remains a readiness decision.
+        cueIds = stage === "trace" ? ["focus-stroke"] : ["highlight-model", "fade-copy"];
+        break;
+      default:
+        return null;
+    }
+    if (!CATALOG[activity].stages.includes(stage) || !allowedTargets(activity).includes(target)) return null;
+    // Help before a first answer and exploratory moves are context, never new scoring slots.
+    const anchor = { activity, stage, format, target, skillTarget, role, attemptId: a.id, childId: a.childId,
+      deviceSequence: a.deviceSequence, runId: a.runId, visitId: e.visitId, versions: a.versions, boardOutcome: a.outcome,
+      id: a.id + ":play-" + event.id, slot: "play", outcome: "unscored", occurredAt: event.occurredAt ?? a.startedAt,
+      ...fact, ...(example && { example }), ...(contrast && { contrast }) };
+    const recentMoves = activity === "path" || activity === "puzzle" ? events
+      .filter(row => ["move", "drop", "join", "hint"].includes(row.action)).slice(-4) : [];
+    const activeSeconds = Number.isFinite(e.activeMs) ? Math.max(0, Math.round(e.activeMs / 1000)) : undefined;
+    return { anchor, cueIds, event, recentMoves, activeSeconds };
+  }
+
   function readinessEvidence(scoped, anchor, prior) {
     const { activity, stage, runId, visitId } = anchor;
     if (!runId || !visitId) return false;
@@ -633,5 +755,5 @@
     });
   }
 
-  return { taskBoard, boundaryState, order, parametersFor, VERSIONS, CATALOG, PARAMETER_PACK, validatePack, allowedTargets, bkt, deriveOpportunities, replay, predict, skillKey, selectPractice, eligibleStrategies, soundClass, soundFormat };
+  return { taskBoard, boundaryState, isPlayBoundary, playObservation, order, parametersFor, VERSIONS, CATALOG, PARAMETER_PACK, validatePack, allowedTargets, bkt, deriveOpportunities, replay, predict, skillKey, selectPractice, eligibleStrategies, soundClass, soundFormat };
 });

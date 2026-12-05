@@ -61,3 +61,16 @@ test("a Serve follow-up changes the guest arrangement with valid characters at e
     assert.equal(next.seats.length, prior.seats.length);
   }
 });
+
+test("Crab Path can wait for an online tutor after repeated obstacle taps and retains the device rule offline", () => {
+  const Crab = require("../crab-pilot");
+  const opening = Crab.createSessionAt(0, { random: first });
+  const obstacle = Crab.adjacent[opening.current][0];
+  const { x, y } = Crab.point(obstacle);
+  const board = { ...opening, obstacles: { ...opening.obstacles, [obstacle]: "rock" },
+    mask: opening.mask | (1 << obstacle), helpEvents: 2 };
+  const online = Crab.step(board, x, y, false).session;
+  assert.equal(online.helpEvents, 3);
+  assert.equal(online.guided, false);
+  assert.equal(Crab.step(board, x, y).session.guided, true);
+});

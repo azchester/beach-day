@@ -341,6 +341,22 @@ function validatedAttempt(attempt, now) {
   if (!safeId(contentId)) return null;
   const raw = attempt.evidence;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  // A request expresses intent. Verify the board using actual gameplay and delivered cues,
+  // then restore the unscored request at its original position for decision binding.
+  if (events.some(event => event.action === "help-request")) {
+    const scored = validatedAttempt({ ...attempt, events: events.filter(event => event.action !== "help-request") }, now);
+    if (!scored) return null;
+    const byId = new Map(scored.events.map(event => [event.id, event]));
+    scored.events = events.flatMap(event => {
+      if (event.action !== "help-request") return byId.get(event.id) || [];
+      const { id, occurredAt, regionId, itemId, targetId, slotId } = event;
+      if (!integer(occurredAt, attempt.startedAt, attempt.endedAt)) return [];
+      return [{ id, action: "help-request", occurredAt,
+        ...(integer(regionId, 0, 150) && { regionId }), ...(safeId(itemId) && { itemId }),
+        ...(safeId(targetId) && { targetId }), ...(safeId(slotId) && { slotId }) }];
+    });
+    return scored;
+  }
   let verified;
   if (activity === "paint") {
     if (logicalRun !== id || attempt.contentVersion !== 1) return null;

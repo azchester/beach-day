@@ -496,13 +496,21 @@
   }
 
   function selectItem(game, item) {
+    ActivityTeaching.cancel();
     activityClock(game);
     game.selected = game.selected === item ? null : item;
     renderBoard(game);
   }
 
-  function showHint(game) {
+  function showHint(game, standardOnly = false) {
     if (game.board.complete || game.pointer) return;
+    if (!standardOnly) {
+      const empty = Model.zones(game.board).filter(zone => !zone.occupied);
+      const zone = empty.find(z => z.item === game.selected) || empty[0];
+      if (!zone) return;
+      return ActivityTeaching.requestHelp(game.attempt, { itemId: zone.item, slotId: zone.id.replace(":", "-") },
+        () => offerTeaching(game, game.attempt, game.board, "play-help"), () => showHint(game, true));
+    }
     activityClock(game);
     const event = Model.hint(game.board, game.selected);
     record(game, event);
@@ -542,6 +550,7 @@
       }
     }
     if (game.board.complete) finishBoard(game);
+    else if (event.result!=="canceled") offerTeaching(game,game.attempt,game.board,"play-response");
   }
 
   function candidateOffer(game) {
@@ -578,22 +587,20 @@
     return drawing;
   }
 
-  function offerTeaching(game, record, board) {
-    const recent = game.visit.recent;
-    const previous = recent.at(-2)?.lessonErrors || [];
-    const fact = recent.at(-1)?.lessonErrors.find(fact => previous.some(earlier =>
-      earlier.target === fact.target && earlier.contrast === fact.contrast));
+  function offerTeaching(game, attempt, board, boundary = "play-finish") {
+    const fact = ActivityTeaching.observation(attempt, boundary);
     if (!fact) return;
     const set = game.activity === SET;
-    const pair = [fact.target, fact.contrast];
+    const pair = ["fork","napkin"];
     const available = set ? ["reference-setting"] : ["scan-seats", "model-missing-item"];
-    if (set && pair.includes("fork") && pair.includes("napkin")) available.push("contrast-items");
-    const isCurrent = () => current === game && game.board === board;
-    ActivityTeaching.offer(record, fact, "board-end", available, isCurrent, (strategy, decisionId, received) => {
+    if (set && pair.includes(fact.target)) available.push("contrast-items");
+    const isCurrent = () => current === game && game.board === board && !game.pointer;
+    ActivityTeaching.offer(attempt, fact, boundary, available, isCurrent, (strategy, decisionId, received) => {
       if (!isCurrent() || !available.includes(strategy)) return;
       const row = ActivityTeaching.row();
       let heading, instruction;
-      const item = Model.ITEMS.includes(fact.target) ? fact.target : "fork";
+      const item = set ? fact.target : board.seats.flatMap(seat=>seat.zones).find(zone=>zone.required && !zone.occupied)?.item || attempt.evidence.requiredZones?.[0]?.split(":")[1];
+      if (!Model.ITEMS.includes(item)) return;
       if (strategy === "contrast-items") {
         heading = "Fork and napkin";
         instruction = "Look for the fork’s points and the napkin’s folded edge.";
@@ -614,13 +621,21 @@
         row.append(ActivityTeaching.figure(teachingSetting(item), "Find the empty place"),
           ActivityTeaching.figure(teachingItem(item), item));
       }
-      game.visit.taughtGuests = board.seats.map(seat => seat.character);
-      ActivityTeaching.show(heading, instruction, row, { received, onContinue: () => {
+      if (boundary==="play-finish") game.visit.taughtGuests = board.seats.map(seat => seat.character);
+      ActivityTeaching.show(heading, instruction, row, { received(kind) {
+        received(kind);
+        if (attempt.outcome !== "open" || strategy === "scan-seats" || strategy === "contrast-items") return;
+        const zone = board.seats.flatMap(seat => seat.zones).find(z => z.item === item && z.required && !z.occupied);
+        if (!zone || board.hinted.has(zone.id)) return;
+        board.hinted.add(zone.id);
+        const cue = { action: "hint", shown: true, item, zoneId: zone.id, seatId: zone.seatId };
+        board.events.push(cue);
+        record(game, cue);
+      }, onContinue: boundary!=="play-finish" ? undefined : () => {
         if (current === game && game.board === board) newBoard(game, 1, "practice", { from: board.round, to: 1 });
       } });
     }, () => {
-      game.offer = { kind: "practice" };
-      game.visit.recent = [];
+      if (boundary==="play-finish") game.offer = { kind: "practice" };
     });
   }
 
@@ -677,7 +692,7 @@
         ActivityTeaching.offer(record, success, "board-end", ["readiness-check"],
           () => current === game && game.board === board, (_, decisionId, received) => newBoard(game, candidate.to, candidate.kind, { ...candidate, decisionId, received }),
           () => { game.offer = candidate; visit.recent = []; }, "Try Round " + candidate.to);
-      } else if (board.round > 1) offerTeaching(game, record, board);
+      } else offerTeaching(game, record, board);
     }
     const nextTurn = game.actions.querySelector("button");
     if (nextTurn) {
