@@ -130,13 +130,21 @@
       body: photo ? data : JSON.stringify(data)
     } : {};
     const requestedAt = Date.now(), monotonicStart = performance.now();
-    const response = await fetch(`/api/${path}`, options);
+    let response;
+    try { response = await fetch(`/api/${path}`, options); }
+    catch (cause) {
+      const error = new Error("Could not reach snapdly.", {cause});
+      error.offlineEntry = path === "session";
+      throw error;
+    }
     const result = await response.json();
     if (!response.ok) {
       const error = new Error(result.error || "Something went wrong. Try again.");
       error.status = response.status;
       throw error;
     }
+    if (window.SnapdlyNative && data && ["player/select", "parent/unlock", "parent/lock", "logout",
+      "auth/pair", "auth/start", "auth/synthetic"].includes(path)) await BeachPilot.forgetOfflinePlayer();
     if (path === "session" && result.pilot && result.parent) {
       const remaining = result.parentUntil - result.serverTime;
       result.unlockWallDeadline = requestedAt + remaining;
@@ -492,6 +500,13 @@
     }
     if (isTablet() && state.signedIn && state.pilot) {
       markTablet(true);
+      if (window.SnapdlyNative) {
+        const cached = await BeachPilot.offlinePlayer().catch(() => null);
+        if (cached && (state.parent || cached.deviceId !== state.deviceId || cached.childId !== state.childId ||
+            !state.children.some(child => child.id === cached.childId && child.eligible))) {
+          await BeachPilot.forgetOfflinePlayer();
+        }
+      }
       try {
         await window.CrayonDownloads?.reconcile?.(state.deviceId);
       } catch {
@@ -864,7 +879,12 @@
       if (!retryEntry.hidden) message("");
       await refresh();
       retryEntry.hidden = true;
-    } catch {
+    } catch (error) {
+      if (error.offlineEntry && window.SnapdlyNative && !connect && !invite && !authResult &&
+          !entryUrl.search && !entryUrl.hash && markedTablet() && await BeachPilot.offlinePlayer().catch(() => null)) {
+        location.replace("/games.html");
+        return;
+      }
       message("Reconnect to load your profiles.");
       retryEntry.hidden = false;
     } finally {

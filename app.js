@@ -854,7 +854,7 @@
     if (pilot) {
       checkingGame = true;
       await pilotReady;
-      var authorized = await BeachPilot.probe();
+      var authorized = await BeachPilot.probe(true);
       checkingGame = false;
       if (!authorized) return;
       BeachPilot.status("");

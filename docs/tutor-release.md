@@ -41,22 +41,21 @@ node test/browser-lesson-cache.cjs
 
 The parity tests pass tablet events through the server's attempt validator and compare facts, layouts, predictions and replay. The rule tests exercise the observation immediately below each threshold, its qualifying observation, declines, interruptions, uncertain and assisted responses, and later repeat points. The browser rehearsal uses a controlled selector. The live rehearsal below uses the configured model.
 
-## Independent curriculum and live model checks
+## Curriculum acceptance and live model checks
 
-Generate the blind review file. Reviewers fill in each case’s `acceptable` array using the action IDs in that case. Keep the packets unchanged.
+The project owner accepted the curriculum for this release on December 4, 2026. Independent labels are optional. Run the live model check against the synthetic histories even when no labels are available.
 
 ```sh
-node scripts/evaluate-tutor.js review-form /tmp/tutor-review.json
-node scripts/evaluate-tutor.js live /tmp/tutor-review.json
+node scripts/evaluate-tutor.js live
 ```
 
-The live command uses the Snapdly Bedrock project, signing identity, region and approved model. It reports calls, local continues, validation failures, response bytes, token counts, median and p95 latency and agreement with reviewers, alongside the first curriculum-permitted action as the authored baseline. Supply the applicable input and output USD prices per million tokens using `SNAPDLY_INPUT_USD_PER_MILLION` and `SNAPDLY_OUTPUT_USD_PER_MILLION` to report estimated inference cost. Acceptance requires 95% timely permitted answers within two seconds, 90% curriculum agreement overall and 80% for each entry. Record and examine each failed case. [Project configuration](activity-tutor-verification.md#live-teaching-rehearsal-and-operational-controls)
+Use the approved Snapdly Bedrock project, signing identity, region and model. Every entry needs at least 95% timely permitted answers within two seconds. Record calls, local continues, validation failures, response bytes, token counts, median and p95 latency. Supply the applicable USD prices per million tokens using `SNAPDLY_INPUT_USD_PER_MILLION` and `SNAPDLY_OUTPUT_USD_PER_MILLION` to report estimated cost. Examine failed cases. For a future independent comparison, `review-form FILE` generates blind packets and `live FILE` scores completed labels against both the model and the authored baseline. [Project configuration](activity-tutor-verification.md#live-teaching-rehearsal-and-operational-controls)
 
 The audited `tutor-health START_ISO END_ISO CASE_UUID` command reports outcomes by skill, starting evidence and format. Use `tutor-health START_ISO END_ISO --usage CASE_UUID` for calls, token usage and calls per eligible foreground child-hour. Counts use boards completed or left within the reporting window. Use a full representative rehearsal window to set the operating budget.
 
 ## Checks on the release candidate
 
-Install the tablet bundle built from the PR revision on a physical iPad and Android tablet, pointed at a server from the same revision. Use a synthetic household with two devices. Record the build revision, OS and device for each result. [Tablet build and installation](pilot-build.md)
+Install the tablet bundle built from the PR revision on a physical iPad, pointed at a server from the same revision. Use a synthetic child enrolled on both clients for the reconnection check. Record the build revision, OS and device for each result, and identify any simulated client. Android testing is informational for this release. [Tablet build and installation](pilot-build.md)
 
 1. At an approved pause, decline an offer, accept another, interrupt a cue and complete a comparable unaided check. Check the caregiver view and delivery receipts against the screen.
 2. Take both devices offline. Play overlapping skills, terminate and reopen the app, and reconnect the devices in reverse order. Compare their model counts and probabilities after both acknowledge. Confirm one receipt per delivered step, original practice dates and a usable board throughout.

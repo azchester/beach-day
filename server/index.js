@@ -195,7 +195,7 @@ function makeServer({ store, origin, trustedProxies = new Set(), sendDeletionReq
   }
 
   const pilotApi = pilot && makePilotApi({
-    store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
+    store, origin, now, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
     reconcileRemovals, interpretBrief, recommendGame, chooseLesson
   });
 

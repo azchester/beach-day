@@ -5,6 +5,17 @@
     active = null,
     selection = null;
   const boards = new WeakMap();
+  let expiryTimer;
+  function expire() {
+    if (!accepted) return;
+    const remaining = accepted.entitledUntil - Date.now();
+    if (remaining <= 0) {
+      reset();
+      return;
+    }
+    root.clearTimeout?.(expiryTimer);
+    expiryTimer = root.setTimeout?.(expire, Math.min(remaining, 2147483647));
+  }
   const lessons = () => root.SnapdlyLessons;
   const pilot = () => root.BeachPilot;
   function enabled() {
@@ -64,7 +75,10 @@
       return;
     }
     if (!accepted || base.childId !== accepted.childId || base.revision > accepted.revision ||
-      (base.revision === accepted.revision && base.entitledUntil >= accepted.entitledUntil)) accepted = base;
+      (base.revision === accepted.revision && base.entitledUntil >= accepted.entitledUntil)) {
+      accepted = base;
+      expire();
+    }
   }
   function select(context) {
     if (!enabled()) return null;
@@ -135,6 +149,7 @@
     if (previous.shown && !previous.settled) void exposure(previous.id, "interrupted");
   }
   function reset() {
+    root.clearTimeout?.(expiryTimer);
     cancel();
     root.ActivityTeaching?.close();
     accepted = null;
@@ -304,5 +319,7 @@
   root.addEventListener?.("pagehide", cancel);
   root.document?.addEventListener("visibilitychange", () => {
     if (document.hidden) cancel();
+    else expire();
   });
+  root.addEventListener?.("pageshow", expire);
 })(globalThis);
