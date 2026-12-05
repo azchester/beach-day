@@ -101,6 +101,18 @@ async function verify(engine, source) {
       delete crypto.subtle.encrypt;
     });
 
+    await save(a, { ...base, revision: 1 });
+    await a.evaluate(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(IDBCursorWithValue.prototype, "value");
+      Object.defineProperty(IDBCursorWithValue.prototype, "value", { ...descriptor, get() {
+        if (this.key === "lesson-key:device-a:child-a") throw new DOMException("Cannot inject key into script value", "UnknownError");
+        return descriptor.get.call(this);
+      } });
+      try { await BeachPilot.pruneExpiredLessons(); }
+      finally { Object.defineProperty(IDBCursorWithValue.prototype, "value", descriptor); }
+    });
+    assert.deepEqual(await a.evaluate(() => window.lessonKeys()), [], "an unreadable scoped key drops only its tutor cache");
+
     const brief = { ...base, revision: 1, entitledUntil: Date.now() + 1200 };
     await save(a, brief);
     assert.deepEqual(await read(b), brief);

@@ -177,23 +177,38 @@
       if (!api.db) return;
       let next = Infinity;
       await queueRequest(api.db, "readwrite", store => {
-        const lookup = store.getAll(IDBKeyRange.bound("lesson-key:", "lesson-key:\uffff"));
+        const lookup = store.openCursor(IDBKeyRange.bound("lesson-key:", "lesson-key:\uffff"));
         lookup.onsuccess = () => {
-          const now = Date.now();
-          for (const key of lookup.result) {
-            const expired = key.entitledUntil <= now;
-            const pendingExpired = key.pending?.entitledUntil <= now;
-            if (expired || pendingExpired) {
-              if (expired || !key.key) {
-                store.delete("lesson-cache:" + key.id.slice("lesson-key:".length));
-                if (key.pending && !pendingExpired) {
-                  store.put({id:key.id, deviceId:key.deviceId, childId:key.childId, pending:key.pending});
-                } else store.delete(key.id);
-              } else store.put({...key, pending:null});
-            }
-            for (const deadline of [key.entitledUntil, key.pending?.entitledUntil])
-              if (deadline > now) next = Math.min(next, deadline);
+          const cursor = lookup.result;
+          if (!cursor) return;
+          const cacheId = "lesson-cache:" + cursor.key.slice("lesson-key:".length);
+          let key;
+          try {
+            key = cursor.value;
+          } catch (error) {
+            // WebKit can retain a row whose CryptoKey it can no longer deserialize.
+            // Both handles are replaceable from the next authorized snapshot.
+            if (error.name !== "UnknownError" && error.name !== "DataCloneError") throw error;
+            cursor.delete();
+            store.delete(cacheId);
+            cursor.continue();
+            return;
           }
+          const now = Date.now();
+          const expired = key.entitledUntil <= now;
+          const pendingExpired = key.pending?.entitledUntil <= now;
+          if (expired || pendingExpired) {
+            if (expired || !key.key) {
+              store.delete(cacheId);
+              if (key.pending && !pendingExpired) {
+                cursor.update({ id: key.id, deviceId: key.deviceId, childId: key.childId, pending: key.pending });
+              } else cursor.delete();
+            } else cursor.update({ ...key, pending: null });
+          }
+          for (const deadline of [key.entitledUntil, key.pending?.entitledUntil]) {
+            if (deadline > now) next = Math.min(next, deadline);
+          }
+          cursor.continue();
         };
         return lookup;
       });
