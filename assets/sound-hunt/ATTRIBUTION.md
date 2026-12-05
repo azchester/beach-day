@@ -4,7 +4,7 @@ The tablet bundles 127 picture and spoken-name pairs and 26 separate letter cues
 
 ## Family play approval
 
-On December 3, 2026, the project owner approved all 127 picture and spoken-name pairs (version 2) and all 26 letter cues (version 1) for family play. The [approval list](../../sound-hunt-approvals.js) identifies the exact files covered by that decision. Synthetic profiles and standalone previews play the new voice in `voice-2/` (word version 3, letter version 2). Each family-play entry continues to use its previously reviewed recording until its replacement is approved.
+On December 4, 2026, the project owner approved the new spoken recordings for family play. Sound Hunt uses the 127 spoken picture names (version 3) and 26 letter cues (version 2) in `voice-2/`. The approval also covers all 58 Sand Letters recordings from the same iPad build, comprising 26 capital names, 26 formation directions and six correction prompts. [Reviewed audio revision](https://github.com/azchester/beach-day/commit/e992fee090cf0aeba9a8f4d4907ebfa1219cb36f) · [Sound Hunt approval hashes](../../sound-hunt-approvals.js) · [Reviewed Sand Letters files](https://github.com/azchester/beach-day/tree/e992fee090cf0aeba9a8f4d4907ebfa1219cb36f/assets/sand-letters)
 
 ## Approve a pair or cue for family play
 
