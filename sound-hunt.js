@@ -151,6 +151,14 @@
 
   // Reserve the instructional pictures first. A check must still deal under
   // the child's original level rules after all displayed examples are removed.
+  function positionCheck(board, target, previous) {
+    const group = board.targets.findIndex(entry => targetClass(board.activity, entry.rule ? entry.id : entry.phoneme) === target);
+    if (group < 0) return false;
+    const positions = () => board.choices.flatMap((c, i) => c.target === group ? [i] : []).join(",");
+    if (positions() === previous) board.choices.push(board.choices.shift());
+    return positions() !== previous;
+  }
+
   function teachingMaterial(board, fact, bank, familiar = [], random = Math.random) {
     const { activity, level } = board;
     const key = entry => activity === LETTER ? entry.letter : entry.phoneme;
@@ -159,10 +167,10 @@
     const target = key(matches[0]);
     const oldWords = new Set(board.choices.map(choice => choice.word.id));
     for (const entry of board.targets) if (!entry.rule) oldWords.add(entry.id);
-    const example = matches.find(word => !oldWords.has(word.id));
+    const example = matches.find(word => oldWords.has(word.id)) || matches[0];
     if (!example) return null;
     const model = activity === LETTER ? bank.letters.find(entry => entry.id === target) :
-      matches.find(word => word.id !== example.id);
+      matches.find(word => word.id !== example.id && oldWords.has(word.id)) || matches.find(word => word.id !== example.id);
     if (!model) return null;
     const bridge = matches.find(word => familiar.includes(word.id));
     const contrast = bank.words.find(word => !oldWords.has(word.id) && key(word) !== target &&
@@ -181,6 +189,15 @@
       const check = createBoard(activity, level, { ...bank, words, previous: board.signature,
         requested: [target], avoid: oldWords, random });
       if (!check || check.signature === board.signature) return;
+      if (activity === PICTURE && !oldWords.has(check.targets[0].id)) {
+        const oldMatch = check.choices.find(c => c.target === 0 && oldWords.has(c.word.id));
+        if (oldMatch) {
+          [check.targets[0], oldMatch.word] = [oldMatch.word, check.targets[0]];
+          check.signature = signature(check.targets, check.choices);
+        }
+      }
+      if (!positionCheck(check, fact.target, fact.targetPositions) || check.choices.length !== board.choices.length ||
+          check.choices.some(c => c.target === 0 && oldWords.has(c.word.id))) return;
       lessons[strategy] = { entries, practice, check };
     }
     if (target === "X" && activity === LETTER) {
@@ -241,5 +258,5 @@
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
   }
 
-  return { PICTURE, LETTER, createBoard, feasiblePlans, targetClass, formatForLevel, teachingMaterial, hint, answer, evidence, runId };
+  return { positionCheck, PICTURE, LETTER, createBoard, feasiblePlans, targetClass, formatForLevel, teachingMaterial, hint, answer, evidence, runId };
 });

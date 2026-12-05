@@ -133,6 +133,11 @@ function soundBoardDetails(activity, targets, choices, events) {
   if (!Array.isArray(choices) || choices.length < 2 || choices.length > 4 ||
     choices.some(choice => !soundWords.has(choice?.id) || !integer(choice.target, -1, targets.length - 1)) ||
     new Set(choices.map(choice => choice.id)).size !== choices.length) return {};
+  const key = word => activity === "sound-letter" ? word.letter : word.phoneme;
+  const groups = targets.map(id => activity === "sound-letter" && soundLetters.has(id) ? id : soundWords.get(id)?.phoneme);
+  if (!groups.length || groups.some(group => !group) || new Set(groups).size !== groups.length ||
+      choices.some(choice => groups.indexOf(key(soundWords.get(choice.id))) !== choice.target) ||
+      groups.some((_, i) => !choices.some(choice => choice.target === i))) return {};
   const answers = events.filter(event => event.action === "answer" && event.outcome !== "canceled" &&
     choices.some(choice => choice.id === event.itemId));
   const successes = answers.filter(event => event.outcome === "correct" && targets.includes(event.targetId));
@@ -197,7 +202,7 @@ function runBoardEvidence(raw, attempt) {
     ...(activity.startsWith("sound-") && Array.isArray(raw.targetClasses) ? { targetClasses: soundTargetClasses(activity, targets) } : {}),
     ...(activity === "picnic-serve" && picnicGuests.has(raw.guestExemplar) ? { guestExemplar: raw.guestExemplar } : {}),
     ...(activity === "picnic-serve" && safeId(raw.guestSeatId) ? { guestSeatId: raw.guestSeatId } : {}),
-    ...(activity === "picnic-set" && new Set(basketOrder).size === 4 && basketOrder.every(item => picnicItems.has(item)) ? { basketOrder } : {}),
+    ...(activity.startsWith("picnic-") && new Set(basketOrder).size === 4 && basketOrder.every(item => picnicItems.has(item)) ? { basketOrder } : {}),
     seatsCompleted: safeIds(raw.seatsCompleted, 5), requiredZones: safeIds(raw.requiredZones),
     guidance: safeId(raw.guidance) ? raw.guidance : null,
     gesture: ["tap", "drag"].includes(raw.gesture) ? raw.gesture : null,
@@ -348,6 +353,8 @@ function validatedAttempt(attempt, now) {
     verified = crayonEvidence(raw, attempt);
   } else if (activity === "puzzle" && [9, 16, 25].includes(raw.pieces)) {
     verified = { complete: true, evidence: {
+      ...(Array.isArray(raw.dealOrder) && raw.dealOrder.length === raw.pieces && new Set(raw.dealOrder).size === raw.pieces &&
+        raw.dealOrder.every(id => integer(id, 0, raw.pieces-1)) && {dealOrder:raw.dealOrder}),
       pieces: raw.pieces, hints: count(raw.hints), largestGroup: count(raw.largestGroup, raw.pieces),
       joins: count(raw.joins, raw.pieces - 1), previews: count(raw.previews), tidyUses: count(raw.tidyUses),
       ...(["gallery", "continue", "retry"].includes(raw.entry) ? { entry: raw.entry } : {}),
@@ -368,6 +375,7 @@ function validatedAttempt(attempt, now) {
     ));
     return {
       id: event.id, action: event.action, ...allowed,
+      ...(activity.startsWith("picnic-") && event.ambiguous === true && {ambiguous:true}),
       ...(integer(event.response, 1, Math.max(500, events.length)) ? { response: event.response } : {}),
       ...(typeof event.corrected === "boolean" ? { corrected: event.corrected } : {}),
       ...(typeof event.assisted === "boolean" ? { assisted: event.assisted } : {}),

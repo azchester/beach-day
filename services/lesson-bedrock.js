@@ -32,7 +32,7 @@ function lessonBedrock(env, clients) {
   }
   const control = clients?.control || new BedrockClient(config);
   const runtime = clients?.runtime || new BedrockRuntimeClient(config);
-  const choose = async (input, signal) => {
+  const choose = async (input, signal, onUsage) => {
     const [info, logging, profile] = await Promise.all([
       control.send(new GetProjectCommand({ projectIdentifier: project }), { abortSignal: signal }),
       control.send(new GetModelInvocationLoggingConfigurationCommand({}), { abortSignal: signal }),
@@ -68,7 +68,7 @@ function lessonBedrock(env, clients) {
         modelId: model,
         system: [
           {
-            text: "Select one teaching strategy from options using the observations and earlier outcomes. Return only a JSON object with strategyId and reason matching an offered id and reason. To keep playing use strategyId continue and reason ordinary_practice."
+            text: "Select the least help supported by the observations, skill estimate and earlier outcomes. Choose continue for insufficient evidence or ordinary play. Return only a JSON object with strategyId, reason and evidenceRefs. Copy the selected option’s id, reason and requiredRefs exactly."
           }
         ],
         messages: [{ role: "user", content: [{ text: JSON.stringify(input) }] }],
@@ -78,6 +78,7 @@ function lessonBedrock(env, clients) {
       }),
       { abortSignal: signal }
     );
+    if (reply.usage) onUsage?.(reply.usage);
     const parts = reply.output?.message?.content?.filter(part => typeof part.text === "string");
     if (
       reply.stopReason !== "end_turn" ||
@@ -86,8 +87,7 @@ function lessonBedrock(env, clients) {
       parts[0].text.length > 512
     )
       return null;
-    const json = parts[0].text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, "$1");
-    return JSON.parse(json);
+    return JSON.parse(parts[0].text);
   };
   choose.model = model;
   return choose;

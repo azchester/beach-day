@@ -138,11 +138,13 @@
 
   function dragTarget(board, item, point) {
     let best = { zone: undefined, overlap: 0 };
+    let overlapping = 0;
     for (const zone of zones(board)) {
       const overlap = coverage(item, point, zone);
+      if (overlap > 0) overlapping++;
       if (overlap > best.overlap) best = { zone, overlap };
     }
-    return best;
+    return { ...best, ambiguous: overlapping > 1 };
   }
 
   function hint(board, item) {
@@ -171,7 +173,7 @@
     if (zone?.occupied) result = zone.reference ? "reference" : "occupied";
     else if (zone && zone.item !== item) result = "wrong-item";
     else if (zone) result = overlap >= 0.75 - Number.EPSILON ? "accepted" : "insufficient-overlap";
-    const event = { action: "placement", item, input, result };
+    const event = { action: "placement", item, input, result, ...(drag?.ambiguous && {ambiguous:true}) };
     if (zone) {
       event.seatId = zone.seatId;
       event.zoneId = zone.id;

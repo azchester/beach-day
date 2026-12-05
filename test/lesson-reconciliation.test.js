@@ -6,6 +6,7 @@ const { randomUUID } = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
+const { binding, receipt } = require("./lesson-fixture.cjs");
 const engine = require("../lesson-engine");
 const content = require("../sand-letters-content");
 const { validatedAttempt, DAY } = require("../server/pilot-evidence");
@@ -119,15 +120,16 @@ test("Sand readiness delivery deduplicates, links its first model-free check, an
     boundary: "letter-boundary",
     available: ["fade-copy"],
     childId: f.child,
-    attemptId: last.id,
+    attemptId: last.id, ...binding(last),
     versions: engine.VERSIONS,
     revision: f.store.snapshot(f.child).revision
   };
   const decision = f.store.beginDecision(session, args, f.dayAt);
-  assert.deepEqual(decision.options, [{ id: "fade-copy", reason: "independent_trace" }]);
+  assert.deepEqual(decision.options.map(o => o.id), ["fade-copy","continue"]);
+  assert.equal(decision.inputForModel.bkt.n, 2);
   f.store.finishDecision(decision.id, { strategyId: "fade-copy", reason: "independent_trace", source: "model" });
   for (const status of ["offered", "accepted", "delivered"])
-    assert(f.store.exposure(session, { decisionId: decision.id, at: start + 1100, status }));
+    assert(f.store.exposure(session, { decisionId: decision.id, at: start + 1100, status, step: receipt("fade-copy") }));
   const duplicate = f.store.beginDecision(session, args, f.dayAt);
   assert.equal(duplicate.id, decision.id);
   assert.equal(duplicate.cached.strategyId, "fade-copy");
@@ -186,7 +188,7 @@ test("a bound Sound Hunt destination check retains its actual target and level",
       }),
       JSON.stringify({ strategyId: "readiness-check", reason: "independent_readiness", source: "model" })
     );
-  f.store.exposure({ child_id: f.child, device_id: f.device }, { decisionId: id, status: "delivered", at: start });
+  f.store.exposure({ child_id: f.child, device_id: f.device }, { decisionId: id, status: "delivered", at: start, step:receipt("readiness-check") });
   const dest = {
     activity,
     childId: f.child,
@@ -214,4 +216,70 @@ test("a bound Sound Hunt destination check retains its actual target and level",
   assert.equal(check.id, dest.id);
   assert.equal(check.target, "M");
   assert.equal(check.stage, "4");
+});
+
+test("Paint permits a new decision on the same board only after new qualifying evidence", t => {
+  const start = Date.parse("2026-12-01T12:00:00Z");
+  const f = fixture(t, start);
+  const session = {child_id: f.child, device_id: f.device};
+  const {paintAttempt} = require("./fixtures/lesson-opportunities.json");
+  const regions = require("../paint").layout(0).filter(r => r.color === 5);
+  const board = {...paintAttempt, id: randomUUID(), childId: f.child, startedAt: start, endedAt: start,
+    versions: engine.VERSIONS, deviceSequence: 1, events: []};
+  board.runId = board.id;
+  function event(action, region) {
+    board.endedAt += 20;
+    f.setTime(board.endedAt);
+    board.events.push({id: randomUUID(), occurredAt: board.endedAt, action, regionId: region.id,
+      potId: action === "hint" ? region.color : 2, ...(action === "hint" && {shown: true})});
+  }
+  function request() {
+    return f.store.beginDecision(session, {childId: f.child, attemptId: board.id, activity: "paint",
+      target: "5", stage: "one", format: "match-mark", boundary: "hint-request",
+      versions: engine.VERSIONS, available: ["compare-marks","match-mark"], current: board, revision: 0, ...binding(board)}, f.dayAt);
+  }
+  event("response", regions[0]);
+  assert.equal(request(), null);
+  event("response", regions[1]);
+  const first = request();
+  assert.ok(first);
+  f.store.finishDecision(first.id, {strategyId:"continue", reason:"ordinary_practice", evidenceRefs:[], source:"model"});
+  assert.equal(request().id, first.id);
+  event("hint", regions[0]);
+  assert.equal(request(), null);
+  event("response", regions[2]);
+  const next = request();
+  assert.ok(next);
+  assert.notEqual(next.id, first.id);
+  assert.equal(f.store.checks(f.child).length, 2);
+});
+
+test("bound skipped and interrupted checks are distinct from an independent error", t => {
+  const start = Date.parse("2026-12-01T12:00:00Z"), f = fixture(t, start);
+  const session = {child_id:f.child, device_id:f.device};
+  f.board("trace","regular");
+  f.setTime(start+1000);
+  const source = f.board("trace","regular");
+  const d = f.store.beginDecision(session,{childId:f.child,attemptId:source.id, ...binding(source),activity:"sand-letters",
+    target:"R",stage:"trace",format:"submit-letter",boundary:"letter-boundary",available:["fade-copy"],versions:engine.VERSIONS,
+    revision:f.store.snapshot(f.child).revision}, f.dayAt);
+  f.store.finishDecision(d.id,{strategyId:"fade-copy",reason:"independent_trace",source:"model"});
+  f.store.exposure(session,{decisionId:d.id,status:"delivered",at:start+1000,step:receipt("fade-copy")});
+  for (const [i,outcome] of ["left","interrupted"].entries()) {
+    const id=randomUUID(), at=start+2000+i*1000;
+    f.setTime(at);
+    const raw={...source,id,startedAt:at-100,endedAt:at,outcome,events:[],evidence:{...source.evidence,
+      role:"readiness",stage:"recall",decisionId:d.id,sourceAttemptId:source.id,sourceStage:"trace"}};
+    const board=validatedAttempt(raw,at);
+    assert.ok(board);
+    f.db.prepare("INSERT INTO pilot_attempts VALUES (?,?,?)").run(id,f.child,f.device);
+    f.store.record(board,f.dayAt);
+  }
+  const row=f.store.checks(f.child)[0];
+  assert.deepEqual(row.checkHistory.map(c=>c.status),["skipped","interrupted"]);
+  assert.equal(row.immediate,null);
+  const [metrics]=f.store.metrics(start,start+4000);
+  assert.equal(metrics.immediate.attempted,0);
+  assert.equal(metrics.skippedChecks,1);
+  assert.equal(metrics.interruptedChecks,1);
 });

@@ -13,11 +13,11 @@ const input = {
   stage: "one",
   format: "match-mark",
   target: "2",
-  options: [{ id: "compare-marks", reason: "repeated_contrast" }],
+  options: [{ id: "compare-marks", reason: "repeated_contrast", requiredRefs:["e1","e2"] }],
   observations: { independentError: 2 },
   prior: []
 };
-const answer = { strategyId: "compare-marks", reason: "repeated_contrast" };
+const answer = { strategyId: "compare-marks", reason: "repeated_contrast", evidenceRefs:["e1","e2"] };
 
 test("Bedrock validates the configured project and disabled logging on every call and sends only the structured selection", async () => {
   const commands = [];
@@ -95,4 +95,18 @@ test("US Ergo verifies the active profile and every routing destination before i
   await assert.rejects(select(input, signal));
   assert.equal(calls, 1);
   assert.equal(lessonBedrock({ ...env, SNAPDLY_BEDROCK_MODEL: "global.unreviewed-1" }), null);
+});
+
+test("a choice must cite every supporting fact from its own option exactly once", () => {
+  const { permittedChoice } = require("../server/lesson-packet");
+  const options = [...input.options, { id: "continue", reason: "ordinary_practice", requiredRefs: [] }];
+  assert.ok(permittedChoice(answer, options));
+  assert.ok(permittedChoice({ strategyId:"continue", reason:"ordinary_practice", evidenceRefs:[] }, options));
+  for (const invalid of [
+    null, {}, { strategyId:answer.strategyId, reason:answer.reason },
+    { ...answer, text:"Look here" }, { ...answer, evidenceRefs:["e1"] }, { ...answer, evidenceRefs:["e1","e1"] },
+    { ...answer, evidenceRefs:["e2","e3"] }, { ...answer, evidenceRefs:["e1","e2","e3"] },
+    { ...answer, evidenceRefs:"e1" }, { ...answer, reason:"ordinary_practice" }, { ...answer, strategyId:"unlock" },
+    { strategyId:"continue",reason:"ordinary_practice",evidenceRefs:["e1"] }
+  ]) assert.equal(permittedChoice(invalid, options), false);
 });

@@ -37,15 +37,16 @@
   };
 
   const assetRoot = "assets/sound-hunt";
+  const speechRoot = assetRoot + "/voice-2";
   const words = [];
   const letters = [];
   for (const [letter, [phoneme, cue, names]] of Object.entries(roster)) {
-    letters.push({ id: letter, cue, audio: `${assetRoot}/letter-${letter.toLowerCase()}.wav`, version: 1, rule: letter === "X" ? "letter-name" : "initial-sound" });
+    letters.push({ id: letter, cue, audio: `${speechRoot}/letter-${letter.toLowerCase()}.wav`, version: 2, rule: letter === "X" ? "letter-name" : "initial-sound" });
     for (const [index, name] of names.split("|").entries()) {
       const id = name.replace(/[^a-z]+/g, "-");
       const initial = letter === "X" ? index === 0 ? "ɛ" : "z" : phoneme;
       words.push({ id, name, letter, phoneme: initial, art: `${assetRoot}/${id}.png`,
-        audio: `${assetRoot}/word-${id}.wav`, version: 2 });
+        audio: `${speechRoot}/word-${id}.wav`, version: 3 });
     }
   }
 
@@ -55,8 +56,17 @@
       return review?.version === entry.version && typeof review.record === "string" && review.record.trim() &&
         /^[0-9a-f]{64}$/.test(review.audioSha256) && (!entry.art || /^[0-9a-f]{64}$/.test(review.artSha256));
     }
-    return { words: words.filter(word => approved(word, reviews?.words?.[word.id])),
-      letters: letters.filter(letter => approved(letter, reviews?.letters?.[letter.id])) };
+    function reviewed(entries, decisions, previousVersion) {
+      return entries.flatMap(entry => {
+        const review = decisions?.[entry.id];
+        // The earlier family recordings remain bundled until the replacement is reviewed.
+        const candidate = review?.version === previousVersion
+          ? { ...entry, version: previousVersion, audio: entry.audio.replace(speechRoot, assetRoot) }
+          : entry;
+        return approved(candidate, review) ? [candidate] : [];
+      });
+    }
+    return { words: reviewed(words, reviews?.words, 2), letters: reviewed(letters, reviews?.letters, 1) };
   }
 
   return { words, letters, available, version: 2 };

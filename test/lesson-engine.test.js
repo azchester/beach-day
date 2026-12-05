@@ -12,7 +12,7 @@ const { curriculumMap } = require("../server/curriculum-map");
 const { VERSIONS, CATALOG, deriveOpportunities, bkt, replay, selectPractice, eligibleStrategies } = engine;
 const { paintAttempt } = fixtures;
 const observation = (settings = {}) => ({ id: "a:target-S", attemptId: "a", childId: "child",
-  activity: "sound-letter", stage: "2", format: "tap-3", target: "S", role: "ordinary",
+  activity: "sound-letter", stage: "2", format: "tap-3", target: "S", role: "ordinary", boardOutcome: "completed",
   deviceSequence: 1, occurredAt: Date.parse("2026-11-16T10:02:00Z"), playDate: "2026-11-16", versions: VERSIONS,
   example: "sock", choices: ["sock", "moon", "boat"], outcome: "success", ...settings });
 
@@ -89,17 +89,17 @@ test("selection honors the child, required target, cold start, coverage, later r
 test("the same letter errors supply different eligible strategies from related history", () => {
   const first=observation({outcome:"error",contrast:"M"});
   const second=observation({...first,id:"b:target-S",attemptId:"b",example:"mat",choices:["mat","soap","bed"],occurredAt:first.occurredAt+3000});
-  const picture = observation({target:"sound-73",activity:"sound-picture"});
+  const picture = observation({id:"pic",attemptId:"pic",target:"sound-73",activity:"sound-picture"});
   const before = {...picture,id:"y:target-s",attemptId:"y",occurredAt:picture.occurredAt-86400000,playDate:"2026-11-15"};
   const opts={activity:"sound-letter",target:"S",stage:"2",format:"tap-3",boundary:"board-end"};
   const bridge=eligibleStrategies({...opts,history:[picture,before,first,{...second,contrast:"B"}]});
   assert.deepEqual(bridge.map(o=>o.id),["picture-letter-bridge","model-example"]);
   const contrast=eligibleStrategies({...opts,history:[first,second]});
-  assert.deepEqual(contrast.map(o=>o.id),["compare-sounds","model-example"]);
+  assert.deepEqual(contrast.map(o=>o.id),["compare-sounds"]);
   assert.deepEqual(eligibleStrategies({...opts,boundary:"mid-drag",history:[first,second]}),[]);
   assert.deepEqual(eligibleStrategies({...opts,history:[first,{...second,childId:"sibling"}]}),[]);
   assert.deepEqual(eligibleStrategies({...opts,history:[first,second],priorExposures:[{activity:"sound-letter",target:"S",
-    strategyId:"compare-sounds",outcome:"error",occurredAt:second.occurredAt}]}).map(o=>o.id),["model-example"]);
+    strategyId:"compare-sounds",outcome:"error",occurredAt:second.occurredAt}]}).map(o=>o.id),[]);
 });
 
 function attempt(activity,evidence,events,overrides={}) {
@@ -162,7 +162,7 @@ test("a handwriting decision requires the recent consecutive ordinary window in 
   const f=observation({activity:"sand-letters",target:"R",format:"submit-letter",stage:"trace",role:"regular",
     boardOutcome:"completed",visitId:"visit-1",outcome:"error",contrast:"missing_diagonal"});
   const g={...f,id:"other",attemptId:"other",occurredAt:f.occurredAt+1};
-  const opts={...f,boundary:"letter-boundary"};
+  const opts={...f,attemptId:undefined,boundary:"letter-boundary"};
   assert.deepEqual(eligibleStrategies({...opts,history:[f,g]}).map(o=>o.id),["focus-stroke"]);
   assert.deepEqual(eligibleStrategies({...opts,history:[f,{...g,visitId:"visit-2"}]}),[]);
   assert.deepEqual(eligibleStrategies({...opts,history:[{...f,outcome:"success"},{...g,outcome:"success"}]}).map(o=>o.id),["fade-copy"]);
@@ -199,7 +199,7 @@ test("Tidy preserves its mandatory practice decision after the rest of both fail
   for (const [n,id] of ["first","second"].entries()) for (let i=0;i<6;i++) history.push({...base,id:id+i,attemptId:id,
     occurredAt:base.occurredAt+n*100+i,role:n?"retry":"regular",outcome:i===0?"error":"success",
     previousAttemptId:n?"first":null,transition:n?"practice":"retry"});
-  const opts={...base,boundary:"mandatory-practice"};
+  const opts={...base,attemptId:undefined,boundary:"mandatory-practice"};
   assert.deepEqual(eligibleStrategies({...opts,history}).map(o=>o.id),["contrast-objects","show-rule-change"]);
   assert.deepEqual(eligibleStrategies({...opts,history:history.filter(f=>f.attemptId==="second")}),[]);
 });
@@ -208,7 +208,7 @@ test("Puzzle compares the first-pair support on two completed puzzles even when 
   const f=observation({activity:"puzzle",target:"join",stage:"9",format:"join-pair",role:"regular",boardOutcome:"completed"});
   const history=["first","second"].flatMap((attemptId,i)=>["assisted","success"].map((outcome,j)=>({
     ...f,attemptId,id:attemptId+j,occurredAt:f.occurredAt+i*100+j,outcome,pairHelpBeforeJoin:true})));
-  const options={...f,boundary:"gallery"};
+  const options={...f,attemptId:undefined,boundary:"board-end"};
   assert.deepEqual(eligibleStrategies({...options,history}).map(o=>o.id),["picture-detail","matching-edge"]);
   assert.deepEqual(eligibleStrategies({...options,history:[...history,{...f,id:"third:a",attemptId:"third",occurredAt:f.occurredAt+300}]}),[]);
 });

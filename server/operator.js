@@ -47,8 +47,9 @@ async function operatorAction({ store, identity, audit, origin, output = process
         response = "Updated activity access for the selected child.\n";
       } else if (action === "tutor-health") {
         const from=Date.parse(args[0]), to=Date.parse(args[1]);
-        if (args.length !== 3 || !Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new Error("Provide START_ISO END_ISO CASE_UUID.");
-        response=JSON.stringify(pilot.lessonMetrics(from,to),null,2)+"\n";
+        const usage = args.length === 4 && args[2] === "--usage";
+        if ((!usage && args.length !== 3) || !Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new Error("Provide START_ISO END_ISO CASE_UUID.");
+        response=JSON.stringify(usage ? pilot.lessonUsage(from,to) : pilot.lessonMetrics(from,to),null,2)+"\n";
       } else if (action === "household") {
         const household = store.householdByEmail(String(subject).trim().toLowerCase());
         response = JSON.stringify(household ? { id: household.id, email: household.email,

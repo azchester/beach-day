@@ -17,7 +17,7 @@
 
   // This surface only displays material already supplied by an activity.
   // It never commits a response, calls finish, or mutates a child's board.
-  function show(title, instruction, visual, { onContinue, cleanup } = {}) {
+  function show(title, instruction, visual, { onContinue, cleanup, received } = {}) {
     close();
     const dialog = document.createElement("dialog");
     dialog.className = "activity-teaching";
@@ -44,6 +44,7 @@
     document.body.append(dialog);
     demonstration = { dialog, cleanup };
     dialog.showModal();
+    if (dialog.open && visual.getClientRects().length && !document.hidden) received?.("shown");
     next.focus();
   }
 
@@ -66,10 +67,10 @@
     return root.SnapdlyLessons.deriveOpportunities(record);
   }
 
-  function offer(record, fact, boundary, available, isCurrent, deliver, onOffer, actionLabel) {
+  function offer(record, fact, boundary, available, isCurrent, deliver, onOffer, actionLabel, practice) {
     if (!record || !fact || !available.length || !isCurrent()) return;
     root.SnapdlyLessonClient?.boundary({ record, target: fact.target, stage: fact.stage, format: fact.format,
-      boundary, available, isCurrent, deliver, onOffer, actionLabel });
+      boundary, available, isCurrent, deliver, onOffer, actionLabel, practice });
   }
 
   root.ActivityTeaching = { cancel, close, show, row, figure, facts, offer };

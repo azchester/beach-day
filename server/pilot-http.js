@@ -12,7 +12,7 @@ function deviceMetadata(req, body) {
   return { kind, platform };
 }
 
-function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
+function makePilotApi({ store, origin, now, HttpError, json, jsonBody, sessionRequired, parentRequired, verifiedParent, throttle,
   reconcileRemovals, interpretBrief, recommendGame, chooseLesson }) {
   const pilot = store.pilot;
   const uploadingHouseholds = new Set();
@@ -100,6 +100,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
         const version = activeChild && pilot.consent(activeChild, "photo") === "confirmed" && store.avatarVersion(activeChild);
         return reply(res, 200, {
           deviceId: session.device_id, childId: activeChild, pilot: true, allowSoundFixtures: pilot.allowSoundFixtures,
+          offlinePlayUntil: activeChild && session.device_kind === "tablet" && !(session.parent_until > now()) ? session.expires_at : null,
           children: pilot.pickerChildren(session.household_id).map(child => ({
             ...child, drawingPublicKey: pilot.drawings.publicKey(session.device_id, child.id)
           })),
@@ -181,20 +182,25 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
       const decision = pilot.beginLesson(session,body);
       if (!decision) return reply(res,200,{decision:null});
       const envelope = result => ({id:decision.id,childId:session.child_id,attemptId:body.attemptId,boundary:body.boundary,
-        revision:body.revision,versions:body.versions,activity:body.activity,stage:body.stage,format:body.format,target:body.target,...result});
+        ...(body.boundary === "mandatory-practice" && {practiceId:body.practice.id,practiceDigest:body.practiceDigest}),
+        slot:decision.slot,boardDigest:body.boardDigest,visitId:body.visitId,cutoff:body.cutoff,revision:body.revision,versions:body.versions,activity:body.activity,stage:body.stage,format:body.format,target:body.target,...result});
       if ("cached" in decision) return reply(res,200,{decision:decision.cached && envelope(decision.cached)});
       const started = performance.now(), controller = new AbortController();
       const timer = setTimeout(() => controller.abort(),1950);
-      const result = {strategyId:"continue",reason:"ordinary_practice",source:"unavailable",promptVersion:1,
-        model:chooseLesson?.model || null,fallback:"disabled"};
+      const result = {strategyId:"continue",reason:"ordinary_practice",evidenceRefs:[],source:"unavailable",
+        model:chooseLesson?.model || null,fallback:decision.inputForModel ? "disabled" : "packet_limit"};
       try {
-        if (chooseLesson) {
+        if (chooseLesson && decision.inputForModel) {
           const timeout = new Promise((_,reject) => controller.signal.addEventListener("abort",()=>reject(new Error("deadline")),{once:true}));
-          const selected = await Promise.race([chooseLesson(decision.inputForModel,controller.signal),timeout]);
-          const permitted = selected && Object.keys(selected).length === 2 && (
-            selected.strategyId === "continue" && selected.reason === "ordinary_practice" ||
-            decision.options.some(o => o.id === selected.strategyId && o.reason === selected.reason));
-          if (permitted) Object.assign(result,{strategyId:selected.strategyId,reason:selected.reason,source:"model",fallback:null});
+          result.invoked = true;
+          const selected = await Promise.race([chooseLesson(decision.inputForModel,controller.signal,usage => {
+            if (Number.isSafeInteger(usage.inputTokens) && Number.isSafeInteger(usage.outputTokens)) {
+              result.usage = {inputTokens:usage.inputTokens,outputTokens:usage.outputTokens};
+            }
+          }),timeout]);
+          if (require("./lesson-packet").permittedChoice(selected,decision.options) && !controller.signal.aborted) {
+            Object.assign(result,{...selected,source:"model",fallback:null});
+          }
           else result.fallback = "invalid";
         }
       } catch (error) {
@@ -209,7 +215,7 @@ function makePilotApi({ store, origin, HttpError, json, jsonBody, sessionRequire
         throw new HttpError(403,"Tutor access has ended.");
       }
       if (pilot.lessonSnapshot(active).revision !== decision.revision) {
-        Object.assign(result,{strategyId:"continue",reason:"ordinary_practice",source:"unavailable",fallback:"stale"});
+        Object.assign(result,{strategyId:"continue",reason:"ordinary_practice",source:"unavailable",evidenceRefs:[],fallback:"stale"});
       }
       result.latencyMs = Math.round(performance.now()-started);
       pilot.finishLesson(decision.id,result);

@@ -137,6 +137,11 @@
       const strategy = row.strategyId.replaceAll("-", " ");
       const status = {delivered:"Tried",accepted:"Chose",offered:"Was offered",declined:"Skipped",interrupted:"Left before trying"}[row.status];
       if (status) notes.push(dateLabel(row.playDate) + " · " + status + " the " + strategy + " example.");
+      for (const check of row.checkHistory || []) {
+        notes.push(dateLabel(check.day) + (check.status === "skipped" ? " · Skipped the independent check." : " · Left the independent check in progress."));
+      }
+      if (row.status === "delivered" && !row.immediate && !row.later)
+        notes.push("Awaiting an independent check for " + targetLabel(activity.activity,row.target) + ".");
       for (const [check,label] of [[row.immediate,"Fresh check"],[row.later,"Later check"]]) {
         if (!check) continue;
         const result = {success:"correct on the first response without a cue",error:"an independent first response that did not match",

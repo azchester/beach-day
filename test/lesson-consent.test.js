@@ -97,10 +97,10 @@ test("historical core approvals keep play and BKT while remote teaching requires
     HttpError: class extends Error { constructor(status, message) { super(message); this.status = status; } },
     jsonBody: req => req.body,
     json: (res, status, body) => Object.assign(res, { status, body }),
-    chooseLesson: async () => {
+    chooseLesson: async input => {
       calls++;
       if (changeWhilePending) update.run("snapdly-pilot-1", null, child);
-      return { strategyId: "fade-copy", reason: "independent_trace" };
+      return require("./lesson-fixture.cjs").answer(input,"fade-copy");
     }
   });
   const visit = randomUUID();
@@ -125,7 +125,7 @@ test("historical core approvals keep play and BKT while remote teaching requires
   assert.equal(Object.values(sync.lesson.skills)[0].count, 2);
   const body = {
     childId: child, activity: "sand-letters", stage: "trace", format: "submit-letter", target: "R",
-    boundary: "letter-boundary", available: ["fade-copy"], attemptId: boards[1].id,
+    boundary: "letter-boundary", available: ["fade-copy"], attemptId: boards[1].id, ...require("./lesson-fixture.cjs").binding(boards[1]),
     revision: sync.lesson.revision, versions: engine.VERSIONS
   };
   const request = async () => {

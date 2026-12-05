@@ -147,7 +147,7 @@
     if (verified) {
       const attempt = {...b.record, evidence:verified.evidence, outcome:status,playDate:day(s)};
       rules.progress(s.progress, attempt, s.scratch);
-      if (status === "completed" && ["regular","return"].includes(b.role) && b.first) {
+      if (status === "completed" && b.role === "regular" && b.first) {
         const key = b.letter + "." + b.stage;
         const recent = s.recent.get(key) || [];
         recent.push({id:b.record.id,...b.first});
@@ -171,6 +171,7 @@
       assisted:role === "focused",inputMode:"unknown",terminal:null,first:null,message:""};
     if (stage !== "later-recall") s.seen.add(letter);
     render(s);
+    if (s.screen.isConnected && !document.hidden) extra.received?.("shown");
     if (stage === "recall" || stage === "later-recall") void speak(s,b,"name");
   }
   function ordinary(s,letter) {
@@ -292,7 +293,7 @@
   function boundary(s,b) {
     end(s,"completed");
     if (!s.pilot) return board(s,"L",b.stage === "trace" ? "copy" : b.stage === "copy" ? "recall" : "watch");
-    if (b.role === "focused") return board(s,b.letter,b.sourceStage,"return",{sourceAttemptId:b.record?.id,decisionId:b.decisionId});
+    if (b.role === "focused") return board(s,b.letter,"recall","return",{sourceAttemptId:b.record?.id,decisionId:b.decisionId});
     if (b.role === "readiness" && b.first?.outcome !== "match" || b.role === "readiness" && b.first?.assisted) {
       return board(s,b.letter,b.sourceStage || "trace");
     }
@@ -304,13 +305,13 @@
       row.feature && row.feature === history[0].feature);
     const ready = b.stage === "trace" && next === "trace" && history.length === 2 && history.every(row=>row.outcome==="match" && !row.assisted);
     b.offer = {focus,ready,next};
-    const practice = (strategy,id) => {
+    const practice = (strategy,id,received) => {
       if (session !== s || s.board !== b) return;
       const feature = b.first?.feature;
       s.recent.delete(key);
-      if (focus) return board(s,b.letter,b.stage === "recall" ? "copy" : "trace","focused",{
-        feature,sourceStage:b.stage,sourceAttemptId:b.record.id,decisionId:id});
-      if (ready) return board(s,b.letter,"recall","readiness",{sourceStage:b.stage,sourceAttemptId:b.record.id,decisionId:id});
+      if (focus) return board(s,b.letter,strategy === "fade-copy" ? "copy" : b.stage === "recall" ? "copy" : "trace","focused",{
+        feature,strategy,received,sourceStage:b.stage,sourceAttemptId:b.record.id,decisionId:id});
+      if (ready) return board(s,b.letter,"recall","readiness",{strategy,received,sourceStage:b.stage,sourceAttemptId:b.record.id,decisionId:id});
     };
     b.accept = practice;
     render(s);
@@ -362,6 +363,7 @@
     else if (guide) drawGlyph(surface,pathsFor(b),"guide",b.role === "focused" && focusStroke(b));
     if (display && b.stage !== "watch") {
       const example = makeSvg("Letter example");
+      if (b.strategy === "fade-copy") example.classList.add("teaching-fade-picture");
       drawGlyph(example,model.letters[b.letter].paths,"model",b.role === "focused" && focusStroke(b));
       rail.append(example);
     }

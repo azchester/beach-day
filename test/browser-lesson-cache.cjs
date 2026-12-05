@@ -4,6 +4,55 @@ const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const { chromium, webkit } = require("playwright");
 
+async function verifyNativeRestart(context) {
+  // Serve the tablet's packaged entry points and change only the network replies.
+  const root = require("node:path").resolve(__dirname, "..");
+  const { join } = require("node:path");
+  const state = { deviceId: "test-device", childId: "sunny", children: [{id: "sunny", eligible: true}],
+    access: {plan: "pilot", tutor: true, remoteTeaching: true}, difficulty: {}, progress: {},
+    offlinePlayUntil: Date.now() + 60000 };
+  let offline = false, rejected = false;
+  await context.addInitScript(() => {
+    window.SnapdlyNative = true;
+    localStorage.setItem("snapdly-tablet-authorized", "1");
+  });
+  await context.route("https://tablet.test/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith("/api/")) {
+      if (offline) return route.abort("internetdisconnected");
+      if (rejected) return route.fulfill({status: 401, json: {error: "Sign in"}});
+      return route.fulfill({json: state});
+    }
+    if (path === "/games.html") {
+      const body = (await readFile(join(root, "index.html"), "utf8")).replace('src="app.js"', 'src="native-play.js"');
+      return route.fulfill({body, contentType: "text/html"});
+    }
+    if (path === "/") return route.fulfill({path: join(root, "family.html"), contentType: "text/html"});
+    if (path === "/native-play.js") return route.fulfill({path: join(root, "mobile/native-play.js")});
+    if (/^\/[a-z0-9-]+\.(js|css)$/.test(path)) return route.fulfill({path: join(root, path.slice(1))});
+    return route.fulfill({status: 404, body: ""});
+  });
+  const online = await context.newPage();
+  await online.goto("https://tablet.test/games.html");
+  await online.locator('[data-game="paint"]').waitFor({state: "visible"});
+  await online.getByRole("button", {name: "Play Beach Day", exact: true}).click();
+  assert.equal(await online.evaluate(async () => (await BeachPilot.offlinePlayer())?.childId), "sunny");
+  await online.close();
+  offline = true;
+  const cold = await context.newPage();
+  await cold.goto("https://tablet.test/");
+  await cold.waitForURL("**/games.html");
+  await cold.locator('[data-game="paint"]').click();
+  await cold.getByRole("button", {name: "Sun", exact: true}).waitFor();
+  assert.equal(await cold.evaluate(() => BeachPilot.access.remoteTeaching), false);
+  offline = false;
+  rejected = true;
+  await cold.reload();
+  await cold.waitForURL("**/?tablet=1");
+  assert.equal(await cold.evaluate(() => BeachPilot.offlinePlayer()), null, "an explicit rejection clears offline play");
+  await cold.close();
+}
+
 async function verify(engine, source) {
   const browser = await engine.launch();
   try {
@@ -52,6 +101,34 @@ async function verify(engine, source) {
       delete crypto.subtle.encrypt;
     });
 
+    await save(a, { ...base, revision: 1 });
+    await a.evaluate(async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(IDBCursorWithValue.prototype, "value");
+      Object.defineProperty(IDBCursorWithValue.prototype, "value", { ...descriptor, get() {
+        if (this.key === "lesson-key:device-a:child-a") throw new DOMException("Cannot inject key into script value", "UnknownError");
+        return descriptor.get.call(this);
+      } });
+      try { await BeachPilot.pruneExpiredLessons(); }
+      finally { Object.defineProperty(IDBCursorWithValue.prototype, "value", descriptor); }
+    });
+    assert.deepEqual(await a.evaluate(() => window.lessonKeys()), [], "an unreadable scoped key drops only its tutor cache");
+
+    const brief = { ...base, revision: 1, entitledUntil: Date.now() + 1200 };
+    await save(a, brief);
+    assert.deepEqual(await read(b), brief);
+    const limit = Date.now() + 6000;
+    while (Date.now() < limit && (await b.evaluate(() => window.lessonKeys())).length) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.deepEqual(await b.evaluate(() => window.lessonKeys()), []);
+    assert.equal(await read(b), null, "untouched expired ciphertext and key are both cleared");
+
+    const renewable = { ...brief, entitledUntil: Date.now() + 1200 };
+    await save(a, renewable);
+    await save(a, { ...renewable, entitledUntil });
+    await b.waitForFunction(end => Date.now() > end, renewable.entitledUntil);
+    assert.equal((await read(b)).entitledUntil, entitledUntil, "renewal survives the previous timer");
+
     await save(a, base);
     const rebased = { ...base, rebasedFrom: 1500, checkpoint: { count: 2 }, tail: [{ id: "recent-fact" }] };
     await save(a, rebased);
@@ -94,6 +171,7 @@ async function verify(engine, source) {
 
     await save(b, base);
     assert.deepEqual(await b.evaluate(() => window.lessonKeys()), [], "free clients cannot start a new cache write");
+    await verifyNativeRestart(await browser.newContext());
   } finally {
     await browser.close();
   }
@@ -103,5 +181,5 @@ async function verify(engine, source) {
   const source = await readFile(require.resolve("../pilot"), "utf8");
   const results = await Promise.allSettled([chromium, webkit].map(engine => verify(engine, source)));
   for (const result of results) if (result.status === "rejected") throw result.reason;
-  console.log("Chromium and WebKit verified encrypted lesson cache ordering, rebase, downgrade and logout.");
+  console.log("Chromium and WebKit verified cache ordering, expiry, renewal, offline cold launch, downgrade and sign-out.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

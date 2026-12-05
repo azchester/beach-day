@@ -5,6 +5,17 @@
     active = null,
     selection = null;
   const boards = new WeakMap();
+  let expiryTimer;
+  function expire() {
+    if (!accepted) return;
+    const remaining = accepted.entitledUntil - Date.now();
+    if (remaining <= 0) {
+      reset();
+      return;
+    }
+    root.clearTimeout?.(expiryTimer);
+    expiryTimer = root.setTimeout?.(expire, Math.min(remaining, 2147483647));
+  }
   const lessons = () => root.SnapdlyLessons;
   const pilot = () => root.BeachPilot;
   function enabled() {
@@ -64,7 +75,10 @@
       return;
     }
     if (!accepted || base.childId !== accepted.childId || base.revision > accepted.revision ||
-      (base.revision === accepted.revision && base.entitledUntil >= accepted.entitledUntil)) accepted = base;
+      (base.revision === accepted.revision && base.entitledUntil >= accepted.entitledUntil)) {
+      accepted = base;
+      expire();
+    }
   }
   function select(context) {
     if (!enabled()) return null;
@@ -101,6 +115,7 @@
     }
   }
   function noteResponse(record) {
+    if (active?.record === record || active?.practice === record) cancel();
     let board = boards.get(record);
     if (!board || !enabled()) return;
     const predictions = (record.predictions ||= {});
@@ -122,8 +137,8 @@
       )
     ];
   }
-  function exposure(decisionId, status) {
-    if (enabled() && decisionId) return pilot().lessonExposure(decisionId, status);
+  function exposure(decisionId, status, step) {
+    if (enabled() && decisionId) return pilot().lessonExposure(decisionId, status, step);
   }
   function cancel() {
     if (!active) return;
@@ -134,12 +149,13 @@
     if (previous.shown && !previous.settled) void exposure(previous.id, "interrupted");
   }
   function reset() {
+    root.clearTimeout?.(expiryTimer);
     cancel();
     root.ActivityTeaching?.close();
     accepted = null;
     selection = null;
   }
-  function boundary({ record, stage, format, target, boundary, available, deliver, isCurrent, onOffer, actionLabel }) {
+  function boundary({ record, stage, format, target, boundary, available, deliver, isCurrent, onOffer, actionLabel, practice }) {
     cancel();
     if (
       !enabled() ||
@@ -154,11 +170,17 @@
       return;
     const controller = new AbortController(),
       childId = record.childId;
-    const request = { controller, started: performance.now() };
+    const state = lessons().boundaryState(record);
+    const signature = JSON.stringify(state);
+    const practiceState = practice && lessons().boundaryState(practice);
+    const practiceSignature = practiceState && JSON.stringify(practiceState);
+    const request = { controller, record, practice, started: performance.now() };
     active = request;
     const current = () =>
       active === request && enabled() && pilot().access?.remoteTeaching === true &&
-      accepted.childId === childId && isCurrent() && !document.hidden;
+      accepted.childId === childId && isCurrent() && navigator.onLine !== false && !document.hidden &&
+      JSON.stringify(lessons().boundaryState(record)) === signature &&
+      (!practice || JSON.stringify(lessons().boundaryState(practice)) === practiceSignature);
     void (async () => {
       const timer = setTimeout(() => controller.abort(), 2000);
       try {
@@ -172,7 +194,19 @@
         const revision = accepted.revision;
         // Only the first-party API receives the validated in-progress attempt. The Bedrock adapter receives a derived enum/count payload.
         const { localRun, deviceId, ...partial } = record;
+        async function digestLayout(layout) {
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(layout));
+          return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+        }
+        const boardDigest = await digestLayout(state.layout);
+        const practiceDigest = practice && await digestLayout(practiceState.layout);
+        if (!current() || controller.signal.aborted) return;
         const body = {
+          ...(practice && {practiceDigest, practice: {id:practice.id,childId,activity:practice.activity,
+            versions:practice.versions,runId:practice.runId,startedAt:practice.startedAt,endedAt:Date.now(),outcome:"left",
+            contentId:practice.contentId,contentVersion:practice.contentVersion,deviceSequence:practice.deviceSequence,
+            evidence:practice.evidence,events:practice.events}}),
+          visitId: state.visitId, cutoff: state.cutoff, boardDigest,
           childId,
           attemptId: record.id,
           activity: record.activity,
@@ -202,6 +236,10 @@
           !current() ||
           controller.signal.aborted ||
           performance.now() - request.started >= 2000 ||
+          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.id) ||
+          (practice && (d.practiceId !== practice.id || d.practiceDigest !== practiceDigest)) ||
+          d.boardDigest !== boardDigest || d.visitId !== state.visitId || d.cutoff?.last !== state.cutoff.last ||
+          d.cutoff?.count !== state.cutoff.count || d.cutoff?.at !== state.cutoff.at ||
           d.revision !== accepted.revision ||
           d.revision !== revision ||
           d.childId !== childId ||
@@ -231,14 +269,22 @@
         onOffer?.();
         void exposure(d.id, "offered");
         const finish = acceptedOffer => {
-          if (!current()) {
+          if (!current() || accepted.revision !== revision) {
             cancel();
             return;
           }
           request.settled = true;
           cancel();
           void exposure(d.id, acceptedOffer ? "accepted" : "declined");
-          if (acceptedOffer && deliver(d.strategyId, d.id) !== false) void exposure(d.id, "delivered");
+          if (!acceptedOffer) return;
+          let steps = 0;
+          const received = (kind = "shown") => {
+            if (!enabled() || accepted.childId !== childId || !pilot().access.remoteTeaching || document.hidden) return;
+            const cue = kind === "played" ? d.strategyId + "-audio" : d.strategyId;
+            void exposure(d.id, "delivered", { no: ++steps, kind, cue, slot: d.slot ?? null });
+          };
+          try { deliver(d.strategyId, d.id, received); }
+          finally { if (!steps) void exposure(d.id, "interrupted"); }
         };
         accept.addEventListener("click", () => finish(true), { once: true });
         decline.addEventListener("click", () => finish(false), { once: true });
@@ -253,6 +299,12 @@
     enabled,
     select,
     examples,
+    followup(activity, stage) {
+      if (!enabled()) return null;
+      const today = dateAt(Date.now());
+      return accepted.followups?.findLast(row => row.activity === activity && row.stage === String(stage) &&
+        row.strategy !== "readiness-check" && (!row.immediate || row.day < today));
+    },
     begin,
     noteResponse,
     receive,
@@ -263,8 +315,11 @@
     reset,
     projection: () => (enabled() ? projection() : null)
   };
+  root.addEventListener?.("offline", cancel);
   root.addEventListener?.("pagehide", cancel);
   root.document?.addEventListener("visibilitychange", () => {
     if (document.hidden) cancel();
+    else expire();
   });
+  root.addEventListener?.("pageshow", expire);
 })(globalThis);

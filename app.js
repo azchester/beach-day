@@ -854,7 +854,7 @@
     if (pilot) {
       checkingGame = true;
       await pilotReady;
-      var authorized = await BeachPilot.probe();
+      var authorized = await BeachPilot.probe(true);
       checkingGame = false;
       if (!authorized) return;
       BeachPilot.status("");
@@ -1079,7 +1079,7 @@
     const options = ["contrast-objects"];
     if (previous) options.push("show-rule-change");
     const isCurrent = () => activeGame === "tidy" && tidyAttempt === practice && !Object.keys(session.matchup).length;
-    ActivityTeaching.offer(record, fact, "mandatory-practice", options, isCurrent, strategy => {
+    ActivityTeaching.offer(record, fact, "mandatory-practice", options, isCurrent, (strategy, decisionId, received) => {
       const row = ActivityTeaching.row();
       const changed = strategy === "show-rule-change";
       for (const item of [anchor, other]) {
@@ -1093,17 +1093,17 @@
       const currentRule = rule.join(" and ");
       ActivityTeaching.show(changed ? "The sorting rule changed" : "Look at these two",
         changed ? "First we sorted by " + previous.join(" and ") + ". Now sort by " + currentRule + "."
-          : "Look at " + currentRule + " to find where each one belongs.", row);
-    });
+          : "Look at " + currentRule + " to find where each one belongs.", row, { received });
+    }, undefined, undefined, practice);
   }
 
   function offerPathTeaching(record, finished) {
     if (!finished.routeBlocks?.length || finished.hardCheck) return;
-    const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "assisted");
+    const fact = ActivityTeaching.facts(record).find(fact => fact.target === "detour");
     const route = CrabPilot.route(finished.opening.start, finished.opening.goal, finished.mask);
     if (!fact || !route || route.length < 2) return;
     const isCurrent = () => activeGame === "path" && pathAttempt === record && !document.hidden;
-    ActivityTeaching.offer(record, fact, "board-end", ["first-legal-turn", "contrast-routes"], isCurrent, strategy => {
+    ActivityTeaching.offer(record, fact, "board-end", ["first-legal-turn", "contrast-routes"], isCurrent, (strategy, decisionId, received) => {
       const contrast = strategy === "contrast-routes";
       const grid = document.createElement("div");
       grid.className = "teaching-route";
@@ -1126,7 +1126,7 @@
       pauseTimer(timer);
       ActivityTeaching.show(contrast ? "A new way around" : "The first step",
         contrast ? "Follow the sand around the blocked spot to reach the bucket." : "From the crab, look for the marked sand tile next door.",
-        grid, { cleanup: () => { if (isCurrent() && boardTransition === timer) resumeTimer(timer); } });
+        grid, { received, cleanup: () => { if (isCurrent() && boardTransition === timer) resumeTimer(timer); } });
     });
   }
 
@@ -1755,6 +1755,7 @@
       dealOrder[i] = dealOrder[j];
       dealOrder[j] = saved;
     }
+    if (puzzleAttempt) puzzleAttempt.evidence.dealOrder = [...dealOrder];
     puzzlePos = {};
     var index = 0;
     for (var row = 0; row < rows; row++) {
@@ -2094,7 +2095,7 @@
     const errors = ActivityTeaching.facts(record).filter(fact => fact.outcome === "error");
     // Prefer a confusion seen twice in this picture; the server also checks
     // comparable independent regions in earlier pictures.
-    const fact = errors.find(a => errors.some(b => a !== b && a.target === b.target && a.contrast === b.contrast)) || errors.at(-1);
+    const fact = errors.findLast(a => errors.some(b => a !== b && a.target === b.target && a.contrast === b.contrast)) || errors.at(-1);
     if (!fact) return;
     const expected = paintLabelsByPot.find(label => label.id === fact.target);
     const confused = paintLabelsByPot.find(label => label.id === fact.contrast);
@@ -2102,7 +2103,7 @@
     const options = confused ? ["match-mark", "compare-marks"] : ["match-mark"];
     const size = record.events.length;
     const isCurrent = () => activeGame === "paint" && paintAttempt === record && !pickerOpen() && record.events.length === size;
-    ActivityTeaching.offer(record, fact, boundary, options, isCurrent, strategy => {
+    ActivityTeaching.offer(record, fact, boundary, options, isCurrent, (strategy, decisionId, received) => {
       const compare = strategy === "compare-marks";
       const row = ActivityTeaching.row();
       const draw = (label, name, pot) => {
@@ -2122,17 +2123,17 @@
       row.append(draw(expected, "Paint pot", true), draw(expected, "Matching space", false));
       if (compare) row.append(draw(confused, "Different mark", false));
       ActivityTeaching.show(compare ? "Look at both marks" : "Match the mark",
-        compare ? "Find the two marks with the same shape." : "The mark on the pot matches the mark in the space.", row);
+        compare ? "Find the two marks with the same shape." : "The mark on the pot matches the mark in the space.", row, { received });
     });
   }
 
   function offerPuzzleTeaching(record) {
-    const hint = record.events.find(event => event.action === "hint");
     const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "assisted");
-    if (!hint || !fact) return;
-    const pair = [Number(hint.itemId), Number(hint.targetId)];
+    const join = fact && record.events.find(event => event.id === fact.responseEventId);
+    if (!join) return;
+    const pair = [Number(join.itemId), Number(join.targetId)];
     const isCurrent = () => activeGame === "puzzle" && puzzleAttempt === record && !pickerOpen();
-    ActivityTeaching.offer(record, fact, "board-end", ["picture-detail", "matching-edge"], isCurrent, strategy => {
+    ActivityTeaching.offer(record, fact, "board-end", ["picture-detail", "matching-edge"], isCurrent, (strategy, decisionId, received) => {
       const row = ActivityTeaching.row();
       const joined = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       const coords = pair.map(id => Puzzle.rowCol(puzzleSession, id));
@@ -2156,7 +2157,7 @@
       row.append(ActivityTeaching.figure(joined, "Two neighboring pieces"));
       ActivityTeaching.show(strategy === "matching-edge" ? "Look at the edges" : "Follow the picture",
         strategy === "matching-edge" ? "The bump on one piece fits the space on its neighbor." :
-          "Look at the picture where these two pieces meet.", row);
+          "Look at the picture where these two pieces meet.", row, { received });
     });
   }
 

@@ -16,6 +16,7 @@
     await BeachPilot.openStorage();
     const state = await authorize("player/state");
     if (!expectedDevice || expectedDevice !== state.deviceId) throw new Error("The tablet session changed.");
+    await BeachPilot.rememberOfflinePlayer(state);
     await BeachPilot.loadDevice(state);
   }
 
