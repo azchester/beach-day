@@ -135,7 +135,7 @@
     return session?.cue !== null && session?.cue !== undefined ? { ...session, cue: null } : session;
   }
 
-  function step(session, x, y) {
+  function step(session, x, y, allowAutomaticGuidance = true) {
     if (session.complete || x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return { ok: false, session, outcome: "ignored" };
     const target = y * WIDTH + x;
     const obstacle = Boolean(session.obstacles[target]);
@@ -149,7 +149,8 @@
         outcome: session.guided ? "guided-ignored" : obstacle ? "obstacle" : "invalid",
         session: { ...session, helpEvents, obstacleTaps: session.obstacleTaps + Number(!session.guided && obstacle),
           invalidTaps: session.invalidTaps + Number(!session.guided && !obstacle), ignoredTaps: session.ignoredTaps + Number(session.guided),
-          cue: helpEvents >= 3 ? null : session.cue, guided: session.guided || helpEvents >= 3 } };
+          cue: allowAutomaticGuidance && helpEvents >= 3 ? null : session.cue,
+          guided: session.guided || (allowAutomaticGuidance && helpEvents >= 3) } };
     }
     const revisit = session.moves.includes(target);
     const result = { ...session, current: target, crab: point(target), moves: [...session.moves, target], revisits: session.revisits + Number(revisit),

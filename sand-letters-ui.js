@@ -205,6 +205,7 @@
     }
     surface.onpointerdown = e => {
       if (b.active || b.submitting || b.closed || e.button !== 0 || b.strokes.length >= 100) return;
+      root.ActivityTeaching?.cancel();
       b.active = {id:e.pointerId,points:[point(e)]};
       const mode = e.pointerType === "pen" ? "stylus" : e.pointerType === "touch" ? "finger" : "unknown";
       b.inputMode = mode;
@@ -261,6 +262,7 @@
         ? "Want to try again or see mine?" : "Try again, or look at the example.";
       if (assessment.outcome === "match") root.BeachSound?.play("celebrate");
       render(s);
+      assessWriting(s,b,"play-response");
     };
     update();
   }
@@ -290,6 +292,30 @@
     dialog.onclose = () => dialog.remove();
     s.screen.append(dialog); dialog.showModal();
   }
+  function assessWriting(s,b,boundary) {
+    const fact=root.ActivityTeaching?.observation(b.record,boundary);
+    if (!fact) return;
+    const available=b.stage==="trace"?["focus-stroke"]:["highlight-model","fade-copy"];
+    const isCurrent=()=>session===s && s.board===b && !b.active && !b.submitting;
+    root.ActivityTeaching.offer(b.record,fact,boundary,available,isCurrent,(strategy,id,received)=>{
+      const feature=b.first?.feature;
+      const paths=model.letters[b.letter].paths;
+      const stroke=feature?focusStroke({...b,feature}):paths[0];
+      const visual=makeSvg("Capital "+b.letter);
+      if (strategy==="fade-copy") visual.classList.add("teaching-fade-picture");
+      drawGlyph(visual,strategy==="focus-stroke"?[stroke]:paths,"model",strategy==="highlight-model"?stroke:null);
+      root.ActivityTeaching.show(strategy==="focus-stroke"?"Look at this stroke":"Look at the letter",
+        feature && strategy!=="fade-copy"?model.featureCues[feature]:"Watch the shape, then try it on the sand.",visual,{
+          received:kind=>{
+            received(kind);
+            if (!b.closed) {
+              b.assisted=true;
+              event(s,b,{action:"prompt",kind:strategy==="focus-stroke"?"stroke":"example",delivery:"shown"});
+            }
+          }
+        });
+    });
+  }
   function boundary(s,b) {
     end(s,"completed");
     if (!s.pilot) return board(s,"L",b.stage === "trace" ? "copy" : b.stage === "copy" ? "recall" : "watch");
@@ -315,9 +341,11 @@
     };
     b.accept = practice;
     render(s);
-    if (ready || focus) {
+    if (!ready) {
+      assessWriting(s,b,"play-finish");
+    } else {
       s.recent.delete(key);
-      const available = ready ? ["fade-copy"] : b.stage === "trace" ? ["focus-stroke"] : ["highlight-model","fade-copy"];
+      const available = ["fade-copy"];
       root.SnapdlyLessonClient?.boundary?.({record:b.record,stage:b.stage,format:"submit-letter",target:b.letter,boundary:"letter-boundary",
         available,deliver:practice,onOffer:()=>{
           b.remoteShown = true;
@@ -338,7 +366,7 @@
       const {focus,next} = b.offer;
       label.textContent = b.message || "Another turn?";
       rail.append(label);
-      if (focus && !b.remoteShown) {
+      if (focus && !b.remoteShown && !root.SnapdlyLessonClient?.enabled()) {
         const practice = control("Practice this part",null,()=>b.accept("local",null));
         practice.className = "sand-focus";
         rail.append(practice);
@@ -379,9 +407,14 @@
       controls.append(undo,done);
       installWriting(s,b,surface,ink,done,undo);
       if (b.stage !== "warm-up") {
-        controls.append(control("🔊 Name","Hear letter name",()=>void speak(s,b,"name")),
-          control("See mine","Show example",()=>{b.showExample = true; b.assisted = true;
-            event(s,b,{action:"prompt",kind:"example",delivery:"shown"}); render(s);}));
+        const showExample = () => {
+          b.showExample = true; b.assisted = true;
+          event(s, b, { action: "prompt", kind: "example", delivery: "shown" });
+          render(s);
+        };
+        controls.append(control("🔊 Name", "Hear letter name", () => void speak(s, b, "name")),
+          control("See mine", "Show example", () => root.ActivityTeaching.requestHelp(b.record, {},
+            () => assessWriting(s, b, "play-help"), showExample)));
       }
       if (b.stage === "trace" && !b.first) controls.append(control("Practice a line",null,()=>board(s,b.letter,"warm-up")));
       if (b.stage === "recall" || b.stage === "later-recall") controls.append(control("Caregiver prompt",null,()=>promptCard(s,b)));

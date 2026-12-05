@@ -1129,6 +1129,7 @@ function openPilot({ db, transaction, now, ledgerPath, remoteLedger, localRemova
   return {
     synthetic: synthetic === true, allowSoundFixtures: synthetic === true, submitEmailConsent, restrictBouncedConsent, curriculum,
     drawings, access, lessonSnapshot,
+    lessonRevision: session => lessons.revision(session.child_id),
     beginLesson(session,input) { return transaction(() => access(session).remoteTeaching && lessons.beginDecision(session,input,dayAt(session.household_id))); },
     finishLesson:lessons.finishDecision, lessonMetrics:lessons.metrics, lessonUsage:lessons.usage,
     setAccess(household,child,plan,tutor) {

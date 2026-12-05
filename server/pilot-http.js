@@ -182,7 +182,7 @@ function makePilotApi({ store, origin, now, HttpError, json, jsonBody, sessionRe
       const decision = pilot.beginLesson(session,body);
       if (!decision) return reply(res,200,{decision:null});
       const envelope = result => ({id:decision.id,childId:session.child_id,attemptId:body.attemptId,boundary:body.boundary,
-        ...(body.boundary === "mandatory-practice" && {practiceId:body.practice.id,practiceDigest:body.practiceDigest}),
+        ...(["mandatory-practice","practice-entry"].includes(body.boundary) && {practiceId:body.practice.id,practiceDigest:body.practiceDigest}),
         slot:decision.slot,boardDigest:body.boardDigest,visitId:body.visitId,cutoff:body.cutoff,revision:body.revision,versions:body.versions,activity:body.activity,stage:body.stage,format:body.format,target:body.target,...result});
       if ("cached" in decision) return reply(res,200,{decision:decision.cached && envelope(decision.cached)});
       const started = performance.now(), controller = new AbortController();
@@ -214,7 +214,7 @@ function makePilotApi({ store, origin, now, HttpError, json, jsonBody, sessionRe
       if (!active || active.device_id !== session.device_id || active.child_id !== session.child_id || !pilot.access(active).remoteTeaching) {
         throw new HttpError(403,"Tutor access has ended.");
       }
-      if (pilot.lessonSnapshot(active).revision !== decision.revision) {
+      if (pilot.lessonRevision(active) !== decision.revision) {
         Object.assign(result,{strategyId:"continue",reason:"ordinary_practice",source:"unavailable",evidenceRefs:[],fallback:"stale"});
       }
       result.latencyMs = Math.round(performance.now()-started);

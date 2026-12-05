@@ -5,6 +5,8 @@
     active = null,
     selection = null;
   const boards = new WeakMap();
+  const assessed = new WeakMap();
+  let localExposures = [];
   let expiryTimer;
   function expire() {
     if (!accepted) return;
@@ -29,6 +31,9 @@
         accepted.childId === p.profile.childId &&
         accepted.entitledUntil > Date.now()
     );
+  }
+  function remoteAvailable() {
+    return enabled() && pilot().access?.remoteTeaching === true && navigator.onLine !== false;
   }
   function dateAt(at) {
     const parts = new Intl.DateTimeFormat("en-US", {
@@ -76,6 +81,7 @@
     }
     if (!accepted || base.childId !== accepted.childId || base.revision > accepted.revision ||
       (base.revision === accepted.revision && base.entitledUntil >= accepted.entitledUntil)) {
+      if (accepted?.childId !== base.childId) localExposures = [];
       accepted = base;
       expire();
     }
@@ -144,45 +150,134 @@
     if (!active) return;
     const previous = active;
     active = null;
+    root.clearTimeout?.(previous.timer);
     previous.controller.abort();
     previous.node?.remove();
-    if (previous.shown && !previous.settled) void exposure(previous.id, "interrupted");
+    if (previous.shown && !previous.settled) {
+      previous.interrupted?.();
+      void exposure(previous.id, "interrupted");
+    }
   }
   function reset() {
     root.clearTimeout?.(expiryTimer);
     cancel();
     root.ActivityTeaching?.close();
     accepted = null;
+    localExposures = [];
     selection = null;
   }
-  function boundary({ record, stage, format, target, boundary, available, deliver, isCurrent, onOffer, actionLabel, practice }) {
-    cancel();
-    if (
-      !enabled() ||
-      pilot().access?.remoteTeaching !== true ||
-      !record?.versions ||
-      record.childId !== accepted.childId ||
-      navigator.onLine === false ||
-      !available?.length ||
-      !isCurrent() ||
-      !lessons().CATALOG[record.activity]?.boundaries.includes(boundary)
-    )
-      return;
-    const controller = new AbortController(),
-      childId = record.childId;
+  function boundary({ record, stage, format, target, boundary, available, deliver, isCurrent, onOffer, actionLabel, practice, basicHint, onLocal }) {
+    const playing = lessons().isPlayBoundary(boundary);
+    if (!enabled() || !record?.versions || record.childId !== accepted.childId ||
+        !available?.length || !isCurrent() || document.hidden) return;
+    if (!playing && !lessons().CATALOG[record.activity]?.boundaries.includes(boundary)) return;
+    const remote = remoteAvailable;
+    if (!playing && !remote()) return;
     const state = lessons().boundaryState(record);
+    if (playing) {
+      const key = JSON.stringify([boundary,target,state.cutoff.last,state.cutoff.count]);
+      if (assessed.get(record) === key) return true;
+      assessed.set(record,key);
+    }
+    cancel();
+    const controller = new AbortController(), childId = record.childId;
     const signature = JSON.stringify(state);
     const practiceState = practice && lessons().boundaryState(practice);
     const practiceSignature = practiceState && JSON.stringify(practiceState);
     const request = { controller, record, practice, started: performance.now() };
     active = request;
     const current = () =>
-      active === request && enabled() && pilot().access?.remoteTeaching === true &&
-      accepted.childId === childId && isCurrent() && navigator.onLine !== false && !document.hidden &&
+      active === request && enabled() && accepted.childId === childId && isCurrent() && !document.hidden &&
+      (request.revision === undefined || request.revision === accepted.revision) &&
       JSON.stringify(lessons().boundaryState(record)) === signature &&
       (!practice || JSON.stringify(lessons().boundaryState(practice)) === practiceSignature);
+    function show(d, revision) {
+      if (request.decided || !current()) return;
+      request.decided = true;
+      if (d.strategyId === "continue") {
+        if (basicHint) { cancel(); basicHint(); }
+        return;
+      }
+      if (!available.includes(d.strategyId)) return;
+      function deliverCue() {
+        let steps = 0;
+        const received = (kind = "shown") => {
+          if (!enabled() || accepted.childId !== childId || (d.id && !pilot().access.remoteTeaching) || document.hidden) return;
+          const cue = kind === "played" ? d.strategyId + "-audio" : d.strategyId;
+          void exposure(d.id, "delivered", { no: ++steps, kind, cue, slot: d.slot ?? null });
+        };
+        try { deliver(d.strategyId, d.id, received); }
+        finally { if (!steps) void exposure(d.id, "interrupted"); }
+      }
+      if (basicHint) {
+        cancel();
+        deliverCue();
+        return;
+      }
+      const panel = document.createElement("aside");
+      panel.className = "lesson-offer";
+      panel.setAttribute("aria-label", "Optional teaching example");
+      const accept = document.createElement("button"),
+        decline = document.createElement("button");
+      accept.type = decline.type = "button";
+      accept.textContent = actionLabel || "Show me";
+      decline.textContent = "Keep playing";
+      panel.append(accept, decline);
+      document.body.append(panel);
+      request.id = d.id;
+      request.shown = true;
+      request.node = panel;
+      onOffer?.();
+      void exposure(d.id, "offered");
+      function rememberOutcome(outcome) {
+        const at = Date.now();
+        localExposures.push({ activity: record.activity, target, stage: String(stage), strategyId: d.strategyId,
+          attemptId: record.id, occurredAt: at, resolvedAt: at, outcome });
+        localExposures = localExposures.slice(-64);
+      }
+      request.interrupted = () => { if (playing) rememberOutcome("interrupted"); };
+      const finish = acceptedOffer => {
+        if (!current() || (d.id && (!remote() || accepted.revision !== revision))) {
+          cancel();
+          return;
+        }
+        if (request.settled) return;
+        request.settled = true;
+        if (playing) rememberOutcome(acceptedOffer?"accepted":"declined");
+        cancel();
+        void exposure(d.id, acceptedOffer ? "accepted" : "declined");
+        if (!acceptedOffer) return;
+        deliverCue();
+      };
+      accept.addEventListener("click", () => finish(true), { once: true });
+      decline.addEventListener("click", () => finish(false), { once: true });
+    }
+    const fallback = () => {
+      if (!playing || request.decided || !current()) return;
+      controller.abort();
+      if (onLocal?.()) { request.decided = true; return; }
+      const byId = new Map((accepted.ruleHistory || []).map(f => [f.id, f]));
+      for (const fact of accepted.tail || []) byId.set(fact.id, fact);
+      for (const attempt of [...pilot().pending.values(), ...pilot().active.values(), record]) {
+        for (const fact of facts(attempt)) byId.set(fact.id, fact);
+      }
+      const history = [...byId.values()].filter(f => f.childId === childId &&
+        f.occurredAt <= state.cutoff.at && f.occurredAt > (accepted.cutoff || 0));
+      let ruleBoundary = "board-end";
+      if (boundary === "practice-entry") ruleBoundary = "mandatory-practice";
+      else if (record.activity === "paint" && boundary !== "play-finish") ruleBoundary = "hint-request";
+      else if (record.activity === "sand-letters") ruleBoundary = "letter-boundary";
+      const choices = lessons().eligibleStrategies({ activity: record.activity, target, stage: String(stage), format,
+        boundary: ruleBoundary, attemptId: record.id, history,
+        priorExposures: [...(accepted.ruleExposures || []), ...localExposures].sort((a, b) => a.occurredAt - b.occurredAt) });
+      const option = choices.find(o => available.includes(o.id) && o.id !== "readiness-check" &&
+        !(o.id === "fade-copy" && stage === "trace"));
+      show({ strategyId: option?.id || "continue", id: null }, null);
+    };
+    if (playing) request.offline = fallback;
+    if (!remote()) { fallback(); return true; }
     void (async () => {
-      const timer = setTimeout(() => controller.abort(), 2000);
+      request.timer = setTimeout(() => { controller.abort(); fallback(); }, 2000);
       try {
         if (record.outcome !== "open") {
           await pilot()
@@ -192,6 +287,7 @@
           if (!current() || controller.signal.aborted) return;
         }
         const revision = accepted.revision;
+        request.revision = revision;
         // Only the first-party API receives the validated in-progress attempt. The Bedrock adapter receives a derived enum/count payload.
         const { localRun, deviceId, ...partial } = record;
         async function digestLayout(layout) {
@@ -229,13 +325,18 @@
           body: JSON.stringify(body),
           signal: controller.signal
         });
-        if (!response.ok || !current()) return;
+        if (!current()) return;
+        if (!response.ok) {
+          if (response.status === 429 || response.status >= 500) fallback();
+          else if (basicHint && current()) { cancel(); basicHint(); }
+          return;
+        }
         const { decision: d } = await response.json();
+        if (!d && basicHint) { fallback(); return; }
         if (
           !d ||
           !current() ||
           controller.signal.aborted ||
-          performance.now() - request.started >= 2000 ||
           !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.id) ||
           (practice && (d.practiceId !== practice.id || d.practiceDigest !== practiceDigest)) ||
           d.boardDigest !== boardDigest || d.visitId !== state.visitId || d.cutoff?.last !== state.cutoff.last ||
@@ -250,53 +351,24 @@
           d.target !== target ||
           d.boundary !== boundary ||
           d.versions?.catalog !== lessons().VERSIONS.catalog ||
-          !available.includes(d.strategyId)
+          (d.strategyId!=="continue" && !available.includes(d.strategyId))
         )
           return;
-        const panel = document.createElement("aside");
-        panel.className = "lesson-offer";
-        panel.setAttribute("aria-label", "Optional teaching example");
-        const accept = document.createElement("button"),
-          decline = document.createElement("button");
-        accept.type = decline.type = "button";
-        accept.textContent = actionLabel || "Show me";
-        decline.textContent = "Keep playing";
-        panel.append(accept, decline);
-        document.body.append(panel);
-        request.id = d.id;
-        request.shown = true;
-        request.node = panel;
-        onOffer?.();
-        void exposure(d.id, "offered");
-        const finish = acceptedOffer => {
-          if (!current() || accepted.revision !== revision) {
-            cancel();
-            return;
-          }
-          request.settled = true;
-          cancel();
-          void exposure(d.id, acceptedOffer ? "accepted" : "declined");
-          if (!acceptedOffer) return;
-          let steps = 0;
-          const received = (kind = "shown") => {
-            if (!enabled() || accepted.childId !== childId || !pilot().access.remoteTeaching || document.hidden) return;
-            const cue = kind === "played" ? d.strategyId + "-audio" : d.strategyId;
-            void exposure(d.id, "delivered", { no: ++steps, kind, cue, slot: d.slot ?? null });
-          };
-          try { deliver(d.strategyId, d.id, received); }
-          finally { if (!steps) void exposure(d.id, "interrupted"); }
-        };
-        accept.addEventListener("click", () => finish(true), { once: true });
-        decline.addEventListener("click", () => finish(false), { once: true });
+        if (performance.now()-request.started>=2000) { fallback(); return; }
+        if (d.source === "unavailable" && d.fallback !== "stale") fallback();
+        else if (d.fallback === "stale") return;
+        else show(d,revision);
       } catch {
-        /* The existing board remains playable on every failure. */
+        fallback();
       } finally {
-        clearTimeout(timer);
+        clearTimeout(request.timer);
       }
     })();
+    return true;
   }
   root.SnapdlyLessonClient = {
     enabled,
+    remoteAvailable,
     select,
     examples,
     followup(activity, stage) {
@@ -315,7 +387,10 @@
     reset,
     projection: () => (enabled() ? projection() : null)
   };
-  root.addEventListener?.("offline", cancel);
+  root.addEventListener?.("offline", () => {
+    if (active?.offline && !active.decided) active.offline();
+    else if (active?.id || !active?.decided) cancel();
+  });
   root.addEventListener?.("pagehide", cancel);
   root.document?.addEventListener("visibilitychange", () => {
     if (document.hidden) cancel();

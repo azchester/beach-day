@@ -369,17 +369,17 @@
     state.started = null;
   }
 
-  function currentKidHint() {
+  function currentKidHint(preview = false) {
     if (activeGame === "tidy" && !session.complete) {
       var id = selectedId || session.sandIds[0];
       var poolId;
       if (pilot) {
         var cue = tidyRules.hint(session, selectedId);
         if (!cue) return null;
-        session = cue.session;
+        if (!preview) session = cue.session;
         id = cue.itemId;
         poolId = cue.poolId;
-        if (tidyAttempt) Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
+        if (!preview && tidyAttempt) Object.assign(tidyAttempt.evidence, tidyRules.evidence(session));
       } else {
         var item = tidyRules.itemById(session, id);
         poolId = session.pools.find(function (pool) {
@@ -397,7 +397,7 @@
       };
     }
     if (activeGame === "path") {
-      if (pilot) {
+      if (pilot && !preview) {
         var requested = pathRules.requestHint(pathSession);
         var guidedChanged = requested.session.guided !== pathSession.guided;
         pathSession = requested.session;
@@ -450,9 +450,23 @@
     return null;
   }
 
-  function onKidTap(host, button) {
+  function onKidTap(host, button, standardOnly = false) {
     if (host !== visibleKidHost() || !cheerEl.hidden || peekOpen() || drag || crayonPointer !== null) return;
     var bubble = host.querySelector(".kid-hint");
+    if (!standardOnly && bubble && pilot && window.SnapdlyLessonClient?.enabled() && activeGame !== "crayon") {
+      const preview = currentKidHint(true);
+      if (!preview) return;
+      const standard = () => onKidTap(host, button, true);
+      if (preview.paint) return ActivityTeaching.requestHelp(paintAttempt, { regionId: preview.paint.regionId },
+        () => offerPaintTeaching(paintAttempt, "play-help"), standard);
+      if (preview.tidy) return ActivityTeaching.requestHelp(tidyAttempt, preview.tidy,
+        () => offerTidyTeaching(tidyAttempt, null, "play-help"), standard);
+      if (preview.puzzle) return ActivityTeaching.requestHelp(puzzleAttempt,
+        { itemId: String(preview.puzzle[0]), targetId: String(preview.puzzle[1]) },
+        () => offerPuzzleTeaching(puzzleAttempt, "play-help"), standard);
+      if (activeGame === "path") return ActivityTeaching.requestHelp(pathAttempt, {},
+        () => offerPathTeaching(pathAttempt, pathSession, "play-help"), standard);
+    }
     var hint = bubble && currentKidHint();
     if (bubble && !hint) return;
     stopKidIdle();
@@ -476,7 +490,6 @@
     if (hint.paint) {
       paintCue = hint.paint;
       BeachPilot.event(paintAttempt, { action: "hint", ...paintCue, shown: true });
-      offerPaintTeaching(paintAttempt, "hint-request");
     }
     if (hint.puzzle) {
       puzzleCue = hint.puzzle;
@@ -485,7 +498,9 @@
         action: "hint", itemId: String(puzzleCue[0]), targetId: String(puzzleCue[1])
       });
     }
-    if (hint.tidy) BeachPilot.event(tidyAttempt, { action: "hint", shown: true, outcome: "requested", ...hint.tidy });
+    if (hint.tidy) {
+      BeachPilot.event(tidyAttempt, { action: "hint", shown: true, outcome: "requested", ...hint.tidy });
+    }
     playKidPose("hint");
     BeachSound.play("hint");
   }
@@ -1069,17 +1084,18 @@
     }
   }
 
-  function offerTidyTeaching(record, practice) {
-    const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "error");
+  function offerTidyTeaching(record, practice, boundary = "practice-entry") {
+    const fact = ActivityTeaching.observation(record,boundary);
     const rule = session.attributes;
-    const anchor = session.items.find(item => item.id === session.practiceHint?.itemId);
+    const source = practice ? session.practiceHint?.itemId : record?.events.at(-1)?.itemId;
+    const anchor = session.items.find(item => item.id === source);
     const other = anchor && session.items.find(item => rule.some(axis => item[axis] !== anchor[axis]));
     if (!fact || !other) return;
     const previous = record.evidence.previousRule || [["kind"], ["color"], ["size"]][session.roundIndex - 1];
     const options = ["contrast-objects"];
     if (previous) options.push("show-rule-change");
-    const isCurrent = () => activeGame === "tidy" && tidyAttempt === practice && !Object.keys(session.matchup).length;
-    ActivityTeaching.offer(record, fact, "mandatory-practice", options, isCurrent, (strategy, decisionId, received) => {
+    const isCurrent = () => activeGame === "tidy" && tidyAttempt === (practice || record) && (!practice || !Object.keys(session.matchup).length);
+    ActivityTeaching.offer(record, fact, boundary, options, isCurrent, (strategy, decisionId, received) => {
       const row = ActivityTeaching.row();
       const changed = strategy === "show-rule-change";
       for (const item of [anchor, other]) {
@@ -1093,17 +1109,30 @@
       const currentRule = rule.join(" and ");
       ActivityTeaching.show(changed ? "The sorting rule changed" : "Look at these two",
         changed ? "First we sorted by " + previous.join(" and ") + ". Now sort by " + currentRule + "."
-          : "Look at " + currentRule + " to find where each one belongs.", row, { received });
+          : "Look at " + currentRule + " to find where each one belongs.", row, { received(kind) {
+          received(kind);
+          const active = practice || record;
+          if (active.outcome !== "open") return;
+          for (const item of [anchor, other]) {
+            if (!session.sandIds.includes(item.id) || session.hinted.includes(item.id)) continue;
+            const hint = tidyRules.hint(session, item.id);
+            if (!hint) continue;
+            session = hint.session;
+            Object.assign(active.evidence, tidyRules.evidence(session));
+            BeachPilot.event(active, { action: "hint", shown: true, itemId: item.id, targetId: hint.poolId });
+          }
+        } });
     }, undefined, undefined, practice);
   }
 
-  function offerPathTeaching(record, finished) {
-    if (!finished.routeBlocks?.length || finished.hardCheck) return;
-    const fact = ActivityTeaching.facts(record).find(fact => fact.target === "detour");
-    const route = CrabPilot.route(finished.opening.start, finished.opening.goal, finished.mask);
+  function offerPathTeaching(record, finished, boundary = "play-finish") {
+    if (finished.hardCheck) return;
+    const fact = ActivityTeaching.observation(record,boundary);
+    const start = boundary==="play-finish" ? finished.opening.start : finished.current;
+    const route = CrabPilot.route(start, finished.opening.goal, finished.mask);
     if (!fact || !route || route.length < 2) return;
     const isCurrent = () => activeGame === "path" && pathAttempt === record && !document.hidden;
-    ActivityTeaching.offer(record, fact, "board-end", ["first-legal-turn", "contrast-routes"], isCurrent, (strategy, decisionId, received) => {
+    ActivityTeaching.offer(record, fact, boundary, finished.routeBlocks?.length ? ["first-legal-turn", "contrast-routes"] : ["first-legal-turn"], isCurrent, (strategy, decisionId, received) => {
       const contrast = strategy === "contrast-routes";
       const grid = document.createElement("div");
       grid.className = "teaching-route";
@@ -1126,7 +1155,19 @@
       pauseTimer(timer);
       ActivityTeaching.show(contrast ? "A new way around" : "The first step",
         contrast ? "Follow the sand around the blocked spot to reach the bucket." : "From the crab, look for the marked sand tile next door.",
-        grid, { received, cleanup: () => { if (isCurrent() && boardTransition === timer) resumeTimer(timer); } });
+        grid, { received(kind) {
+          received(kind);
+          if (record.outcome !== "open" || pathSession.guided || pathSession.cue === route[1]) return;
+          pathSession = { ...pathSession, hintCount: pathSession.hintCount + 1, cue: route[1] };
+          pathCueEvent = recordPathEvent("hint", { shown: true, outcome: "shown", origin: start,
+            target: route[1], targetId: String(route[1]), guidanceCount: pathSession.helpEvents });
+        }, cleanup: () => { if (isCurrent() && boardTransition === timer) resumeTimer(timer); } });
+    }, undefined, undefined, undefined, () => {
+      if (boundary !== "play-response" || pathSession.guided || pathSession.helpEvents < 3) return false;
+      pathSession = { ...pathSession, guided: true, cue: null };
+      recordGuidedStep(true);
+      renderPath();
+      return true;
     });
   }
 
@@ -1218,6 +1259,7 @@
   function bindDrag(btn, item) {
     btn.addEventListener("pointerdown", function (event) {
       if (drag || event.isPrimary === false || event.button !== 0) return;
+      ActivityTeaching.cancel();
       event.preventDefault();
       BeachSound.play("pick");
       var rect = btn.getBoundingClientRect();
@@ -1266,6 +1308,7 @@
       outcome: result.ok ? "matched" : "mismatch", gesture,
       response: result.response, assisted: result.assisted, corrected: result.corrected, matching: result.matching
     }, session.complete);
+    if (pilot && !session.complete && !session.practice) offerTidyTeaching(tidyAttempt,null,"play-response");
     selectedId = result.ok ? null : itemId;
     renderTidy();
     var fresh = poolsEl.querySelector('[data-pool="' + poolEl.dataset.pool + '"]');
@@ -1454,7 +1497,9 @@
     if (!tile || !pathSession || pathSession.complete) return;
     var x = Number(tile.dataset.x);
     var y = Number(tile.dataset.y);
-    var result = pathRules.step(pathSession, x, y);
+    // A connected tutor can let the child try another route after repeated obstacle taps.
+    const consultTutor = pilot && !pathSession.hardCheck && window.SnapdlyLessonClient?.remoteAvailable();
+    var result = pathRules.step(pathSession, x, y, !consultTutor);
     if (pilot) {
       var guidedChanged = pathSession.guided !== result.session.guided;
       var qualifies = result.guidanceCount > pathSession.helpEvents;
@@ -1467,6 +1512,7 @@
       }, pathSession.complete);
       if (qualifies) pathTriggerEvents.push(moveId);
       if (guidedChanged || (result.ok && pathSession.guided)) recordGuidedStep(guidedChanged);
+      if (!pathSession.complete) offerPathTeaching(pathAttempt,pathSession,"play-response");
       if (guidedChanged) {
         renderPath();
         tile = pathBoard.querySelector('[data-x="' + x + '"][data-y="' + y + '"]');
@@ -1866,6 +1912,7 @@
   function bindJigDrag(btn, id) {
     btn.addEventListener("pointerdown", function (event) {
       if (peekOpen() || puzzleSession.complete || drag || event.isPrimary === false || event.button !== 0) return;
+      ActivityTeaching.cancel();
       event.preventDefault();
       event.stopPropagation();
       BeachSound.play("pick");
@@ -1947,6 +1994,14 @@
     if (snapped) {
       reactKid("nod", { won: puzzleSession.complete });
     } else if (moved) {
+      if (pilot && puzzleAttempt) {
+        // A free drop can simply rearrange the pieces. It is an observation, never a scored failure.
+        const pair=closestPuzzleSeat(ids,unclamped,Infinity);
+        if (pair) {
+          BeachPilot.event(puzzleAttempt,{action:"drop",outcome:"unjoined",itemId:String(pair.moving),targetId:String(pair.fixed)});
+          offerPuzzleTeaching(puzzleAttempt,"play-response");
+        }
+      }
       BeachSound.play("setDown");
       reactKid("hmm", { didMiss: true });
     }
@@ -2015,6 +2070,7 @@
     puzzlePos = PuzzleLayout.clampGroup(puzzlePos, ids, size.box, size.w, size.h);
     renderPuzzle();
     if (puzzleSession.complete) void afterPuzzle();
+    else if (pilot) offerPuzzleTeaching(puzzleAttempt,"play-response");
     return true;
   }
 
@@ -2092,13 +2148,10 @@
 
   function offerPaintTeaching(record, boundary) {
     if (!record || !window.SnapdlyLessonClient?.enabled()) return;
-    const errors = ActivityTeaching.facts(record).filter(fact => fact.outcome === "error");
-    // Prefer a confusion seen twice in this picture; the server also checks
-    // comparable independent regions in earlier pictures.
-    const fact = errors.findLast(a => errors.some(b => a !== b && a.target === b.target && a.contrast === b.contrast)) || errors.at(-1);
+    const fact = ActivityTeaching.observation(record,boundary);
     if (!fact) return;
     const expected = paintLabelsByPot.find(label => label.id === fact.target);
-    const confused = paintLabelsByPot.find(label => label.id === fact.contrast);
+    const confused = paintLabelsByPot.find(label => label.id === fact.contrast) || paintLabelsByPot.find(label => label.id !== fact.target);
     if (!expected) return;
     const options = confused ? ["match-mark", "compare-marks"] : ["match-mark"];
     const size = record.events.length;
@@ -2123,17 +2176,23 @@
       row.append(draw(expected, "Paint pot", true), draw(expected, "Matching space", false));
       if (compare) row.append(draw(confused, "Different mark", false));
       ActivityTeaching.show(compare ? "Look at both marks" : "Match the mark",
-        compare ? "Find the two marks with the same shape." : "The mark on the pot matches the mark in the space.", row, { received });
+        compare ? "Find the two marks with the same shape." : "The mark on the pot matches the mark in the space.", row, { received(kind) {
+          received(kind);
+          const regionId = record.events.at(-1)?.regionId;
+          if (record.outcome === "open" && Number.isInteger(regionId) && !paintSession.filled[regionId]) {
+            BeachPilot.event(record, { action: "hint", shown: true, regionId, potId: paintLabelsByPot.indexOf(expected) + 1 });
+          }
+        } });
     });
   }
 
-  function offerPuzzleTeaching(record) {
-    const fact = ActivityTeaching.facts(record).find(fact => fact.outcome === "assisted");
-    const join = fact && record.events.find(event => event.id === fact.responseEventId);
+  function offerPuzzleTeaching(record, boundary = "play-finish") {
+    const fact = ActivityTeaching.observation(record,boundary);
+    const join = fact && record.events.at(-1);
     if (!join) return;
     const pair = [Number(join.itemId), Number(join.targetId)];
     const isCurrent = () => activeGame === "puzzle" && puzzleAttempt === record && !pickerOpen();
-    ActivityTeaching.offer(record, fact, "board-end", ["picture-detail", "matching-edge"], isCurrent, (strategy, decisionId, received) => {
+    ActivityTeaching.offer(record, fact, boundary, ["picture-detail", "matching-edge"], isCurrent, (strategy, decisionId, received) => {
       const row = ActivityTeaching.row();
       const joined = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       const coords = pair.map(id => Puzzle.rowCol(puzzleSession, id));
@@ -2157,7 +2216,13 @@
       row.append(ActivityTeaching.figure(joined, "Two neighboring pieces"));
       ActivityTeaching.show(strategy === "matching-edge" ? "Look at the edges" : "Follow the picture",
         strategy === "matching-edge" ? "The bump on one piece fits the space on its neighbor." :
-          "Look at the picture where these two pieces meet.", row, { received });
+          "Look at the picture where these two pieces meet.", row, { received(kind) {
+            received(kind);
+            if (record.outcome !== "open" || !Puzzle.canSnap(puzzleSession, ...pair)) return;
+            puzzleCue = pair;
+            record.evidence.hints++;
+            puzzleHintEventId = BeachPilot.event(record, { action: "hint", itemId: String(pair[0]), targetId: String(pair[1]) });
+          } });
     });
   }
 
@@ -2269,6 +2334,7 @@
     if (!btn || btn.disabled || !paintSession) return;
     var result = Paint.selectColor(paintSession, Number(btn.dataset.color));
     if (!result.ok) return;
+    if (Number(btn.dataset.color) !== paintSession.selectedColor) ActivityTeaching.cancel();
     if (paintCue && Number(btn.dataset.color) !== paintCue.potId) clearKidHint();
     BeachPilot.touch(paintAttempt);
     paintSession = result.session;
@@ -2301,6 +2367,7 @@
     ActivityTeaching.cancel();
     var result = Paint.fill(paintSession, id);
     BeachPilot.event(paintAttempt, { action: "response", potId: paintSession.selectedColor, regionId: id }, result.session.complete);
+    if (!result.session.complete && pilot) offerPaintTeaching(paintAttempt,"play-response");
     if (!result.ok) {
       BeachSound.play("retry");
       var path = paintBlobs.querySelector('path[data-cell="' + id + '"]');
@@ -2329,7 +2396,7 @@
     paintRetry.hidden = saved;
     if (saved) {
       afterPicture(paintScreen);
-      if (pilot) offerPaintTeaching(attempt, "board-end");
+      if (pilot) offerPaintTeaching(attempt, "play-finish");
     }
   }
 

@@ -1,6 +1,6 @@
 # Tutor release verification
 
-The baseline is `5a5eec2`. The only change on main after the plan review at `7f9108c` removed Family Picnic. Both Beach Picnic modes in this release use solo play. The child can use built-in Help immediately. An approved pause with newly qualifying evidence can request another decision on the same board. A second request with the same qualifying evidence cannot start another inference.
+The baseline is `5a5eec2`. The only change on main after the plan review at `7f9108c` removed Family Picnic. Both Beach Picnic modes in this release use solo play. For an enrolled child with remote teaching enabled, each new meaningful play event can request a teaching decision on the current board. Duplicate requests for the same event share a decision.
 
 ## Comparison with the reviewed implementation
 
@@ -10,9 +10,15 @@ The baseline is `5a5eec2`. The only change on main after the plan review at `7f9
 | Partial | Tutor demonstrations and independent checks existed. The rule windows, readiness intervals, amount of decision context and checks for fresh material varied by activity. A selected or accepted action could be mistaken for a cue that actually appeared. |
 | Missing | Per-option supporting references, a frozen board and event cutoff, a separate receipt for each delivered step, and a nine-entry rehearsal for curriculum, BKT agreement and live selection. |
 
-## Evidence at the teaching boundary
+## In-activity teaching
 
-| Entry | First optional offer | Independent check |
+The game asks the model after a response, a Help tap, or an eligible board transition. It sends the activity goal, current board, recent observations, skill estimate, prior teaching outcomes and the cues the activity can show. The model can choose a cue on a first attempt or let play continue after repeated mistakes. Unsolicited coaching appears as an optional offer. On a Help tap, the model can give the standard activity hint or show a teaching example directly. Offline, the device answers the request immediately.
+
+Offline, or when an online decision misses the two-second deadline, the device applies the existing rules to cached and current play. A new response, change of board or departure cancels the earlier offer. Level progression and readiness checks keep their existing decision paths.
+
+## Evidence used by the deterministic fallback
+
+| Entry | Rule for an optional offer | Independent check |
 | --- | --- | --- |
 | Sound Hunt pictures | The current miss and an earlier miss for the same sound among the last three comparable ordinary boards, with different picture sets. A recurring wrong sound permits comparison. | Fresh word and position with the same sound and number of choices. |
 | Sound Hunt letters | The two-board rule for the same letter. A picture bridge also needs two independent picture dates. X has a separate letter-name action. | Fresh word and position for the letter. |

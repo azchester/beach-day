@@ -368,6 +368,7 @@
     const isCurrent = () => current === game && game.board === board && node.isConnected;
     node.addEventListener("pointerdown", event => {
       if (!isCurrent() || game.drag || !event.isPrimary || event.button !== 0) return;
+      ActivityTeaching.cancel();
       node.setPointerCapture(event.pointerId);
       const ghost = picture(word);
       ghost.classList.add("hunt-ghost");
@@ -405,11 +406,17 @@
     const heading = make("header", "", "hunt-heading");
     const avatar = button("", () => {
       if (game.drag) return;
-      const hint = SoundHunt.hint(game.board);
-      if (!hint) return;
-      game.hint = hint;
-      record(game, hint);
-      paintBoard(game);
+      const board = game.board;
+      const choice = board.choices.find(card => card.target >= 0 && !card.done);
+      if (!choice) return;
+      ActivityTeaching.requestHelp(game.attempt, { itemId: choice.word.id, targetId: board.targets[choice.target].id },
+        () => offerTeaching(game, game.attempt, board, "play-help"), () => {
+          const hint = SoundHunt.hint(board);
+          if (!hint) return;
+          game.hint = hint;
+          record(game, hint);
+          paintBoard(game);
+        });
     }, "hunt-avatar");
     avatar.setAttribute("aria-label", "Show a sound match");
     const image = make("img");
@@ -457,6 +464,7 @@
       paintBoard(game);
     }
     if (game.board.complete) onFinish(game);
+    else offerTeaching(game,game.attempt,game.board,"play-response");
   }
 
   function getCandidate(game) {
@@ -473,18 +481,16 @@
     return null;
   }
 
-  function offerTeaching(game, record, board) {
-    const recent = game.visit.recent;
-    const earlier = recent.slice(0, -1).flatMap(board => board.lessonErrors);
-    const fact = recent.at(-1)?.lessonErrors.find(value => earlier.some(prior => prior.target === value.target)) || recent.at(-1)?.lessonErrors.at(-1);
+  function offerTeaching(game, record, board, boundary = "play-finish") {
+    const fact = ActivityTeaching.observation(record,boundary);
     if (!fact) return;
     const match = game.bank.words.find(word => word.letter === fact.target);
     const familiar = match && game.activity === LETTER
       ? window.SnapdlyLessonClient.examples(PICTURE, SoundHunt.targetClass(PICTURE, match.phoneme)) : [];
-    const lessons = SoundHunt.teachingMaterial(board, fact, game.bank, familiar);
+    const lessons = SoundHunt.teachingMaterial(board, fact, game.bank, familiar, Math.random, boundary === "play-finish");
     if (!lessons) return;
     const isCurrent = () => current === game && game.board === board;
-    ActivityTeaching.offer(record, fact, "board-end", Object.keys(lessons), isCurrent, (id, decisionId, received) => {
+    ActivityTeaching.offer(record, fact, boundary, Object.keys(lessons), isCurrent, (id, decisionId, received) => {
       if (!isCurrent() || !lessons[id]) return;
       const { entries, practice, check } = lessons[id];
       const row = ActivityTeaching.row();
@@ -508,8 +514,19 @@
       const visual = make("div");
       visual.append(row, hear);
       ActivityTeaching.show(titles[id], text[id], visual, {
-        received, cleanup: () => clip?.pause(),
-        onContinue: () => {
+        received(kind) {
+          received(kind);
+          if (record.outcome !== "open" || kind !== "shown") return;
+          for (const choice of board.choices) {
+            if (choice.target < 0 || choice.done || board.hints.has(choice.word.id) ||
+                !entries.some(entry => entry.id === choice.word.id)) continue;
+            board.hints.add(choice.word.id);
+            Object.assign(record.evidence, SoundHunt.evidence(board));
+            game.pilot.event(record, { action: "hint", itemId: choice.word.id,
+              targetId: board.targets[choice.target].id, outcome: "shown" });
+          }
+        }, cleanup: () => clip?.pause(),
+        onContinue: boundary !== "play-finish" ? undefined : () => {
           if (current !== game || game.board !== board) return;
           game.visit.teachingCheck = check;
           nextBoard(game, 1, { kind: "practice", from: board.level, to: 1 }, practice);
@@ -517,8 +534,7 @@
       });
       play(0);
     }, () => {
-      game.offered = true;
-      game.visit.recent = [];
+      if (boundary === "play-finish") game.offered = true;
     });
   }
 

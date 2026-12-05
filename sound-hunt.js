@@ -159,7 +159,7 @@
     return positions() !== previous;
   }
 
-  function teachingMaterial(board, fact, bank, familiar = [], random = Math.random) {
+  function teachingMaterial(board, fact, bank, familiar = [], random = Math.random, reservePractice = true) {
     const { activity, level } = board;
     const key = entry => activity === LETTER ? entry.letter : entry.phoneme;
     const matches = bank.words.filter(word => targetClass(activity, key(word)) === fact.target);
@@ -175,9 +175,14 @@
     const bridge = matches.find(word => familiar.includes(word.id));
     const contrast = bank.words.find(word => !oldWords.has(word.id) && key(word) !== target &&
       [word.letter, targetClass(PICTURE, word.phoneme)].includes(fact.contrast) &&
-      !matches.some(match => match.phoneme === word.phoneme));
+      !matches.some(match => match.phoneme === word.phoneme)) ||
+      (!reservePractice && board.choices.map(choice => choice.word).find(word => key(word) !== target && !matches.some(match => match.phoneme === word.phoneme)));
     const lessons = {};
     function reserve(strategy, entries) {
+      if (!reservePractice) {
+        lessons[strategy] = { entries };
+        return;
+      }
       const illustrated = new Set(entries.filter(entry => !entry.rule).map(entry => entry.id));
       const practiceWords = bank.words.filter(word => key(word) !== target || illustrated.has(word.id));
       const practice = createBoard(activity, 1, { ...bank, words: practiceWords, requested: [target], avoid: oldWords,

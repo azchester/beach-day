@@ -181,7 +181,7 @@ async function paintDemonstration(browser, household) {
     await page.getByRole("option", { name: /Paint by Number/ }).tap();
     await page.getByRole("button", { name: "Sun", exact: true }).tap();
     const cells = Paint.layout(0);
-    const target = cells.find(c => cells.filter(r => r.color === c.color).length >= 3).color;
+    const target = cells.find(c => cells.filter(r => r.color === c.color).length >= 4).color;
     const regions = cells.filter(c => c.color === target);
     const other = cells.find(c => c.color !== target).color;
     const pot = id => page.locator('#paint-pots [data-color="' + id + '"]');
@@ -189,17 +189,21 @@ async function paintDemonstration(browser, household) {
     for (const cell of regions.slice(0, 2)) {
       await pot(other).tap();
       await region(cell.id).tap();
+      if (cell === regions[0]) {
+        const firstOffer = page.getByRole("complementary", {name:"Optional teaching example"});
+        await firstOffer.getByRole("button", {name:"Keep playing"}).tap();
+      }
       await pot(target).tap();
       await region(cell.id).tap();
     }
-    await pot(other).tap();
+    await pot(target).tap();
     await page.locator("#paint-screen [data-kid] button").tap();
-    await page.getByRole("button", { name: "Show me", exact: true }).tap();
     const demo = page.getByRole("dialog", { name: "Look at both marks" });
+    await demo.waitFor();
     assert.equal(await demo.locator("figure").count(), 3);
     await demo.getByRole("button", { name: "Keep playing" }).tap();
     await pot(target).tap();
-    await region(regions[2].id).tap();
+    await region(regions[3].id).tap();
     await context.setOffline(true);
     await page.evaluate(cells => {
       for (const { id, color } of cells) {
@@ -224,7 +228,7 @@ async function paintDemonstration(browser, household) {
     const reports = await caregiver.page.request.get(household.origin + "/api/parent/reports?childId=" + child.id);
     assert.equal((await reports.json()).reports.filter(report => report.activity === "paint").length, 1);
     assert.deepEqual(errors, []);
-    console.log("PASS two corrected Paint errors, an unrelated hint, an accepted mark comparison, a fresh uncued region and one offline picture report.");
+    console.log("PASS two corrected Paint errors, an explicit Help request, a model-selected mark comparison, a fresh region and one offline picture report.");
     await page.getByRole("button", { name: "More games", exact: true }).tap();
     const picnic = await openPicnic(tablet, "Set a Place");
     await placePicnic(picnic);
@@ -364,6 +368,14 @@ async function main() {
     // option and the selected reason from the synthetic child's own record.
     const soundDecisions = [];
     function chooseLesson(input) {
+      if (input.assessment?.action === "help-request" && input.activity !== "paint") {
+        return require("./lesson-fixture.cjs").answer(input, "continue");
+      }
+      if (input.activity === "paint" && input.assessment?.moment === "play-response") {
+        const option = input.bkt.n === 1 && input.evidence.some(f => f.outcome === "error" && !f.corrected)
+          ? "compare-marks" : "continue";
+        return require("./lesson-fixture.cjs").answer(input,option);
+      }
       const earlierBridgeFailed = input.prior.some(row =>
         row.strategyId === "picture-letter-bridge" && row.delivered && row.immediate === "error");
       const soundOrder = earlierBridgeFailed ? ["compare-sounds", "picture-letter-bridge"] : ["picture-letter-bridge", "compare-sounds"];
@@ -390,7 +402,7 @@ async function main() {
     assert.ok(soundDecisions.some(({ input, selected }) =>
       selected === "compare-sounds" && input.bkt.successes >= 1 && input.bkt.errors >= 2 &&
       input.prior.some(row => row.strategyId === "picture-letter-bridge" && row.delivered && row.immediate === "error") &&
-      input.options.some(option => option.id === "compare-sounds" && option.reason === "repeated_contrast")),
+      input.options.some(option => option.id === "compare-sounds" && option.reason === "in_activity_support")),
     "the server supplies the earlier unsuccessful bridge, independent S history and eligible contrast to the decision");
     await Promise.all([paintDemonstration(browser, households[0]), boardDemonstrations(browser, households[1])]);
     offset = 86400000;
