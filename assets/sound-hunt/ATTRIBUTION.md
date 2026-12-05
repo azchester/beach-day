@@ -4,7 +4,7 @@ The tablet bundles 127 picture and spoken-name pairs and 26 separate letter cues
 
 ## Family play approval
 
-On December 3, 2026, the project owner approved all 127 picture and spoken-name pairs (version 2) and all 26 letter cues (version 1) for family play. The [approval list](../../sound-hunt-approvals.js) identifies the exact files covered by that decision.
+On December 3, 2026, the project owner approved all 127 picture and spoken-name pairs (version 2) and all 26 letter cues (version 1) for family play. The [approval list](../../sound-hunt-approvals.js) identifies the exact files covered by that decision. Synthetic profiles and standalone previews play the new voice in `voice-2/` (word version 3, letter version 2). Each family-play entry continues to use its previously reviewed recording until its replacement is approved.
 
 ## Approve a pair or cue for family play
 
@@ -14,14 +14,18 @@ After approval, add the exact manifest ID to the corresponding `words` or `lette
 
 Run `node scripts/check-sound-approvals.js` to validate the recorded entries against the bundled bytes. Run `node scripts/check-sound-approvals.js --release` before family distribution to verify coverage of all 153 entries. The tablet build and family pilot server check every recorded digest. Hosted family play draws from reviewed pairs and reviewed letter cues. An unavailable level preserves progress and offers retry and Games. Synthetic households and standalone engineering previews can exercise the entire bank offline.
 
-## Regenerate speech fixtures
+## Regenerate the spoken recordings
 
-The en-US eSpeak NG voice supplies the engineering clips. The generator checks each rendered word's first phoneme against the manifest, extracts each short letter cue from a word clip and records the letter name for X. Run the following commands from the repository root. [eSpeak NG](https://github.com/espeak-ng/espeak-ng)
+Sound Hunt and Sand Letters share Kokoro’s American English `af_heart` voice. The authoring tool renders mono 24 kHz PCM WAV files locally. Sound Hunt checks each word’s opening sound against the roster and renders each letter cue from phonemes, including /kw/ for Q and the letter name for X. Sand Letters reads the capital names, formation directions and six correction prompts from its game content. The tablet plays the bundled recordings offline. [Kokoro model and voice](https://huggingface.co/hexgrad/Kokoro-82M) · [ONNX model and voice pack](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1)
+
+Download `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the linked release into one directory. From the repository root, run the following commands with Python 3.11 and Node installed.
 
 ```sh
-npm ci
-fixture_tools="$(mktemp -d)"
-npm install --ignore-scripts --prefix "$fixture_tools" @echogarden/espeak-ng-emscripten@0.3.5
-node scripts/build-sound-fixtures.mjs "$fixture_tools/node_modules"
-node --test test/pilot-board-content.test.js
+python3.11 -m venv /tmp/snapdly-speech-env
+/tmp/snapdly-speech-env/bin/pip install kokoro-onnx==0.6.1 misaki==0.9.4
+/tmp/snapdly-speech-env/bin/python scripts/render-game-speech.py --model-dir /path/to/model-files
+node --test test/pilot-board-content.test.js test/sand-letters.test.js
+node scripts/check-sound-approvals.js --release
 ```
+
+Use `--bank sound-hunt` or `--bank sand-letters` to regenerate one game. Add `--features-only` with `--bank sand-letters` for the six correction prompts.

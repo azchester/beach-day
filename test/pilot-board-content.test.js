@@ -428,6 +428,14 @@ test("Family Sound Hunt uses reviewed pair versions and letter cues, while synth
       audioSha256: createHash("sha256").update(readFileSync(join(__dirname, "..", entry.audio))).digest("hex") };
   }
   assert.equal(SoundContent.available(true, trial).words.length, 127);
+  const prior = structuredClone(trial);
+  prior.words.sun.version = 2;
+  prior.words.sun.audioSha256 = createHash("sha256")
+    .update(readFileSync(join(__dirname, "../assets/sound-hunt/word-sun.wav"))).digest("hex");
+  const mixed = checkSoundApprovals(prior).words;
+  assert.equal(mixed.find(word => word.id === "sun").audio, "assets/sound-hunt/word-sun.wav");
+  assert.equal(mixed.find(word => word.id === "sock").audio, "assets/sound-hunt/voice-2/word-sock.wav");
+  assert.equal(SoundContent.available(true, prior).words.find(word => word.id === "sun").version, 3);
   for (const activity of [SoundHunt.PICTURE, SoundHunt.LETTER]) {
     for (let level = 1; level <= 6; level++) {
       assert.ok(SoundHunt.createBoard(activity, level, approved), `Family board for ${activity} level ${level}`);
@@ -446,6 +454,6 @@ test("Family Sound Hunt uses reviewed pair versions and letter cues, while synth
   assert.equal(board.choices.find(choice => choice.target === -1).word.id, "dog");
   trial.words.sun.audioSha256 = "0".repeat(64);
   assert.throws(() => checkSoundApprovals(trial), /changed since review/);
-  trial.words.sun.version--;
+  trial.words.sun.version = 0;
   assert.equal(SoundContent.available(false, trial).words.some(word => word.id === "sun"), false);
 });
